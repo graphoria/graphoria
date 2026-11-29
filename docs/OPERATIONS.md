@@ -251,6 +251,8 @@ A GraphQL mutation to an operation now parses its input with the operation's `in
 
 A `PUT`, `PATCH` or `DELETE` operation's body is now parsed by its `rest.body`, as a `POST`'s is: 0.7 never read it, and the handler got none of it. A body that `rest.body` refuses fails the call (`400` on REST). Without `rest.body` no body is read, on any method, so a `POST` whose body is not JSON no longer answers `400`. `rest.body` on a `GET` route now fails the boot, since a `GET` route reads no body: move that schema to `queryParams`, or declare another method.
 
+An operation whose `query` does not validate now fails the boot, auth on or off, with graphql-js's messages (`Endpoint <key> has invalid query: …`). With auth off, or granted to no role but the superadmin one, it booted and every call answered `401`. This covers a `query` that reads a [remote schema](./REMOTE_SCHEMAS.md) unreachable at boot, whose fields are then absent: with auth on and a role granted the operation, 0.7 failed that boot too.
+
 ## Hooks lifecycle
 
 Three optional hooks let you extend an operation without changing its core query/handler. They run on its REST route, its [tRPC](./TRPC.md) procedure and its GraphQL field, which caches nothing.

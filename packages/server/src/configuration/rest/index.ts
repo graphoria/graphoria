@@ -46,15 +46,22 @@ export const buildApiRoutes = (
         enforceCostLimit: false,
       });
 
-      if (validationErrors.hasErrors && gqlSuperadminHandler) {
-        // Re-validate with superadmin handler if available
-        const superadminErrors = gqlSuperadminHandler.hasErrors(routeConfig.query, {
-          enforceDepthLimit: false,
-          enforceCostLimit: false,
-        });
+      if (validationErrors.hasErrors) {
+        // Without a superadmin handler this is the superadmin role's own pass: a
+        // query its schema cannot validate validates for no role.
+        const superadminErrors = gqlSuperadminHandler
+          ? gqlSuperadminHandler.hasErrors(routeConfig.query, {
+              enforceDepthLimit: false,
+              enforceCostLimit: false,
+            })
+          : validationErrors;
 
         if (superadminErrors.hasErrors) {
-          throw new Error(`Endpoint ${routeKey} has invalid query.`);
+          throw new Error(
+            `Endpoint ${routeKey} has invalid query: ${superadminErrors.validationErrors
+              .map((error) => error.message)
+              .join("; ")}`,
+          );
         }
       }
 

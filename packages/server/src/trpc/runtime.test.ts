@@ -47,6 +47,7 @@ const roleOf = (
   operations: Record<string, StubOperation>,
   gql: ReturnType<typeof stubGql> = stubGql(),
   auth: unknown = null,
+  superadmin: ReturnType<typeof stubGql> | null = null,
 ) => ({
   handlers: {
     gql,
@@ -68,6 +69,7 @@ const roleOf = (
       },
       gql,
       auth,
+      superadmin,
     ),
   },
 });
@@ -284,7 +286,8 @@ describe("createTRPCHandler roles", () => {
 
   it("answers UNAUTHORIZED for an operation the role's schema rejects", async () => {
     const handler = handlerFor({
-      user: roleOf({ ping: { query: "query { ping }" } }, stubGql(null, true)),
+      // The superadmin role's schema validates what this role's rejects.
+      user: roleOf({ ping: { query: "query { ping }" } }, stubGql(null, true), null, stubGql()),
     });
 
     expect(await failureOf(await query(handler, "ping"))).toEqual({

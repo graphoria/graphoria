@@ -113,7 +113,7 @@ A role that's missing the remote name from its `remoteSchemas` list won't see th
 
 ## Operational details
 
-- **Startup behavior**: each enabled remote is introspected in parallel with database introspection. If a remote is unreachable at boot, the server logs the failure and continues — the remote's fields are simply absent from the SDL until you restart with the remote available.
+- **Startup behavior**: each enabled remote is introspected in parallel with database introspection. If a remote is unreachable at boot, the server logs the failure and continues — the remote's fields are simply absent from the SDL until you restart with the remote available. An [operation](./OPERATIONS.md) whose `query` reads them no longer validates, so it fails the boot.
 - **Network failures at request time**: a failure (timeout, network error, GraphQL error) is surfaced to the client in the `errors` array of the response. The local part of the query still resolves normally.
 - **No subscription support**: remote subscriptions are not currently proxied. Only `query` and `mutation` operations are routed.
 - **Schema watching**: `introspection.interval` re-introspects the remote on a timer. Use this for remotes whose schema evolves without coordinated deploys; otherwise leave it at `0` to lock the SDL until the next restart.

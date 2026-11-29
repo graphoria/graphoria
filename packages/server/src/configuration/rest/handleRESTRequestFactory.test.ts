@@ -316,6 +316,51 @@ describe("handleRESTRequestFactory auth routes", () => {
   });
 });
 
+describe("handleRESTRequestFactory query validation", () => {
+  const verdict = (...messages: string[]) => ({
+    ...stubGql(),
+    hasErrors: () => ({
+      hasErrors: messages.length > 0,
+      validationErrors: messages.map((message) => ({ message })),
+    }),
+  });
+  const operation = { query: "query { ping }" };
+
+  // No superadmin handler: the superadmin role's own pass, whose schema holds every table.
+  it("fails the superadmin role's pass on a query that does not validate, with its messages", () => {
+    expect(() =>
+      handleRESTRequestFactory(
+        stubEntities("broken", operation),
+        verdict('Cannot query field "nope" on type "Query".', "Second message."),
+      ),
+    ).toThrow(
+      'Endpoint broken has invalid query: Cannot query field "nope" on type "Query".; Second message.',
+    );
+  });
+
+  it("fails another role's pass when the superadmin role cannot validate the query either", () => {
+    expect(() =>
+      handleRESTRequestFactory(
+        stubEntities("broken", operation),
+        verdict("Role message."),
+        null,
+        verdict("Superadmin message."),
+      ),
+    ).toThrow("Endpoint broken has invalid query: Superadmin message.");
+  });
+
+  it("refuses the calls of a role whose schema cannot validate a query the superadmin role can", () => {
+    const factory = handleRESTRequestFactory(
+      stubEntities("hidden", operation),
+      verdict("Role message."),
+      null,
+      verdict(),
+    );
+
+    expect(factory.operationsEnhanced.hidden.hasError).toBe(true);
+  });
+});
+
 describe("handleRESTRequestFactory beforeRequest REST parameter sources", () => {
   it("passes pathParams, queryParams, and body separately to beforeRequest", async () => {
     let observed: Record<string, unknown> = {};
