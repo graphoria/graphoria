@@ -21,6 +21,17 @@ describe("Session Variable Replacement", () => {
       });
     });
 
+    test("should resolve a session variable inside a nested relation filter", () => {
+      const filter = {
+        tickets: { requester: { eq: "$session.sub" } },
+      };
+      const session: SessionContext = { sub: "user-123", role: "user" };
+
+      expect(replaceSessionVariables(filter, session)).toEqual({
+        tickets: { requester: { eq: "user-123" } },
+      });
+    });
+
     test("should handle multiple operators with session variables", () => {
       const filter = {
         organizationId: { eq: "$session.organizationId" },
