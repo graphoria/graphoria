@@ -169,9 +169,13 @@ When `query` is set without `onTick`, Graphoria executes the query as the supera
 }
 ```
 
-The query runs through the same GraphQL handler your `/graphql` endpoint uses, so your operation's hooks and validation still apply. Errors are logged unless `catchErrors: false`.
+The query runs as an operator query, as an operation's own `query` does: the depth, page and cost limits do not apply, so a list read without `limit` returns every row. An operation it calls runs as its GraphQL field does, its hooks and `input` parsing included. Errors are logged unless `catchErrors: false`.
 
 To pass dynamic input, use `onTick` and call `gqlQuery` yourself with the variables map.
+
+### Upgrading from 0.7
+
+A cron job's `query`, and the `gqlQuery` that `onTick` gets, now run as operator queries, as the docs said: the page limits no longer apply, so a list read without `limit` returns every row, not the first `DEFAULT_PAGE_SIZE` (100), and a `limit` above `MAX_PAGE_SIZE` no longer fails. Set `limit` where a job reads a large table.
 
 ## Patterns and pitfalls
 

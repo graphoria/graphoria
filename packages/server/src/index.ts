@@ -415,7 +415,7 @@ const createGraphQLServer = async (env: Env) => {
 
     await instantiateCronJobs(
       projectConfiguration.cron,
-      analyzedConfiguration.roles[env.superadmin.role].handlers.gql.handler,
+      analyzedConfiguration.roles[env.superadmin.role].handlers.gql.operatorQuery,
     );
 
     // After the role check, so a boot it refuses leaves no agent behind.
