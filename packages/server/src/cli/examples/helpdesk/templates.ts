@@ -3,16 +3,21 @@ import type { ProjectValues, Versions } from "../core";
 
 import { EMPTY_OPERATION_TYPES } from "../../operationTypes";
 import {
+  BUNFIG,
+  FRONTEND_FILES,
+  FRONTEND_SUBSCRIPTION_DEPENDENCIES,
   INDEX,
   INDEX_FRONTEND,
   MYSQL_CONNECTION_OPTIONS,
   SERVER_CONNECTION,
+  STYLES,
   TSCONFIG,
   dockerCompose,
   dockerfile,
   dockerignore,
   dotEnv,
   gitignore,
+  indexHtml,
   packageJson,
   seedSchema,
   tsconfigFrontend,
@@ -655,6 +660,374 @@ const SEEDS: Record<DatabaseType, string> = {
   sqlite: sqliteSeed,
 };
 
+
+const GRAPHQL_TS = `import { initGraphQLTada } from "gql.tada";
+
+// \`bun run types\` writes this file, from the database, with no server running.
+import type { introspection } from "./graphql-env.d.ts";
+
+export const graphql = initGraphQLTada<{ introspection: introspection }>();
+`;
+
+const TRPC_TS = `import { createTRPCClient, httpBatchLink } from "@trpc/client";
+import type { TRPCRouterOf } from "@graphoria/server/trpc";
+import { getAccessToken } from "@graphoria/react";
+
+import type config from "../graphoria";
+
+// The operations in graphoria.ts, typed from the configuration itself; one whose
+// query is a plain string, from the graphoria-env.d.ts that bun run types writes.
+export const trpc = createTRPCClient<TRPCRouterOf<typeof config>>({
+  links: [
+    httpBatchLink({
+      url: "/trpc",
+      maxItems: 10,
+      headers: () => {
+        const token = getAccessToken();
+        return token ? { Authorization: "Bearer " + token } : {};
+      },
+    }),
+  ],
+});
+`;
+
+const AUTH_IMPORTS = `import { AuthProvider, getAccessToken, subscribeAccessToken, useAuth } from "@graphoria/react";
+`;
+
+const AUTH_WS_CLIENT = `
+// The table subscription polls, and pushes when the result changes.
+// connection_init carries the token, so a new token closes the socket and
+// graphql-ws reconnects with that token after its retry delay.
+const wsClient = createWSClient({
+  url: (location.protocol === "https:" ? "wss" : "ws") + "://" + location.host + "/graphql",
+  connectionParams: () => {
+    const token = getAccessToken();
+    return token ? { Authorization: "Bearer " + token } : {};
+  },
+});
+subscribeAccessToken(() => wsClient.terminate());
+`;
+
+const PLAIN_WS_CLIENT = `
+const wsClient = createWSClient({
+  url: (location.protocol === "https:" ? "wss" : "ws") + "://" + location.host + "/graphql",
+});
+`;
+
+const SUBSCRIPTION_EXCHANGE = `    subscriptionExchange({
+      forwardSubscription: (request) => ({
+        subscribe: (sink) => ({
+          unsubscribe: wsClient.subscribe(
+            { query: request.query ?? "", variables: request.variables },
+            sink,
+          ),
+        }),
+      }),
+    }),
+`;
+
+const frontendTsx = (values: ProjectValues) => {
+  const auth = values.auth;
+  return `import { StrictMode${auth ? ", useMemo" : ""} } from "react";
+${auth ? 'import type { ReactNode } from "react";\n' : ""}import { createRoot } from "react-dom/client";
+import { Client, Provider, cacheExchange, fetchExchange } from "urql";
+import { subscriptionExchange } from "@urql/core";
+import { createClient as createWSClient } from "graphql-ws";
+${auth ? AUTH_IMPORTS : ""}
+import { App, type Role } from "./App.tsx";
+${auth ? AUTH_WS_CLIENT : PLAIN_WS_CLIENT}
+const createClient = () =>
+  new Client({
+    url: "/graphql",
+    // Graphoria answers queries over POST; GET /graphql is its websocket.
+    preferGetMethod: false,${
+      auth
+        ? `
+    fetchOptions: () => {
+      const token = getAccessToken();
+      return token ? { headers: { Authorization: "Bearer " + token } } : {};
+    },`
+        : ""
+    }
+    exchanges: [
+      cacheExchange,
+      fetchExchange,
+${SUBSCRIPTION_EXCHANGE}    ],
+  });
+
+${
+  auth
+    ? `// A new client per role: no cached result crosses a login or a logout.
+function GraphQLProvider({ children }: { children: ReactNode }) {
+  const { user } = useAuth<Role>();
+  const client = useMemo(createClient, [user?.role]);
+  return <Provider value={client}>{children}</Provider>;
+}
+
+const app = (
+  <StrictMode>
+    <AuthProvider<Role>>
+      <GraphQLProvider>
+        <App />
+      </GraphQLProvider>
+    </AuthProvider>
+  </StrictMode>
+);
+`
+    : `const client = createClient();
+const app = (
+  <StrictMode>
+    <Provider value={client}>
+      <App />
+    </Provider>
+  </StrictMode>
+);
+`
+}
+const root = document.getElementById("root")!;
+if (import.meta.hot) {
+  // Hot reload keeps one React root across updates.
+  (import.meta.hot.data.root ??= createRoot(root)).render(app);
+} else {
+  createRoot(root).render(app);
+}
+`;
+};
+
+const appTsx = (values: ProjectValues) => {
+  const schema = seedSchema(values);
+  const auth = values.auth;
+  return `import { useEffect, useState } from "react";
+import type { SubmitEvent } from "react";
+import { useQuery, useSubscription } from "urql";
+${auth ? 'import { getAccessToken, useAuth } from "@graphoria/react";\n' : ""}
+import { graphql } from "./graphql.ts";
+
+export type Role = "requester" | "agent";
+
+const TicketsQuery = graphql(\`
+  query Tickets {
+    ${schema}_tickets(orderBy: { created_at: DESC }) {
+      id
+      subject @truncate(length: 36)
+      status
+      priority
+      assignee
+      created_at${values.virtualColumns ? "\n      ageHours" : ""}
+      ${schema}_comments {
+        id
+        author
+        body
+        created_at
+      }
+    }
+  }
+\`);
+
+// A message is an event, not a state: its arrival just re-fetches the list.
+const TicketEvents = graphql(\`
+  subscription TicketEvents {
+    ${schema}_tickets {
+      id
+      status
+      assignee
+      resolved_at
+    }
+  }
+\`);
+${
+  auth
+    ? `
+function SignIn() {
+  const { login, error } = useAuth<Role>();
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  const submit = async (event: SubmitEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setSubmitting(true);
+    await login(username, password);
+    setSubmitting(false);
+  };
+
+  return (
+    <main className="mx-auto max-w-2xl p-8 font-sans">
+      <h1 className="mb-6 text-3xl font-bold">Helpdesk</h1>
+      <form className="mb-8 space-y-2" onSubmit={submit}>
+        <input
+          className="block w-full rounded border border-gray-300 p-2"
+          autoComplete="username"
+          placeholder="Username"
+          required
+          value={username}
+          onChange={(event) => setUsername(event.target.value)}
+        />
+        <input
+          className="block w-full rounded border border-gray-300 p-2"
+          autoComplete="current-password"
+          placeholder="Password"
+          required
+          type="password"
+          value={password}
+          onChange={(event) => setPassword(event.target.value)}
+        />
+        <button
+          className="rounded bg-black px-4 py-2 text-white disabled:opacity-50"
+          disabled={submitting}
+          type="submit"
+        >
+          {submitting ? "Signing in…" : "Sign in"}
+        </button>
+        {error && <p className="text-red-600">{error}</p>}
+      </form>
+    </main>
+  );
+}
+`
+    : ""
+}
+export function App() {
+${
+  auth
+    ? `  const { user } = useAuth<Role>();
+  return user ? <Inbox role={user.role} /> : <SignIn />;`
+    : "  return <Inbox />;"
+}
+}
+
+function Inbox(${auth ? "role" : "role"}: { role${auth ? "" : "?"}: Role }) {
+${auth ? `  const { logout } = useAuth<Role>();\n` : ""}  const [{ data, fetching, error }, reexecute] = useQuery({ query: TicketsQuery });
+  const [event] = useSubscription({ query: TicketEvents });
+
+  useEffect(() => {
+    if (event.data) reexecute({ requestPolicy: "network-only" });
+  }, [event.data, reexecute]);
+
+  const [selected, setSelected] = useState<number | null>(null);
+  const [assignee, setAssignee] = useState("");
+  const [author, setAuthor] = useState("");
+  const [body, setBody] = useState("");
+
+  const post = (path: string, payload: object) =>
+    fetch(path, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",${
+          auth
+            ? `
+        Authorization: "Bearer " + getAccessToken(),`
+            : ""
+        }
+      },
+      body: JSON.stringify(payload),
+    });
+
+  const assign = async (id: number) => {
+    const response = await post("/rest/assign-ticket", { id, assignee });
+    if (response.ok) reexecute({ requestPolicy: "network-only" });
+  };
+
+  const resolve = async (id: number) => {
+    const response = await post("/rest/resolve-ticket", { id });
+    if (response.ok) reexecute({ requestPolicy: "network-only" });
+  };
+
+  const comment = async (ticketId: number) => {
+    const response = await post("/rest/add-comment", { ticketId, author, body });
+    if (!response.ok) return;
+    reexecute({ requestPolicy: "network-only" });
+    setBody("");
+  };
+
+  const tickets = data?.${schema}_tickets ?? [];
+  const current = tickets.find((ticket) => ticket.id === selected) ?? null;
+
+  return (
+    <main className="mx-auto max-w-3xl p-8 font-sans">
+      <div className="mb-6 flex items-center justify-between">
+        <h1 className="text-3xl font-bold">Tickets</h1>
+        <p className="text-gray-600">
+          ${auth ? 'Signed in as {role}{" "}\n          <button className="underline" type="button" onClick={() => void logout()}>\n            Sign out\n          </button>' : "Shared inbox"}
+        </p>
+      </div>
+      {fetching && <p className="text-sm text-gray-500" role="status">Loading…</p>}
+      {error && <p className="text-red-600">{error.message}</p>}
+      <ul className="space-y-3">
+        {tickets.map((ticket) => (
+          <li key={ticket.id} className="rounded border border-gray-200 p-3">
+            <button
+              className="flex w-full items-center justify-between text-left"
+              type="button"
+              onClick={() => setSelected(selected === ticket.id ? null : ticket.id)}
+            >
+              <span>
+                #{ticket.id} {ticket.subject}
+              </span>
+              <span className="text-sm text-gray-500">
+                {ticket.status} · {ticket.priority}
+                {ticket.assignee ? " · " + ticket.assignee : ""}
+              </span>
+            </button>
+            {selected === ticket.id && (
+              <div className="mt-3 space-y-2 border-t border-gray-100 pt-3">
+                {ticket.${schema}_comments.map((entry) => (
+                  <p key={entry.id} className="text-sm">
+                    <strong>{entry.author}</strong> {entry.body}
+                  </p>
+                ))}
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+      ${auth ? "{role === \"agent\" && current && (" : "{"}
+        <section className="mt-8 space-y-2 rounded border border-gray-200 p-4">
+          <h2 className="text-xl font-semibold">Agent actions</h2>
+          <input
+            className="block w-full rounded border border-gray-300 p-2"
+            placeholder="Assignee"
+            value={assignee}
+            onChange={(event) => setAssignee(event.target.value)}
+          />
+          <button className="rounded bg-black px-3 py-1 text-white" type="button" onClick={() => void assign(current!.id)}>
+            Assign
+          </button>
+          <button className="rounded bg-black px-3 py-1 text-white" type="button" onClick={() => void resolve(current!.id)}>
+            Resolve
+          </button>
+          <input
+            className="block w-full rounded border border-gray-300 p-2"
+            placeholder="Your name"
+            value={author}
+            onChange={(event) => setAuthor(event.target.value)}
+          />
+          <textarea
+            className="block w-full rounded border border-gray-300 p-2"
+            placeholder="Reply"
+            value={body}
+            onChange={(event) => setBody(event.target.value)}
+          />
+          <button className="rounded bg-black px-3 py-1 text-white" type="button" onClick={() => void comment(current!.id)}>
+            Comment
+          </button>
+        </section>
+      ${auth ? ")}" : "}"}
+    </main>
+  );
+}
+`;
+};
+
+const frontendFiles = (values: ProjectValues): Record<(typeof FRONTEND_FILES)[number], string> => ({
+  "bunfig.toml": BUNFIG,
+  "web/index.html": indexHtml(values),
+  "web/frontend.tsx": frontendTsx(values),
+  "web/App.tsx": appTsx(values),
+  "web/graphql.ts": GRAPHQL_TS,
+  "web/styles.css": STYLES,
+});
+
 export const sampleQuery = (
   values: Pick<ProjectValues, "database" | "dbName" | "virtualColumns">,
 ) => {
@@ -666,7 +1039,11 @@ export const renderProject = (
   values: ProjectValues,
   versions: Versions,
 ): Record<string, string> => ({
-  "package.json": packageJson(values, versions),
+  "package.json": packageJson(
+    values,
+    versions,
+    values.frontend ? FRONTEND_SUBSCRIPTION_DEPENDENCIES : {},
+  ),
   "tsconfig.json": values.frontend
     ? tsconfigFrontend(values.auth ? "agent" : "anonymous")
     : TSCONFIG,
@@ -680,4 +1057,6 @@ export const renderProject = (
   "docker-compose.yml": dockerCompose(values),
   "seed.sql": SEEDS[values.database],
   ...(values.trpc && { "graphoria-env.d.ts": EMPTY_OPERATION_TYPES }),
+  ...(values.frontend && frontendFiles(values)),
+  ...(values.frontend && values.auth && values.trpc && { "web/trpc.ts": TRPC_TS }),
 });

@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 
 import type { DatabaseType } from "../../../config";
 
-import { DEFAULT_PORTS, PROJECT_FILES, type ProjectValues } from "../core";
+import { DEFAULT_PORTS, FRONTEND_FILES, PROJECT_FILES, type ProjectValues } from "../core";
 import { renderProject, sampleQuery } from "./templates";
 
 const DATABASE_TYPES: readonly DatabaseType[] = ["pg", "mysql", "mssql", "sqlite"];
@@ -130,6 +130,27 @@ describe("helpdesk events and jobs", () => {
     const query = sampleQuery({ database: "pg", dbName: "app", virtualColumns: true });
     expect(query).toContain("@truncate(length: 36)");
     expect(query).toContain("ageHours");
+  });
+});
+
+describe("helpdesk frontend", () => {
+  it("adds the frontend files and the websocket client", () => {
+    const files = renderProject({ ...BASE, frontend: true }, VERSIONS);
+    expect(Object.keys(files)).toEqual(expect.arrayContaining([...FRONTEND_FILES]));
+    expect(files["package.json"]).toContain('"graphql-ws"');
+    expect(files["web/frontend.tsx"]).toContain("subscriptionExchange");
+  });
+
+  it("queries only the caller's tickets and subscribes to changes", () => {
+    const app = renderProject({ ...BASE, frontend: true, auth: true }, VERSIONS)["web/App.tsx"]!;
+    expect(app).toContain("@truncate(length: 36)");
+    expect(app).toContain("useSubscription");
+    expect(app).toContain("_tickets");
+  });
+
+  it("hides agent actions from a requester", () => {
+    const app = renderProject({ ...BASE, frontend: true, auth: true }, VERSIONS)["web/App.tsx"]!;
+    expect(app).toContain('role === "agent"');
   });
 });
 

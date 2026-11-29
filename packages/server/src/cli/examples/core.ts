@@ -152,7 +152,7 @@ const FRONTEND_DEV_DEPENDENCIES = { "@types/react": "19.3.0", "@types/react-dom"
 
 // The queue demo's websocket subscription client; urql core already rides
 // along as urql's dependency, declared here because App.tsx imports it.
-const FRONTEND_QUEUE_DEPENDENCIES = {
+export const FRONTEND_SUBSCRIPTION_DEPENDENCIES = {
   "@urql/core": "6.0.3",
   "graphql-ws": "6.3.0",
 };
@@ -240,7 +240,7 @@ export const packageJson = (
         ...(trpc && auth && frontend && { "@trpc/client": TRPC_VERSION }),
         ...(trpc && { "@trpc/server": TRPC_VERSION }),
         ...(frontend && FRONTEND_DEPENDENCIES),
-        ...(frontend && rabbitmq && FRONTEND_QUEUE_DEPENDENCIES),
+        ...(frontend && rabbitmq && FRONTEND_SUBSCRIPTION_DEPENDENCIES),
         ...extraDependencies,
       },
       devDependencies: {
