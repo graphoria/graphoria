@@ -1004,7 +1004,7 @@ ${auth ? `  const { logout } = useAuth<Role>();\n` : ""}  const [{ data, fetchin
           </li>
         ))}
       </ul>
-      ${auth ? '{role === "agent" && current && (' : "{"}
+      {role === "agent" && current && (
         <section className="mt-8 space-y-2 rounded border border-gray-200 p-4">
           <h2 className="text-xl font-semibold">Agent actions</h2>
           <input
@@ -1035,7 +1035,7 @@ ${auth ? `  const { logout } = useAuth<Role>();\n` : ""}  const [{ data, fetchin
             Comment
           </button>
         </section>
-      ${auth ? ")}" : "}"}
+      )}
     </main>
   );
 }

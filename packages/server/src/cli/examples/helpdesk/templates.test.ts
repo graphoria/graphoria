@@ -161,6 +161,11 @@ describe("helpdesk frontend", () => {
     expect(app).toContain("_tickets");
   });
 
+  it("hides agent actions without auth", () => {
+    const app = renderProject({ ...BASE, frontend: true, auth: false }, VERSIONS)["web/App.tsx"]!;
+    expect(app).toContain('role === "agent"');
+  });
+
   it("hides agent actions from a requester", () => {
     const app = renderProject({ ...BASE, frontend: true, auth: true }, VERSIONS)["web/App.tsx"]!;
     expect(app).toContain('role === "agent"');
