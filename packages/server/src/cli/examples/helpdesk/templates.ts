@@ -584,7 +584,7 @@ BEGIN
   CREATE TABLE dbo.organizations (
     id INT IDENTITY PRIMARY KEY,
     name NVARCHAR(255) NOT NULL UNIQUE,
-    plan NVARCHAR(20) NOT NULL
+    [plan] NVARCHAR(20) NOT NULL
   );
 
   CREATE TABLE dbo.tickets (
@@ -608,7 +608,7 @@ BEGIN
     created_at DATETIME2 NOT NULL
   );
 
-  INSERT INTO dbo.organizations (name, plan) VALUES
+  INSERT INTO dbo.organizations (name, [plan]) VALUES
     (N'acme', N'team'),
     (N'globex', N'business');
 

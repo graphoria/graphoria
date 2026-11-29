@@ -229,6 +229,11 @@ describe("helpdesk seed", () => {
     }
   });
 
+  it("quotes the reserved plan column in the MSSQL seed", () => {
+    const seed = renderProject({ ...BASE, database: "mssql" }, VERSIONS)["seed.sql"]!;
+    expect(seed).toContain("[plan]");
+  });
+
   it("guards the MSSQL seed", () => {
     expect(renderProject({ ...BASE, database: "mssql" }, VERSIONS)["seed.sql"]).toContain(
       "IF OBJECT_ID",
