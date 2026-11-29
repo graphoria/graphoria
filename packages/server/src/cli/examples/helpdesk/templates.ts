@@ -86,6 +86,21 @@ CREATE TABLE comments (
   body TEXT NOT NULL,
   created_at TIMESTAMPTZ NOT NULL
 );
+
+INSERT INTO organizations (name, plan) VALUES
+  ('acme', 'team'),
+  ('globex', 'business');
+
+INSERT INTO tickets (organization, requester, assignee, subject, body, status, priority, created_at, resolved_at) VALUES
+  ('acme', 'ada', 'grace', 'Cannot export invoices', 'The CSV export fails with a 500.', 'open', 'high', '2026-11-20 09:00:00+00', NULL),
+  ('acme', 'ada', 'grace', 'Add SSO', 'Our team wants single sign-on.', 'resolved', 'normal', '2026-11-18 14:30:00+00', '2026-11-19 10:00:00+00'),
+  ('globex', 'linus', NULL, 'Shipment stuck', 'Tracking has not moved for three days.', 'open', 'normal', '2026-11-22 08:15:00+00', NULL),
+  ('globex', 'linus', 'grace', 'Billing question', 'Why is the November invoice higher?', 'pending', 'low', '2026-11-24 16:45:00+00', NULL);
+
+INSERT INTO comments (ticket_id, author, body, created_at) VALUES
+  (1, 'grace', 'Looking into the exporter.', '2026-11-20 10:00:00+00'),
+  (2, 'ada', 'SSO works now.', '2026-11-19 09:30:00+00'),
+  (3, 'grace', 'Waiting on the carrier.', '2026-11-22 09:00:00+00');
 `;
 
 const mysqlSeed = `-- Runs once, when the MySQL volume is first created. \`docker compose down -v\` resets it.
@@ -116,6 +131,21 @@ CREATE TABLE comments (
   created_at DATETIME NOT NULL,
   FOREIGN KEY (ticket_id) REFERENCES tickets (id)
 );
+
+INSERT INTO organizations (name, plan) VALUES
+  ('acme', 'team'),
+  ('globex', 'business');
+
+INSERT INTO tickets (organization, requester, assignee, subject, body, status, priority, created_at, resolved_at) VALUES
+  ('acme', 'ada', 'grace', 'Cannot export invoices', 'The CSV export fails with a 500.', 'open', 'high', '2026-11-20 09:00:00', NULL),
+  ('acme', 'ada', 'grace', 'Add SSO', 'Our team wants single sign-on.', 'resolved', 'normal', '2026-11-18 14:30:00', '2026-11-19 10:00:00'),
+  ('globex', 'linus', NULL, 'Shipment stuck', 'Tracking has not moved for three days.', 'open', 'normal', '2026-11-22 08:15:00', NULL),
+  ('globex', 'linus', 'grace', 'Billing question', 'Why is the November invoice higher?', 'pending', 'low', '2026-11-24 16:45:00', NULL);
+
+INSERT INTO comments (ticket_id, author, body, created_at) VALUES
+  (1, 'grace', 'Looking into the exporter.', '2026-11-20 10:00:00'),
+  (2, 'ada', 'SSO works now.', '2026-11-19 09:30:00'),
+  (3, 'grace', 'Waiting on the carrier.', '2026-11-22 09:00:00');
 `;
 
 const mssqlSeed = `-- db-init runs this on every \`docker compose up\`, so it only creates the tables
@@ -148,6 +178,21 @@ BEGIN
     body NVARCHAR(MAX) NOT NULL,
     created_at DATETIME2 NOT NULL
   );
+
+  INSERT INTO dbo.organizations (name, plan) VALUES
+    (N'acme', N'team'),
+    (N'globex', N'business');
+
+  INSERT INTO dbo.tickets (organization, requester, assignee, subject, body, status, priority, created_at, resolved_at) VALUES
+    (N'acme', N'ada', N'grace', N'Cannot export invoices', N'The CSV export fails with a 500.', N'open', N'high', '2026-11-20T09:00:00', NULL),
+    (N'acme', N'ada', N'grace', N'Add SSO', N'Our team wants single sign-on.', N'resolved', N'normal', '2026-11-18T14:30:00', '2026-11-19T10:00:00'),
+    (N'globex', N'linus', NULL, N'Shipment stuck', N'Tracking has not moved for three days.', N'open', N'normal', '2026-11-22T08:15:00', NULL),
+    (N'globex', N'linus', N'grace', N'Billing question', N'Why is the November invoice higher?', N'pending', N'low', '2026-11-24T16:45:00', NULL);
+
+  INSERT INTO dbo.comments (ticket_id, author, body, created_at) VALUES
+    (1, N'grace', N'Looking into the exporter.', '2026-11-20T10:00:00'),
+    (2, N'ada', N'SSO works now.', '2026-11-19T09:30:00'),
+    (3, N'grace', N'Waiting on the carrier.', '2026-11-22T09:00:00');
 END;
 `;
 
@@ -181,6 +226,21 @@ CREATE TABLE comments (
   body TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
+
+INSERT INTO organizations (name, plan) VALUES
+  ('acme', 'team'),
+  ('globex', 'business');
+
+INSERT INTO tickets (organization, requester, assignee, subject, body, status, priority, created_at, resolved_at) VALUES
+  ('acme', 'ada', 'grace', 'Cannot export invoices', 'The CSV export fails with a 500.', 'open', 'high', '2026-11-20 09:00:00', NULL),
+  ('acme', 'ada', 'grace', 'Add SSO', 'Our team wants single sign-on.', 'resolved', 'normal', '2026-11-18 14:30:00', '2026-11-19 10:00:00'),
+  ('globex', 'linus', NULL, 'Shipment stuck', 'Tracking has not moved for three days.', 'open', 'normal', '2026-11-22 08:15:00', NULL),
+  ('globex', 'linus', 'grace', 'Billing question', 'Why is the November invoice higher?', 'pending', 'low', '2026-11-24 16:45:00', NULL);
+
+INSERT INTO comments (ticket_id, author, body, created_at) VALUES
+  (1, 'grace', 'Looking into the exporter.', '2026-11-20 10:00:00'),
+  (2, 'ada', 'SSO works now.', '2026-11-19 09:30:00'),
+  (3, 'grace', 'Waiting on the carrier.', '2026-11-22 09:00:00');
 
 COMMIT;
 `;

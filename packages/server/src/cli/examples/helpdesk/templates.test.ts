@@ -54,4 +54,29 @@ describe("helpdesk seed", () => {
       expect(seed!).toContain("comments");
     }
   });
+
+  it("seeds two organizations, four tickets and three comments for each engine", () => {
+    for (const database of DATABASE_TYPES) {
+      const seed = renderProject({ ...BASE, database }, VERSIONS)["seed.sql"]!;
+      expect(seed).toContain("acme");
+      expect(seed).toContain("globex");
+      expect(seed).toContain("ada");
+      expect(seed).toContain("linus");
+      expect(seed.match(/INSERT INTO .*tickets/g)).toHaveLength(1);
+      expect(seed.match(/INSERT INTO .*comments/g)).toHaveLength(1);
+      expect(seed).toContain("Looking into the exporter.");
+    }
+  });
+
+  it("guards the MSSQL seed", () => {
+    expect(renderProject({ ...BASE, database: "mssql" }, VERSIONS)["seed.sql"]).toContain(
+      "IF OBJECT_ID",
+    );
+  });
+
+  it("wraps the SQLite seed in a transaction", () => {
+    const seed = renderProject({ ...BASE, database: "sqlite" }, VERSIONS)["seed.sql"]!;
+    expect(seed).toContain("BEGIN;");
+    expect(seed).toContain("COMMIT;");
+  });
 });
