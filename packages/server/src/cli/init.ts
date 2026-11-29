@@ -527,8 +527,8 @@ export const nextSteps = (
   ].join("\n");
 };
 
-const USAGE =
-  "Usage: graphoria init [--yes] [--example books] [--database pg|mysql|mssql|sqlite] [--db-name <name>] [--db-port <port>] [--frontend] [--trpc] [--auth] [--rate-limit] [--rabbitmq] [--cron] [--virtual-columns] [--redis] [--data-tools] [--ai] [--mcp] [--metrics] [--tracing] [--no-install] [--up]";
+export const USAGE =
+  "Usage: graphoria init [--yes] [--example books|helpdesk] [--database pg|mysql|mssql|sqlite] [--db-name <name>] [--db-port <port>] [--frontend] [--trpc] [--auth] [--rate-limit] [--rabbitmq] [--cron] [--virtual-columns] [--redis] [--data-tools] [--ai] [--mcp] [--metrics] [--tracing] [--no-install] [--up]";
 
 const noTerminal = (question: string): never => {
   console.error(`init: no terminal to ask "${question}" in, so nothing was written.`);

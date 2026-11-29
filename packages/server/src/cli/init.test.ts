@@ -24,7 +24,12 @@ import {
   sampleQuery,
   upCommand,
 } from "./init";
-import { INIT_EXAMPLES, seedAuthCommand } from "./initExamples";
+import {
+  DEFAULT_EXAMPLE,
+  EXAMPLE_IDS,
+  INIT_EXAMPLES,
+  seedAuthCommand,
+} from "./initExamples";
 import { DEFAULT_PORTS } from "./examples/core";
 import { COLOR_PAINT, PLAIN_PAINT } from "./paint";
 
@@ -67,6 +72,13 @@ const prompter = (
   };
   return { fallbacks, multi, multiGroups, multiOptions, said, selected, io };
 };
+
+describe("catalog", () => {
+  it("lists books and helpdesk, with books first and default", () => {
+    expect(EXAMPLE_IDS).toEqual(["books", "helpdesk"]);
+    expect(DEFAULT_EXAMPLE).toBe("books");
+  });
+});
 
 describe("collectAnswers", () => {
   it("takes every default on EOF", async () => {

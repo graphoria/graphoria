@@ -2,6 +2,7 @@ import type { Paint } from "./paint";
 import type { ExampleId, InitAnswers, ProjectValues, Versions } from "./examples/core";
 
 import { booksExample } from "./examples/books";
+import { helpdeskExample } from "./examples/helpdesk";
 
 export type { ExampleId } from "./examples/core";
 
@@ -76,7 +77,7 @@ export type InitExample = {
   guide: (ctx: GuideContext) => GuideParts;
 };
 
-export const INIT_EXAMPLES: readonly InitExample[] = [booksExample];
+export const INIT_EXAMPLES: readonly InitExample[] = [booksExample, helpdeskExample];
 
 export const EXAMPLE_IDS: readonly ExampleId[] = INIT_EXAMPLES.map(({ id }) => id);
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 
+import { USAGE } from "./init";
 import { parseInitArgs } from "./initArgs";
 
 describe("parseInitArgs", () => {
@@ -32,8 +33,12 @@ describe("parseInitArgs", () => {
     expect(parseInitArgs([])).not.toHaveProperty("example");
   });
 
-  it("rejects an unknown example", () => {
-    expect(() => parseInitArgs(["--example", "unknown"])).toThrow("--example must be one of books");
+  it("takes --example helpdesk, and names both on an unknown one", () => {
+    expect(parseInitArgs(["--example", "helpdesk"]).example).toBe("helpdesk");
+    expect(() => parseInitArgs(["--example", "nope"])).toThrow(
+      "--example must be one of books, helpdesk",
+    );
+    expect(USAGE).not.toContain("[--example books]");
   });
 
   it("answers the database name question with --db-name", () => {

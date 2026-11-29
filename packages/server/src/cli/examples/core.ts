@@ -1,7 +1,7 @@
 import type { DatabaseType } from "../../config";
 import type { Step } from "../progress";
 
-export type ExampleId = "books";
+export type ExampleId = "books" | "helpdesk";
 
 export type InitAnswers = {
   example: ExampleId;
