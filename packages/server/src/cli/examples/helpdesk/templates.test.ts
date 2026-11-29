@@ -70,6 +70,27 @@ describe("helpdesk roles", () => {
   });
 });
 
+describe("helpdesk operations", () => {
+  it("adds the ticket through the repository, in each engine's dialect", () => {
+    for (const database of DATABASE_TYPES) {
+      const repo = renderProject({ ...BASE, database }, VERSIONS)["repository.ts"]!;
+      expect(repo).toContain("resolve");
+      expect(repo).toContain("assign");
+      expect(repo).toContain("comments");
+    }
+  });
+
+  it("answers the cached tickets route and the three agent mutations", () => {
+    const config = renderProject({ ...BASE, auth: true }, VERSIONS)["graphoria.ts"]!;
+    expect(config).toContain('path: "/tickets"');
+    expect(config).toContain("ttl: 10_000");
+    expect(config).toContain('path: "/assign-ticket"');
+    expect(config).toContain('path: "/resolve-ticket"');
+    expect(config).toContain('path: "/add-comment"');
+    expect(config).toContain('operations: ["tickets", "assignTicket", "resolveTicket", "addComment"]');
+  });
+});
+
 describe("helpdesk seed", () => {
   it("writes the three tables into every engine's seed", () => {
     for (const database of DATABASE_TYPES) {

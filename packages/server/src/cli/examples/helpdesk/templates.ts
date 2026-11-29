@@ -66,6 +66,7 @@ ${values.database === "sqlite" ? '    // SQLite has no auth schema to create: th
             filter: { ${schema}_tickets: { requester: { eq: "$session.sub" } } },
           },
         },
+        operations: ["tickets"],
       },
       agent: {
         tables: {
@@ -76,22 +77,264 @@ ${values.database === "sqlite" ? '    // SQLite has no auth schema to create: th
             filter: { ${schema}_tickets: { organization: { eq: "$session.claims.org" } } },
           },
         },
+        operations: ["tickets", "assignTicket", "resolveTicket", "addComment"],
       },
 ${values.rateLimit ? `${anonymousRateLimitComment("      ")}      anonymous: { rateLimit: { max: 60 } },\n` : ""}    },
   },
 `;
 };
 
-const repository = (values: ProjectValues) => `import type { CustomRepositoryFactory } from "@graphoria/server/config";
+const REPOSITORY: Record<DatabaseType, { connection: string; body: string }> = {
+  pg: {
+    connection: "sql",
+    body: `  tickets: {
+    resolve: async (id: number): Promise<Ticket | null> => {
+      const [row] = await sql\`
+        UPDATE tickets SET status = 'resolved', resolved_at = NOW() WHERE id = \${id}
+        RETURNING id, organization, requester, assignee, subject, body, status, priority, created_at, resolved_at
+      \`;
+      return row ?? null;
+    },
+    assign: async (id: number, assignee: string): Promise<Ticket | null> => {
+      const [row] = await sql\`
+        UPDATE tickets SET assignee = \${assignee} WHERE id = \${id}
+        RETURNING id, organization, requester, assignee, subject, body, status, priority, created_at, resolved_at
+      \`;
+      return row ?? null;
+    },
+  },
+  comments: {
+    add: async (input: NewComment): Promise<Comment> => {
+      const [row] = await sql\`
+        INSERT INTO comments (ticket_id, author, body, created_at)
+        VALUES (\${input.ticketId}, \${input.author}, \${input.body}, NOW())
+        RETURNING id, ticket_id, author, body, created_at
+      \`;
+      return row;
+    },
+  },`,
+  },
+  mysql: {
+    connection: "sql",
+    body: `  tickets: {
+    // MySQL has no RETURNING: update, then read the row back.
+    resolve: async (id: number): Promise<Ticket | null> => {
+      await sql\`UPDATE tickets SET status = 'resolved', resolved_at = NOW() WHERE id = \${id}\`;
+      const [row] = await sql\`
+        SELECT id, organization, requester, assignee, subject, body, status, priority, created_at, resolved_at
+        FROM tickets WHERE id = \${id}
+      \`;
+      return row ?? null;
+    },
+    assign: async (id: number, assignee: string): Promise<Ticket | null> => {
+      await sql\`UPDATE tickets SET assignee = \${assignee} WHERE id = \${id}\`;
+      const [row] = await sql\`
+        SELECT id, organization, requester, assignee, subject, body, status, priority, created_at, resolved_at
+        FROM tickets WHERE id = \${id}
+      \`;
+      return row ?? null;
+    },
+  },
+  comments: {
+    // LAST_INSERT_ID() answers for the connection that ran the insert, so the
+    // transaction keeps both statements on one.
+    add: (input: NewComment): Promise<Comment> =>
+      sql.begin(async (tx): Promise<Comment> => {
+        await tx\`
+          INSERT INTO comments (ticket_id, author, body, created_at)
+          VALUES (\${input.ticketId}, \${input.author}, \${input.body}, NOW())
+        \`;
+        const [row] = await tx\`
+          SELECT id, ticket_id, author, body, created_at
+          FROM comments WHERE id = LAST_INSERT_ID()
+        \`;
+        return row;
+      }),
+  },`,
+  },
+  mssql: {
+    connection: "pool",
+    body: `  tickets: {
+    resolve: async (id: number): Promise<Ticket | null> => {
+      const { recordset } = await pool
+        .request()
+        .input("id", id)
+        .query<Ticket>(\`
+          UPDATE tickets SET status = N'resolved', resolved_at = SYSUTCDATETIME()
+          OUTPUT INSERTED.id, INSERTED.organization, INSERTED.requester, INSERTED.assignee,
+            INSERTED.subject, INSERTED.body, INSERTED.status, INSERTED.priority,
+            INSERTED.created_at, INSERTED.resolved_at
+          WHERE id = @id
+        \`);
+      return recordset[0] ?? null;
+    },
+    assign: async (id: number, assignee: string): Promise<Ticket | null> => {
+      const { recordset } = await pool
+        .request()
+        .input("id", id)
+        .input("assignee", assignee)
+        .query<Ticket>(\`
+          UPDATE tickets SET assignee = @assignee
+          OUTPUT INSERTED.id, INSERTED.organization, INSERTED.requester, INSERTED.assignee,
+            INSERTED.subject, INSERTED.body, INSERTED.status, INSERTED.priority,
+            INSERTED.created_at, INSERTED.resolved_at
+          WHERE id = @id
+        \`);
+      return recordset[0] ?? null;
+    },
+  },
+  comments: {
+    add: async (input: NewComment): Promise<Comment> => {
+      const { recordset } = await pool
+        .request()
+        .input("ticketId", input.ticketId)
+        .input("author", input.author)
+        .input("body", input.body)
+        .query<Comment>(\`
+          INSERT INTO comments (ticket_id, author, body, created_at)
+          OUTPUT INSERTED.id, INSERTED.ticket_id, INSERTED.author, INSERTED.body, INSERTED.created_at
+          VALUES (@ticketId, @author, @body, SYSUTCDATETIME())
+        \`);
+      return recordset[0]!;
+    },
+  },`,
+  },
+  sqlite: {
+    connection: "db",
+    body: `  tickets: {
+    resolve: async (id: number): Promise<Ticket | null> =>
+      db
+        .query<Ticket, [number]>(
+          \`UPDATE tickets SET status = 'resolved', resolved_at = datetime('now') WHERE id = ?
+           RETURNING id, organization, requester, assignee, subject, body, status, priority, created_at, resolved_at\`,
+        )
+        .get(id),
+    assign: async (id: number, assignee: string): Promise<Ticket | null> =>
+      db
+        .query<Ticket, [number, string]>(
+          \`UPDATE tickets SET assignee = ? WHERE id = ?
+           RETURNING id, organization, requester, assignee, subject, body, status, priority, created_at, resolved_at\`,
+        )
+        .get(assignee, id),
+  },
+  comments: {
+    add: async (input: NewComment): Promise<Comment> =>
+      db
+        .query<Comment, [number, string, string]>(
+          \`INSERT INTO comments (ticket_id, author, body, created_at) VALUES (?, ?, ?, datetime('now'))
+           RETURNING id, ticket_id, author, body, created_at\`,
+        )
+        .get(input.ticketId, input.author, input.body)!,
+  },`,
+  },
+};
 
-export const createRepository = (() => ({
-  main: {},
-})) satisfies CustomRepositoryFactory<"${values.database}">;
+const repository = ({ database }: ProjectValues) => {
+  const { connection, body } = REPOSITORY[database];
+  return `import type { CustomRepositoryFactory } from "@graphoria/server/config";
+
+export type Ticket = {
+  id: number;
+  organization: string;
+  requester: string;
+  assignee: string | null;
+  subject: string;
+  body: string;
+  status: string;
+  priority: string;
+  created_at: string;
+  resolved_at: string | null;
+};
+
+export type NewComment = { ticketId: number; author: string; body: string };
+export type Comment = { id: number; ticket_id: number; author: string; body: string; created_at: string };
+
+// The typed data access behind the operations in graphoria.ts, built once on
+// the "main" database's connection. \`satisfies\` types that connection for the
+// engine.
+export const createRepository = ((${connection}) => ({
+${body}
+})) satisfies CustomRepositoryFactory<"${database}">;
+
+// What operation.typed<Repository>() hands a handler as \`repository\`, keyed by
+// database name.
+export type Repository = { main: ReturnType<typeof createRepository> };
+`;
+};
+
+const OPERATION_SCHEMAS = `
+// What a ticket looks like on the way out, and the bodies of the three agent
+// mutations.
+const ticket = z.object({
+  id: z.number().int(),
+  organization: z.string(),
+  requester: z.string(),
+  assignee: z.string().nullable(),
+  subject: z.string(),
+  body: z.string(),
+  status: z.enum(["open", "pending", "resolved"]),
+  priority: z.enum(["low", "normal", "high"]),
+  created_at: z.string(),
+  resolved_at: z.string().nullable(),
+});
+
+const comment = z.object({
+  id: z.number().int(),
+  ticket_id: z.number().int(),
+  author: z.string(),
+  body: z.string(),
+  created_at: z.string(),
+});
+
+const assignTicketInput = z.object({ id: z.number().int(), assignee: z.string().min(1) });
+const resolveTicketInput = z.object({ id: z.number().int() });
+const addCommentInput = z.object({
+  ticketId: z.number().int(),
+  author: z.string().min(1),
+  body: z.string().min(1),
+});
 `;
 
-const graphoriaConfig = (values: ProjectValues) => `${values.trpc ? '// The output types of the plain-string operations, which bun run types writes.\nimport type {} from "./graphoria-env";\n' : ""}import type { ConfigurationFn } from "@graphoria/server/config";
+const operationsConfig = (values: ProjectValues) => {
+  const schema = seedSchema(values);
+  return `  operations: {
+    // GET /rest/tickets answers from this process first, then from Redis, and
+    // runs the query again once the entry is 10 seconds old. It runs as its
+    // caller, so each role's row filter applies.
+    tickets: operation({
+      query: "query { ${schema}_tickets(orderBy: { created_at: DESC }) { id organization requester assignee subject body status priority created_at resolved_at ${schema}_comments { id ticket_id author body created_at } } }",
+      rest: { path: "/tickets", method: "GET" },
+      cache: { ttl: 10_000, max: 100 },
+    }),
+    // POST /rest/assign-ticket: an agent hands a ticket to a colleague.
+    assignTicket: operation.typed<Repository>()({
+      input: assignTicketInput,
+      output: ticket.nullable(),
+      rest: { path: "/assign-ticket", method: "POST", body: assignTicketInput },
+      handler: ({ repository }, { id, assignee }) => repository.main.tickets.assign(id, assignee),
+    }),
+    // POST /rest/resolve-ticket: an agent closes a ticket.
+    resolveTicket: operation.typed<Repository>()({
+      input: resolveTicketInput,
+      output: ticket.nullable(),
+      rest: { path: "/resolve-ticket", method: "POST", body: resolveTicketInput },
+      handler: ({ repository }, { id }) => repository.main.tickets.resolve(id),
+    }),
+    // POST /rest/add-comment: an agent replies on a ticket.
+    addComment: operation.typed<Repository>()({
+      input: addCommentInput,
+      output: comment,
+      rest: { path: "/add-comment", method: "POST", body: addCommentInput },
+      handler: ({ repository }, input) => repository.main.comments.add(input),
+    }),
+  },
+`;
+};
 
-import { createRepository } from "./repository";
+const graphoriaConfig = (values: ProjectValues) => `${values.trpc ? '// The output types of the plain-string operations, which bun run types writes.\nimport type {} from "./graphoria-env";\n' : ""}import { operation, z } from "@graphoria/server/config";
+import type { ConfigurationFn } from "@graphoria/server/config";
+
+import { createRepository, type Repository } from "./repository";
 
 // Bun loads these from .env; in Docker Compose they come from the environment.
 const env = (name: string) => {
@@ -99,7 +342,7 @@ const env = (name: string) => {
   if (!value) throw new Error(\`\${name} is not set (see .env)\`);
   return value;
 };
-
+${OPERATION_SCHEMAS}
 export default (() => ({
   name: ${JSON.stringify(values.name)},
   version: "1.0.0",
@@ -111,7 +354,7 @@ export default (() => ({
 ${values.database === "sqlite" ? SQLITE_CONNECTION : SERVER_CONNECTION}${values.database === "mysql" ? MYSQL_CONNECTION_OPTIONS : ""}      repository: createRepository,
     },
   ],
-${values.auth ? authConfig(values) : anonymousGrant(values)}})) satisfies ConfigurationFn;
+${operationsConfig(values)}${values.auth ? authConfig(values) : anonymousGrant(values)}})) satisfies ConfigurationFn;
 `;
 
 const pgSeed = `-- Runs once, when the Postgres volume is first created. \`docker compose down -v\` resets it.
