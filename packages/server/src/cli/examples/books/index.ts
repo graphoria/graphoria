@@ -1,20 +1,15 @@
-import type { DemoUsers, GuideContext } from "../../initExamples";
-import type { Paint } from "../../paint";
-import type { InitAnswers, ProjectValues, Versions } from "./templates";
+import type { GuideContext } from "../../initExamples";
+import type { InitAnswers, ProjectValues, Versions } from "../core";
 
-import { renderProject, seedSchema } from "./templates";
+import { seedAuthCommands } from "../../initExamples";
+import { seedSchema } from "../core";
+import { renderProject } from "./templates";
 
 const sampleQuery = (
   answers: Pick<InitAnswers, "database" | "dbName" | "virtualColumns">,
 ): string => {
   const schema = seedSchema(answers);
   return `{ ${schema}_authors { name ${schema}_books { title${answers.virtualColumns ? " age" : ""} } } }`;
-};
-
-export const seedAuthCommands = (users: DemoUsers, paint: Paint): string[] => {
-  const seed = (role: "reader" | "editor", password: string) =>
-    `  ${paint.code(`bunx graphoria seed-auth --user ${role} --password `)}${paint.secret(password)}${paint.code(` --role ${role} --config ./graphoria.ts`)}`;
-  return [seed("reader", users.reader), seed("editor", users.editor)];
 };
 
 const guide = (ctx: GuideContext) => {

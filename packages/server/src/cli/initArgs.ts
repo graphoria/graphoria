@@ -1,7 +1,7 @@
 import { parseArgs } from "util";
 
 import type { DatabaseType } from "../config";
-import type { ExampleId } from "./initExamples";
+import type { ExampleId } from "./examples/core";
 
 import { EXAMPLE_IDS, isExampleId } from "./initExamples";
 

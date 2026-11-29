@@ -17,10 +17,10 @@ import {
   METRICS_FILES,
   PROJECT_FILES,
   TRPC_FILES,
-  renderProject,
-  type ProjectValues,
   upSteps,
-} from "./templates";
+} from "../core";
+import type { ProjectValues } from "../core";
+import { renderProject } from "./templates";
 import { EMPTY_OPERATION_TYPES } from "../../operationTypes";
 
 const STARTER = join(import.meta.dir, "../../../../../../examples/docker-compose-starter");

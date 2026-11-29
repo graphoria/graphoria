@@ -6,15 +6,20 @@ import { customAlphabet } from "nanoid";
 import type { DatabaseType } from "../config";
 import type { InitArgs } from "./initArgs";
 import type { DemoUsers, Extra, InitExample } from "./initExamples";
-import type { HostPorts, InitAnswers } from "./examples/books/templates";
+import type { HostPorts, InitAnswers } from "./examples/core";
 import type { Paint } from "./paint";
 import type { Step } from "./progress";
 import type { Ask, Choice, MultiSelect, Say, Select } from "./prompt";
 
 import { version } from "../../package.json";
 import { DATABASE_TYPES, dbNameError, parseInitArgs, portError } from "./initArgs";
-import { DEFAULT_EXAMPLE, EXTRA_FLAGS, INIT_EXAMPLES, exampleOf } from "./initExamples";
-import { seedAuthCommands } from "./examples/books";
+import {
+  DEFAULT_EXAMPLE,
+  EXTRA_FLAGS,
+  INIT_EXAMPLES,
+  exampleOf,
+  seedAuthCommands,
+} from "./initExamples";
 import {
   DEFAULT_PORTS,
   ENGINES,
@@ -25,7 +30,7 @@ import {
   TRPC_ENV_FILES,
   TRPC_FILES,
   upSteps,
-} from "./examples/books/templates";
+} from "./examples/core";
 import { PLAIN_PAINT, paintFor } from "./paint";
 import { runSteps } from "./progress";
 import { ask, interactive, multiSelect, select } from "./prompt";

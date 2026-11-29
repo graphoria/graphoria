@@ -1,11 +1,17 @@
 import type { Paint } from "./paint";
-import type { InitAnswers, ProjectValues, Versions } from "./examples/books/templates";
+import type { ExampleId, InitAnswers, ProjectValues, Versions } from "./examples/core";
 
 import { booksExample } from "./examples/books";
 
-export type ExampleId = "books";
+export type { ExampleId } from "./examples/core";
 
 export type DemoUsers = { reader: string; editor: string };
+
+export const seedAuthCommands = (users: DemoUsers, paint: Paint): string[] => {
+  const seed = (role: "reader" | "editor", password: string) =>
+    `  ${paint.code(`bunx graphoria seed-auth --user ${role} --password `)}${paint.secret(password)}${paint.code(` --role ${role} --config ./graphoria.ts`)}`;
+  return [seed("reader", users.reader), seed("editor", users.editor)];
+};
 
 export type Extra =
   | "rabbitmq"

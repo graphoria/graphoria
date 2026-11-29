@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import type { InitIO } from "./init";
 import type { InitArgs } from "./initArgs";
-import type { InitAnswers } from "./examples/books/templates";
+import type { InitAnswers } from "./examples/core";
 import type { Choice } from "./prompt";
 
 import {
@@ -25,7 +25,7 @@ import {
   upCommand,
 } from "./init";
 import { INIT_EXAMPLES } from "./initExamples";
-import { DEFAULT_PORTS } from "./examples/books/templates";
+import { DEFAULT_PORTS } from "./examples/core";
 import { COLOR_PAINT, PLAIN_PAINT } from "./paint";
 
 const ARGS: InitArgs = { yes: false, install: true, up: false };
