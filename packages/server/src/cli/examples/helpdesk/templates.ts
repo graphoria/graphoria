@@ -483,7 +483,7 @@ export default (() => ({
       name: "main",
       type: "${values.database}",
       enabled: true,
-${values.database === "sqlite" ? SQLITE_CONNECTION : SERVER_CONNECTION}${values.database === "mysql" ? MYSQL_CONNECTION_OPTIONS : ""}      repository: createRepository,${values.virtualColumns ? "\n" + schemaEntry(values) : ""}    },
+${values.database === "sqlite" ? SQLITE_CONNECTION : SERVER_CONNECTION}${values.database === "mysql" ? MYSQL_CONNECTION_OPTIONS : ""}      repository: createRepository,\n${values.virtualColumns ? schemaEntry(values) : ""}    },
   ],
 ${values.ai || values.mcp ? aiConfig(values) : ""}${values.rabbitmq ? queueConfig : ""}${values.redis ? CACHES_CONFIG : ""}${operationsConfig(values)}${values.cron ? cronConfig(values) : ""}${values.auth ? authConfig(values) : anonymousGrant(values)}})) satisfies ConfigurationFn;
 `;
