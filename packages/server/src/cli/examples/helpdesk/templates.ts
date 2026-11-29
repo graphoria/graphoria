@@ -87,8 +87,7 @@ ${values.ai ? "        ai: true,\n" : ""}      },
           },
         },
         operations: ["tickets", "assignTicket", "resolveTicket", "addComment"],
-        queues: { events: { subscribers: ["notifyResolved"] } },
-${values.ai ? "        ai: true,\n" : ""}      },
+${values.rabbitmq ? '        queues: { events: { subscribers: ["notifyResolved"] } },\n' : ""}${values.ai ? "        ai: true,\n" : ""}      },
 ${values.rateLimit ? `${anonymousRateLimitComment("      ")}      anonymous: { rateLimit: { max: 60 } },\n` : ""}    },
   },
 `;
@@ -917,7 +916,7 @@ ${
 }
 }
 
-function Inbox(${auth ? "role" : "role"}: { role${auth ? "" : "?"}: Role }) {
+function Inbox({ role }: { role${auth ? "" : "?"}: Role }) {
 ${auth ? `  const { logout } = useAuth<Role>();\n` : ""}  const [{ data, fetching, error }, reexecute] = useQuery({ query: TicketsQuery });
   const [event] = useSubscription({ query: TicketEvents });
 
@@ -992,11 +991,14 @@ ${auth ? `  const { logout } = useAuth<Role>();\n` : ""}  const [{ data, fetchin
             </button>
             {selected === ticket.id && (
               <div className="mt-3 space-y-2 border-t border-gray-100 pt-3">
-                {ticket.${schema}_comments.map((entry) => (
-                  <p key={entry.id} className="text-sm">
-                    <strong>{entry.author}</strong> {entry.body}
-                  </p>
-                ))}
+                {ticket.${schema}_comments?.map(
+                  (entry) =>
+                    entry && (
+                      <p key={entry.id} className="text-sm">
+                        <strong>{entry.author}</strong> {entry.body}
+                      </p>
+                    ),
+                )}
               </div>
             )}
           </li>

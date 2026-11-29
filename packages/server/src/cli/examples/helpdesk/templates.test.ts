@@ -55,6 +55,17 @@ describe("helpdesk roles", () => {
     expect(config).toContain("_tickets: { organization:");
   });
 
+  it("grants the agent queue only when RabbitMQ is on", () => {
+    const without = renderProject({ ...BASE, auth: true, rabbitmq: false }, VERSIONS)[
+      "graphoria.ts"
+    ]!;
+    const withQueue = renderProject({ ...BASE, auth: true, rabbitmq: true }, VERSIONS)[
+      "graphoria.ts"
+    ]!;
+    expect(without).not.toContain("queues:");
+    expect(withQueue).toContain('queues: { events: { subscribers: ["notifyResolved"] } }');
+  });
+
   it("hands the anonymous role every table without auth", () => {
     const config = renderProject({ ...BASE, auth: false }, VERSIONS)["graphoria.ts"]!;
     expect(config).toContain("enabled: false");
@@ -88,7 +99,9 @@ describe("helpdesk operations", () => {
     expect(config).toContain('path: "/assign-ticket"');
     expect(config).toContain('path: "/resolve-ticket"');
     expect(config).toContain('path: "/add-comment"');
-    expect(config).toContain('operations: ["tickets", "assignTicket", "resolveTicket", "addComment"]');
+    expect(config).toContain(
+      'operations: ["tickets", "assignTicket", "resolveTicket", "addComment"]',
+    );
   });
 });
 
@@ -114,10 +127,9 @@ describe("helpdesk events and jobs", () => {
 
   it("computes ageHours in each engine's SQL", () => {
     for (const database of DATABASE_TYPES) {
-      const config = renderProject(
-        { ...BASE, database, virtualColumns: true },
-        VERSIONS,
-      )["graphoria.ts"]!;
+      const config = renderProject({ ...BASE, database, virtualColumns: true }, VERSIONS)[
+        "graphoria.ts"
+      ]!;
       expect(config).toContain("ageHours");
     }
   });
