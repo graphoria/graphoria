@@ -1,10 +1,12 @@
-import type { DatabaseType } from "../config";
-import type { Step } from "./progress";
+import type { DatabaseType } from "../../../config";
+import type { ExampleId } from "../../initExamples";
+import type { Step } from "../../progress";
 
-import { GRAFANA_DASHBOARD } from "./grafanaDashboard";
-import { EMPTY_OPERATION_TYPES } from "./operationTypes";
+import { GRAFANA_DASHBOARD } from "../../grafanaDashboard";
+import { EMPTY_OPERATION_TYPES } from "../../operationTypes";
 
 export type InitAnswers = {
+  example: ExampleId;
   database: DatabaseType;
   dbName: string;
   dbPassword: string;

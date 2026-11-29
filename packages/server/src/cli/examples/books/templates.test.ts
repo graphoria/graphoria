@@ -3,13 +3,13 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import type { DatabaseType } from "../config";
+import type { DatabaseType } from "../../../config";
 
-import { devDependencies } from "../../package.json";
-import { genResolverName } from "../databases/transformers/genResolverName";
-import { storesInUse } from "../singletons/cache";
-import { ConfigurationZod } from "../types/zod/configuration";
-import { GRAFANA_DASHBOARD } from "./grafanaDashboard";
+import { devDependencies } from "../../../../package.json";
+import { genResolverName } from "../../../databases/transformers/genResolverName";
+import { storesInUse } from "../../../singletons/cache";
+import { ConfigurationZod } from "../../../types/zod/configuration";
+import { GRAFANA_DASHBOARD } from "../../grafanaDashboard";
 import {
   DEFAULT_PORTS,
   FRONTEND_FILES,
@@ -20,21 +20,22 @@ import {
   renderProject,
   type ProjectValues,
   upSteps,
-} from "./initTemplates";
-import { EMPTY_OPERATION_TYPES } from "./operationTypes";
+} from "./templates";
+import { EMPTY_OPERATION_TYPES } from "../../operationTypes";
 
-const STARTER = join(import.meta.dir, "../../../../examples/docker-compose-starter");
-const PLAYGROUNDS = join(import.meta.dir, "../../../playgrounds/package.json");
+const STARTER = join(import.meta.dir, "../../../../../../examples/docker-compose-starter");
+const PLAYGROUNDS = join(import.meta.dir, "../../../../../playgrounds/package.json");
 // What `@graphoria/server/config` resolves to. A generated config written outside
 // the workspace imports this instead: no node_modules above it holds the package.
-const CONFIG_SOURCE = join(import.meta.dir, "../config/index.ts");
+const CONFIG_SOURCE = join(import.meta.dir, "../../../config/index.ts");
 // The same for `@graphoria/server`, which index.ts imports.
-const SERVER_SOURCE = join(import.meta.dir, "../index.ts");
+const SERVER_SOURCE = join(import.meta.dir, "../../../index.ts");
 // The same for `@graphoria/server/trpc` and `@graphoria/react`, which web/trpc.ts imports.
-const TRPC_SOURCE = join(import.meta.dir, "../trpc/index.ts");
-const REACT_SOURCE = join(import.meta.dir, "../../../react/src/index.ts");
+const TRPC_SOURCE = join(import.meta.dir, "../../../trpc/index.ts");
+const REACT_SOURCE = join(import.meta.dir, "../../../../../react/src/index.ts");
 
 const values = (database: DatabaseType): ProjectValues => ({
+  example: "books",
   database,
   name: "my-api",
   dbName: "shop",

@@ -26,6 +26,16 @@ describe("parseInitArgs", () => {
     expect(parseInitArgs(["--database", "sqlite"]).database).toBe("sqlite");
   });
 
+  it("preselects the example with --example", () => {
+    expect(parseInitArgs(["--example", "books"]).example).toBe("books");
+    expect(parseInitArgs(["--example=books"]).example).toBe("books");
+    expect(parseInitArgs([])).not.toHaveProperty("example");
+  });
+
+  it("rejects an unknown example", () => {
+    expect(() => parseInitArgs(["--example", "unknown"])).toThrow("--example must be one of books");
+  });
+
   it("answers the database name question with --db-name", () => {
     expect(parseInitArgs(["--db-name", "shop"]).dbName).toBe("shop");
     expect(parseInitArgs(["--db-name=shop"]).dbName).toBe("shop");

@@ -5,13 +5,16 @@ import { customAlphabet } from "nanoid";
 
 import type { DatabaseType } from "../config";
 import type { InitArgs } from "./initArgs";
-import type { HostPorts, InitAnswers } from "./initTemplates";
+import type { DemoUsers, Extra, InitExample } from "./initExamples";
+import type { HostPorts, InitAnswers } from "./examples/books/templates";
 import type { Paint } from "./paint";
 import type { Step } from "./progress";
 import type { Ask, Choice, MultiSelect, Say, Select } from "./prompt";
 
 import { version } from "../../package.json";
 import { DATABASE_TYPES, dbNameError, parseInitArgs, portError } from "./initArgs";
+import { DEFAULT_EXAMPLE, EXTRA_FLAGS, INIT_EXAMPLES, exampleOf } from "./initExamples";
+import { seedAuthCommands } from "./examples/books";
 import {
   DEFAULT_PORTS,
   ENGINES,
@@ -21,10 +24,8 @@ import {
   PROJECT_FILES,
   TRPC_ENV_FILES,
   TRPC_FILES,
-  renderProject,
-  seedSchema,
   upSteps,
-} from "./initTemplates";
+} from "./examples/books/templates";
 import { PLAIN_PAINT, paintFor } from "./paint";
 import { runSteps } from "./progress";
 import { ask, interactive, multiSelect, select } from "./prompt";
@@ -44,27 +45,21 @@ const DATABASE_LABELS: Record<DatabaseType, string> = {
   sqlite: "SQLite",
 };
 
-type Extra =
-  | "rabbitmq"
-  | "ai"
-  | "mcp"
-  | "auth"
-  | "redis"
-  | "dataTools"
-  | "frontend"
-  | "trpc"
-  | "cron"
-  | "rateLimit"
-  | "metrics"
-  | "tracing"
-  | "virtualColumns";
-
-const extraChoice = (value: Extra, label: string, hint: string, group: string): Choice<Extra> => ({
-  value,
-  label,
-  hint,
-  group,
-});
+const EXTRA_CHOICES: readonly { value: Extra; label: string; group: string }[] = [
+  { value: "frontend", label: "React frontend", group: "App" },
+  { value: "trpc", label: "tRPC", group: "App" },
+  { value: "auth", label: "Login", group: "Access" },
+  { value: "rateLimit", label: "Rate limits", group: "Access" },
+  { value: "rabbitmq", label: "RabbitMQ", group: "Events & jobs" },
+  { value: "cron", label: "Cron job", group: "Events & jobs" },
+  { value: "virtualColumns", label: "Computed column", group: "Data" },
+  { value: "redis", label: "Redis", group: "Data" },
+  { value: "dataTools", label: "Data tools", group: "Data" },
+  { value: "ai", label: "AI agent", group: "AI" },
+  { value: "mcp", label: "MCP server", group: "AI" },
+  { value: "metrics", label: "Metrics", group: "Observability" },
+  { value: "tracing", label: "Tracing", group: "Observability" },
+];
 
 export const isPortFree = (port: number): boolean => {
   try {
@@ -148,7 +143,24 @@ const question = async (
   }
 };
 
-export const collectAnswers = async (args: InitArgs, io: InitIO): Promise<InitAnswers> => {
+export const collectAnswers = async (
+  args: InitArgs,
+  io: InitIO,
+  examples: readonly InitExample[] = INIT_EXAMPLES,
+): Promise<InitAnswers> => {
+  const example =
+    args.example ??
+    (await io.select(
+      "Example",
+      examples.map(({ id, label, hint }) => ({ value: id, label, hint })),
+      Math.max(
+        0,
+        examples.findIndex(({ id }) => id === DEFAULT_EXAMPLE),
+      ),
+    ));
+  const definition = examples.find(({ id }) => id === example);
+  if (!definition) throw new Error(`--example ${example} is not in the catalog`);
+
   const database =
     args.database ??
     (await io.select(
@@ -180,65 +192,27 @@ export const collectAnswers = async (args: InitArgs, io: InitIO): Promise<InitAn
     }
   }
 
-  const extraChoices: Choice<Extra>[] = [
-    ...(args.frontend === undefined
-      ? [extraChoice("frontend", "React frontend", "app at localhost:3000", "App")]
-      : []),
-    ...(args.trpc === undefined
-      ? [extraChoice("trpc", "tRPC", "operations as typed procedures at /trpc", "App")]
-      : []),
-    ...(args.auth === undefined
-      ? [extraChoice("auth", "Login", "two roles, reader and editor", "Access")]
-      : []),
-    ...(args.rateLimit === undefined
-      ? [extraChoice("rateLimit", "Rate limits", "requests a minute per caller", "Access")]
-      : []),
-    ...(args.rabbitmq === undefined
-      ? [extraChoice("rabbitmq", "RabbitMQ", "queues demo", "Events & jobs")]
-      : []),
-    ...(args.cron === undefined
-      ? [extraChoice("cron", "Cron job", "logs the book count every minute", "Events & jobs")]
-      : []),
-    ...(args.virtualColumns === undefined
-      ? [extraChoice("virtualColumns", "Computed column", "books.age, worked out in SQL", "Data")]
-      : []),
-    ...(args.redis === undefined
-      ? [extraChoice("redis", "Redis", "cache, token store, rate limits", "Data")]
-      : []),
-    ...(args.dataTools === undefined
-      ? [extraChoice("dataTools", "Data tools", "dbgate, and Redis Commander with Redis", "Data")]
-      : []),
-    ...(args.ai === undefined
-      ? [extraChoice("ai", "AI agent", "natural-language queries, needs Ollama", "AI")]
-      : []),
-    ...(args.mcp === undefined
-      ? [extraChoice("mcp", "MCP server", "tools for LLM clients at /mcp", "AI")]
-      : []),
-    ...(args.metrics === undefined
-      ? [extraChoice("metrics", "Metrics", "Prometheus and a Grafana dashboard", "Observability")]
-      : []),
-    ...(args.tracing === undefined
-      ? [
-          extraChoice(
-            "tracing",
-            "Tracing",
-            "spans per request in Jaeger and Grafana",
-            "Observability",
-          ),
-        ]
-      : []),
-  ];
+  const extraChoices: Choice<Extra>[] = EXTRA_CHOICES.flatMap((choice) => {
+    const extra = definition.extras[choice.value];
+    if (!extra) {
+      if (args[choice.value] !== undefined) {
+        throw new Error(`${example} example does not support --${EXTRA_FLAGS[choice.value]}`);
+      }
+      return [];
+    }
+    return args[choice.value] === undefined ? [{ ...choice, hint: extra.hint }] : [];
+  });
+  const initial = EXTRA_CHOICES.flatMap(({ value }) =>
+    definition.extras[value]?.default ? [value] : [],
+  );
   const extras =
     extraChoices.length === 0
       ? []
-      : await io.multiSelect<Extra>("Select extras", extraChoices, [
-          "frontend",
-          "auth",
-          "rabbitmq",
-        ]);
+      : await io.multiSelect<Extra>("Select extras", extraChoices, initial);
   const chosen = new Set(extras);
 
   const answers = {
+    example,
     database,
     dbName,
     dbPassword,
@@ -360,17 +334,15 @@ export const portNotes = (
 };
 
 export const sampleQuery = (
-  answers: Pick<InitAnswers, "database" | "dbName" | "virtualColumns">,
-): string => {
-  const schema = seedSchema(answers);
-  return `{ ${schema}_authors { name ${schema}_books { title${answers.virtualColumns ? " age" : ""} } } }`;
-};
+  answers: Pick<InitAnswers, "example" | "database" | "dbName" | "virtualColumns">,
+): string => exampleOf(answers.example).sampleQuery(answers);
 
 // --yes ticks the frontend, Login and RabbitMQ, as the extras menu does, so one
 // left out needs its --no flag.
 export const recreateCommand = (answers: InitAnswers, installed: boolean, up = false): string =>
   [
     "bunx graphoria init --yes",
+    `--example ${answers.example}`,
     `--database ${answers.database}`,
     `--db-name ${answers.dbName}`,
     ...(answers.database !== "sqlite" && answers.dbPortGiven
@@ -397,26 +369,6 @@ export const recreateCommand = (answers: InitAnswers, installed: boolean, up = f
 // the project has them.
 export const upCommand = ({ frontend, trpc }: Pick<InitAnswers, "frontend" | "trpc">): string[] =>
   frontend || trpc ? ["bun", "run", "up"] : ["docker", "compose", "up", "-d", "--build"];
-
-type DemoUsers = { reader: string; editor: string };
-
-const seedCommands = (
-  { database }: Pick<InitAnswers, "database">,
-  users: DemoUsers,
-  paint: Paint,
-) => {
-  const seed = (role: "reader" | "editor", password: string) =>
-    `  ${paint.code(`bunx graphoria seed-auth --user ${role} --password `)}${paint.secret(password)}${paint.code(` --role ${role} --config ./graphoria.ts`)}`;
-  return [
-    seed("reader", users.reader),
-    seed("editor", users.editor),
-    ...(database === "sqlite"
-      ? [
-          `(SQLite in Docker: run them inside the container, prefixed with ${paint.code("`docker compose exec graphoria`")}.)`,
-        ]
-      : []),
-  ];
-};
 
 export const nextSteps = (
   answers: InitAnswers,
@@ -499,38 +451,13 @@ export const nextSteps = (
     ? `${paint.name("Grafana")} opens on the Graphoria dashboard at ${link(ports.grafana)} in the Docker run: Prometheus scrapes the graphoria service, not a host run${answers.tracing ? "; the traces are under Explore → Jaeger" : ""}.`
     : `${paint.name("Grafana")} shows the traces at ${link(ports.grafana)}, under Explore → Jaeger.`;
 
+  const parts = exampleOf(answers.example).guide({ values: answers, users, paint, link });
+
   return [
     ...run,
-    ...(answers.auth && users
-      ? [
-          "",
-          `${paint.name("Two demo users")}, one per role. Once the database is up, create them:`,
-          ...seedCommands(answers, users, paint),
-          "Without a token you read the authors. A reader also reads the published books; an editor",
-          "reads every book, adds drafts (addBook) and publishes them (publishBook).",
-          "Log in with auth_login in GraphiQL or POST /rest/auth/login, then send",
-          `Authorization: Bearer <access_token>${answers.frontend ? `, or sign in at ${link(ports.app)}` : ""}.`,
-        ]
-      : []),
-    ...(answers.rabbitmq
-      ? [
-          "",
-          `${paint.name("RabbitMQ")} management UI: ${link(ports.rabbitmqManagement)} (user RABBITMQ_USER, password RABBITMQ_PASSWORD from .env)`,
-          `Publish with the events_bookAdded mutation; subscribe with events_onBookAdded.${answers.auth ? " Both take an editor's token or the admin secret." : ""}`,
-          ...(answers.auth
-            ? [
-                "publishBook publishes events_bookPublished; a reader too subscribes with events_onBookPublished.",
-              ]
-            : []),
-        ]
-      : []),
-    ...(answers.ai
-      ? [
-          "",
-          `The ${paint.name("AI agent")} answers /rest/ai and GraphiQL's ask field${answers.auth ? " for a reader or an editor" : ""}.`,
-          `Ollama must run on the host, so use ${paint.code("bun run dev")}, not ${paint.code("docker compose up")}.`,
-        ]
-      : []),
+    ...(parts.auth ? ["", ...parts.auth] : []),
+    ...(parts.rabbitmq ? ["", ...parts.rabbitmq] : []),
+    ...(parts.ai ? ["", ...parts.ai] : []),
     ...(answers.mcp
       ? [
           "",
@@ -542,14 +469,7 @@ export const nextSteps = (
               : "without a header a client reads no table; send the admin secret.",
         ]
       : []),
-    ...(answers.redis
-      ? [
-          "",
-          answers.auth
-            ? `${paint.name("Redis")} caches GET /rest/books, for a reader or an editor, behind each process's own copy (caches in graphoria.ts). AUTH_STORE in .env points the auth token store at it, and RATE_LIMIT_STORE the rate limits${answers.rateLimit ? "" : " once you turn them on"}. With ${paint.code("bun run dev")}, start it first: a token the server cannot check there reads as no token.`
-            : `${paint.name("Redis")} caches GET /rest/books behind each process's own copy (caches in graphoria.ts). ${answers.rateLimit ? "RATE_LIMIT_STORE in .env points the rate limits at it, and AUTH_STORE the auth token store once you turn auth on." : "AUTH_STORE and RATE_LIMIT_STORE in .env point the auth token store and the rate limits at it once you turn them on."}`,
-        ]
-      : []),
+    ...(parts.redis ? ["", parts.redis] : []),
     ...(answers.dataTools
       ? [
           "",
@@ -581,12 +501,7 @@ export const nextSteps = (
           `A client made with @trpc/client types them from graphoria.ts through TRPCRouterOf from @graphoria/server/trpc${answers.auth && answers.frontend ? ", as web/trpc.ts does for the app's Publish button" : ""}.`,
         ]
       : []),
-    ...(answers.cron
-      ? [
-          "",
-          `The ${paint.name("cron job")} booksReport (cron in graphoria.ts) logs the number of books${answers.auth ? " and of drafts" : ""} every minute; in Docker, read it with ${paint.code("docker compose logs -f graphoria")}.`,
-        ]
-      : []),
+    ...(parts.cron ? ["", parts.cron] : []),
     ...(answers.rateLimit
       ? [
           "",
@@ -606,15 +521,10 @@ export const nextSteps = (
         ]
       : []),
     ...(answers.metrics || answers.tracing ? [grafana] : []),
-    ...(answers.virtualColumns
-      ? [
-          "",
-          `${paint.name("Computed column")}: each book's age, the years since it was published, is worked out by the database on every read (schema in graphoria.ts) and never stored.`,
-        ]
-      : []),
+    ...(parts.virtualColumns ? ["", parts.virtualColumns] : []),
     "",
     "The admin secret is ADMIN_SECRET in .env; send it in the x-admin-secret header.",
-    `Try${answers.auth ? ", as a reader, an editor or with the admin secret" : ""}: ${paint.code(sampleQuery(answers))}`,
+    parts.tryLine,
     "",
     "Recreate this setup in a new directory without prompts (the secrets are regenerated):",
     command(recreateCommand(answers, installed, up)),
@@ -622,7 +532,7 @@ export const nextSteps = (
 };
 
 const USAGE =
-  "Usage: graphoria init [--yes] [--database pg|mysql|mssql|sqlite] [--db-name <name>] [--db-port <port>] [--frontend] [--trpc] [--auth] [--rate-limit] [--rabbitmq] [--cron] [--virtual-columns] [--redis] [--data-tools] [--ai] [--mcp] [--metrics] [--tracing] [--no-install] [--up]";
+  "Usage: graphoria init [--yes] [--example books] [--database pg|mysql|mssql|sqlite] [--db-name <name>] [--db-port <port>] [--frontend] [--trpc] [--auth] [--rate-limit] [--rabbitmq] [--cron] [--virtual-columns] [--redis] [--data-tools] [--ai] [--mcp] [--metrics] [--tracing] [--no-install] [--up]";
 
 const noTerminal = (question: string): never => {
   console.error(`init: no terminal to ask "${question}" in, so nothing was written.`);
@@ -726,7 +636,7 @@ export const initCommand = async (argv: string[]): Promise<never> => {
   const users = answers.auth
     ? { reader: generatePassword(), editor: generatePassword() }
     : undefined;
-  const files = renderProject(
+  const files = exampleOf(answers.example).renderProject(
     {
       ...answers,
       name,
@@ -766,7 +676,7 @@ export const initCommand = async (argv: string[]): Promise<never> => {
       console.log(
         [
           `${paint.name("Two demo users")}, one per role; their passwords print only here. Once the database is up, create them:`,
-          ...seedCommands(answers, users, paint),
+          ...seedAuthCommands(users, paint),
           "",
         ].join("\n"),
       );

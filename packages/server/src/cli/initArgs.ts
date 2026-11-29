@@ -1,9 +1,13 @@
 import { parseArgs } from "util";
 
 import type { DatabaseType } from "../config";
+import type { ExampleId } from "./initExamples";
+
+import { EXAMPLE_IDS, isExampleId } from "./initExamples";
 
 export type InitArgs = {
   yes: boolean;
+  example?: ExampleId;
   database?: DatabaseType;
   dbName?: string;
   dbPort?: number;
@@ -48,6 +52,7 @@ export const parseInitArgs = (argv: string[]): InitArgs => {
     args: argv,
     options: {
       yes: { type: "boolean", short: "y", default: false },
+      example: { type: "string" },
       database: { type: "string", short: "d" },
       "db-name": { type: "string" },
       "db-port": { type: "string" },
@@ -79,6 +84,10 @@ export const parseInitArgs = (argv: string[]): InitArgs => {
     throw new Error(`--database must be one of ${DATABASE_TYPES.join(", ")}`);
   }
 
+  if (values.example !== undefined && !isExampleId(values.example)) {
+    throw new Error(`--example must be one of ${EXAMPLE_IDS.join(", ")}`);
+  }
+
   const dbNameReason = values["db-name"] !== undefined ? dbNameError(values["db-name"]) : undefined;
   if (dbNameReason) throw new Error(`--db-name: ${dbNameReason}`);
 
@@ -87,6 +96,7 @@ export const parseInitArgs = (argv: string[]): InitArgs => {
 
   return {
     yes: values.yes,
+    ...(values.example !== undefined && { example: values.example }),
     ...(values.database !== undefined && { database: values.database }),
     ...(values["db-name"] !== undefined && { dbName: values["db-name"] }),
     ...(values["db-port"] !== undefined && { dbPort: Number(values["db-port"]) }),

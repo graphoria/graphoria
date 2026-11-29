@@ -741,13 +741,21 @@ describe("cli init", () => {
     cwds.push(cwd);
 
     expect(result.exitCode).toBe(2);
-    expect(result.stderr.toString()).toContain('no terminal to ask "Database engine" in');
+    expect(result.stderr.toString()).toContain('no terminal to ask "Example" in');
     expect(result.stderr.toString()).toContain("Usage: graphoria init");
     expect(await readdir(cwd)).toEqual([]);
   });
 
   it("stops at the first question no flag answers, without a terminal", async () => {
-    const { cwd, result } = await init(["--database", "pg", "--db-name", "shop", "--no-install"]);
+    const { cwd, result } = await init([
+      "--example",
+      "books",
+      "--database",
+      "pg",
+      "--db-name",
+      "shop",
+      "--no-install",
+    ]);
     cwds.push(cwd);
 
     expect(result.exitCode).toBe(2);
@@ -757,6 +765,8 @@ describe("cli init", () => {
 
   it("needs no terminal when the flags answer every question", async () => {
     const { cwd, result } = await init([
+      "--example",
+      "books",
       "--database",
       "sqlite",
       "--db-name",
@@ -786,6 +796,7 @@ describe("cli init", () => {
     const { cwd, exitCode, output } = await initInTerminal(
       ["--no-install"],
       [
+        ["Example", "\r"],
         ["Database engine", "\x1b[B\r"],
         ["Database name", "shop\r"],
         ["Database password", "\r"],
@@ -813,8 +824,8 @@ describe("cli init", () => {
       ["--no-install"],
       [
         [
-          "Database engine",
-          "\x1b[B\rBad\rshop\rSecret12\r3307\r \x1b[B\x1b[B \x1b[B\x1b[B\x1b[B\x1b[B\x1b[B \r",
+          "Example",
+          "\r\x1b[B\rBad\rshop\rSecret12\r3307\r \x1b[B\x1b[B \x1b[B\x1b[B\x1b[B\x1b[B\x1b[B \r",
         ],
       ],
     );
@@ -838,6 +849,7 @@ describe("cli init", () => {
     const { cwd, exitCode, output } = await initInTerminal(
       ["--no-install"],
       [
+        ["Example", "\r"],
         ["Database engine", "\r"],
         ["Database name", "sh\x03"],
       ],
@@ -851,10 +863,7 @@ describe("cli init", () => {
   }, 30_000);
 
   it("exits 130 on ctrl+c in a menu, writing nothing", async () => {
-    const { cwd, exitCode, output } = await initInTerminal(
-      ["--no-install"],
-      [["Database engine", "\x03"]],
-    );
+    const { cwd, exitCode, output } = await initInTerminal(["--no-install"], [["Example", "\x03"]]);
     cwds.push(cwd);
 
     expect(exitCode).toBe(130);
