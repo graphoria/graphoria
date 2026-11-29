@@ -370,7 +370,7 @@ export const generateMutationType = (mergedEntities: MergedEntities, hasRoles: b
   const operationsWithMutations = Object.entries(mergedEntities.operations)
     .filter(
       ([, operationConfig]) =>
-        operationConfig.graphql.enabled && (operationConfig.rest?.method || "GET") !== "GET",
+        operationConfig.graphql.enabled && operationConfig.type === "mutation",
     )
     .map(([operationName, operationConfig]) => {
       const inputShape = convertFromZod(operationConfig.input);

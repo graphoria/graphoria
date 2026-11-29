@@ -61,7 +61,7 @@ const buildRouter = (role: string, { gql, rest }: RoleHandlers, argumentless: Se
     // The auth routes stay on REST and GraphQL.
     if (route.authOperation) continue;
 
-    const type = route.rest?.method === "GET" ? "query" : "mutation";
+    const { type } = route;
 
     if (!route.input && (route.rest?.pathParams || route.rest?.queryParams || route.rest?.body)) {
       argumentless.add(name);

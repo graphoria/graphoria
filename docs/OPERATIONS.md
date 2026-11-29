@@ -253,6 +253,17 @@ A `PUT`, `PATCH` or `DELETE` operation's body is now parsed by its `rest.body`, 
 
 An operation whose `query` does not validate now fails the boot, auth on or off, with graphql-js's messages (`Endpoint <key> has invalid query: …`). With auth off, or granted to no role but the superadmin one, it booted and every call answered `401`. This covers a `query` that reads a [remote schema](./REMOTE_SCHEMAS.md) unreachable at boot, whose fields are then absent: with auth on and a role granted the operation, 0.7 failed that boot too.
 
+An operation now has a `type`, `query` or `mutation`, which GraphQL, tRPC and the typed client read. Left out, it comes from `rest.method` (none or `GET`: a query, any other: a mutation), so an operation written for 0.7 keeps its kind. Two now fail the boot: one whose `query` is a GraphQL mutation on a `GET` route, or without `rest`, and a cached query served over a method other than `GET`, which that method makes a mutation. Write `type: "mutation"` with a method other than `GET`, or `type: "query"`:
+
+```typescript
+searchBooks: operation({
+  type: "query", // 0.7 read the POST as a mutation, which cannot cache
+  query: "query ($q: String!) { main_books(where: { title: { like: $q } }) { id title } }",
+  rest: { path: "/books/search", method: "POST", body: z.object({ q: z.string() }) },
+  cache: { ttl: 10_000 },
+}),
+```
+
 ## Hooks lifecycle
 
 Three optional hooks let you extend an operation without changing its core query/handler. They run on its REST route, its [tRPC](./TRPC.md) procedure and its GraphQL field, which caches nothing.

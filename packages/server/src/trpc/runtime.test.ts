@@ -25,6 +25,7 @@ beforeAll(async () => {
 });
 
 type StubOperation = {
+  type?: "query" | "mutation";
   // oxlint-disable-next-line typescript/no-explicit-any
   handler?: (...args: any[]) => unknown;
   query?: string;
@@ -58,7 +59,12 @@ const roleOf = (
         operations: Object.fromEntries(
           Object.entries(operations).map(([name, operation]) => [
             name,
-            { ...operation, rest: { path: `/${name}`, method: "GET", ...operation.rest } },
+            {
+              // As OperationZod resolves it when no type is written.
+              type: (operation.rest?.method ?? "GET") === "GET" ? "query" : "mutation",
+              ...operation,
+              rest: { path: `/${name}`, method: "GET", ...operation.rest },
+            },
           ]),
         ),
         remoteRESTApis: [],
@@ -139,6 +145,17 @@ describe("createTRPCHandler procedures", () => {
     });
 
     const response = await mutate(handler, "create", { id: 7 });
+
+    expect(response.status).toBe(200);
+    expect(await dataOf(response)).toEqual({ id: 7 });
+  });
+
+  it("answers by the operation's type, whatever its method", async () => {
+    const handler = handlerFor({
+      user: roleOf({ search: { ...echo, type: "query", rest: { method: "POST" } } }),
+    });
+
+    const response = await query(handler, "search", { id: 7 });
 
     expect(response.status).toBe(200);
     expect(await dataOf(response)).toEqual({ id: 7 });

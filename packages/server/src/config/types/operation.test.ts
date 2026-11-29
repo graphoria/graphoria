@@ -70,6 +70,130 @@ describe("OperationZod rest.body", () => {
       true,
     );
   });
+
+  it("reads the body of a mutation on the POST its type implies", () => {
+    expect(
+      OperationZod.safeParse({
+        type: "mutation",
+        handler: async () => true,
+        rest: { path: "/books", body },
+      }).success,
+    ).toBe(true);
+  });
+});
+
+describe("OperationZod type", () => {
+  const handler = async () => true;
+  const mutationDocument = "mutation { bump { n } }";
+  const issuesOf = (operation: unknown) => OperationZod.safeParse(operation).error?.issues ?? [];
+
+  it.each([
+    ["written", { type: "query", query, rest: { path: "/q", method: "POST" } }, "query", "POST"],
+    ["left out, no method", { query, rest: { path: "/q" } }, "query", "GET"],
+    ["left out, GET", { query, rest: { path: "/q", method: "GET" } }, "query", "GET"],
+    ["left out, POST", { query, rest: { path: "/q", method: "POST" } }, "mutation", "POST"],
+    ["left out, DELETE", { handler, rest: { path: "/q", method: "DELETE" } }, "mutation", "DELETE"],
+    [
+      "a mutation, no method",
+      { type: "mutation", handler, rest: { path: "/q" } },
+      "mutation",
+      "POST",
+    ],
+  ] as const)("resolves the type and the method: %s", (_case, operation, type, method) => {
+    const parsed = OperationZod.parse(operation);
+
+    expect(parsed.type).toBe(type);
+    expect(parsed.rest?.method).toBe(method);
+  });
+
+  it("refuses GET for a mutation", () => {
+    expect(
+      issuesOf({ type: "mutation", handler, rest: { path: "/q", method: "GET" } }),
+    ).toContainEqual(
+      expect.objectContaining({
+        path: ["rest", "method"],
+        message: "Operation is a mutation: rest.method cannot be GET",
+      }),
+    );
+  });
+
+  it.each(["PUT", "PATCH", "DELETE"])("refuses %s for a query", (method) => {
+    expect(issuesOf({ type: "query", query, rest: { path: "/q", method } })).toContainEqual(
+      expect.objectContaining({
+        path: ["rest", "method"],
+        message: "Operation is a query: rest.method must be GET or POST",
+      }),
+    );
+  });
+
+  it.each([
+    ["written", { type: "query", query: mutationDocument, rest: { path: "/q", method: "POST" } }],
+    ["implied by GET", { query: mutationDocument, rest: { path: "/q", method: "GET" } }],
+    ["implied by no method", { query: mutationDocument, rest: { path: "/q" } }],
+  ])("refuses a mutation document in a query operation: %s", (_case, operation) => {
+    expect(issuesOf(operation)).toContainEqual(
+      expect.objectContaining({
+        path: ["type"],
+        message: 'Operation runs a GraphQL mutation: declare type: "mutation"',
+      }),
+    );
+  });
+
+  it("runs a mutation document in a mutation operation, written or implied", () => {
+    expect(
+      OperationZod.safeParse({ type: "mutation", query: mutationDocument, rest: { path: "/q" } })
+        .success,
+    ).toBe(true);
+    expect(
+      OperationZod.safeParse({ query: mutationDocument, rest: { path: "/q", method: "POST" } })
+        .success,
+    ).toBe(true);
+  });
+
+  it("leaves a query that does not parse to the boot's validation", () => {
+    expect(OperationZod.safeParse({ query: "mutation {", rest: { path: "/q" } }).success).toBe(
+      true,
+    );
+  });
+
+  it("refuses a cache on a mutation", () => {
+    expect(
+      issuesOf({
+        type: "mutation",
+        query: mutationDocument,
+        rest: { path: "/q" },
+        cache: { ttl: 1_000 },
+      }),
+    ).toContainEqual(
+      expect.objectContaining({
+        path: ["cache"],
+        message: "Operation is a mutation: cache applies to queries only",
+      }),
+    );
+  });
+
+  it("refuses a cache on a query served over POST without a type, naming the fix", () => {
+    expect(
+      issuesOf({ query, rest: { path: "/q", method: "POST" }, cache: { ttl: 1_000 } }),
+    ).toContainEqual(
+      expect.objectContaining({
+        path: ["cache"],
+        message:
+          'Operation is a mutation: cache applies to queries only; declare type: "query" to cache a query served over POST',
+      }),
+    );
+  });
+
+  it("caches a query served over POST that declares its type", () => {
+    expect(
+      OperationZod.safeParse({
+        type: "query",
+        query,
+        rest: { path: "/q", method: "POST" },
+        cache: { ttl: 1_000 },
+      }).success,
+    ).toBe(true);
+  });
 });
 
 describe("OperationZod cache", () => {

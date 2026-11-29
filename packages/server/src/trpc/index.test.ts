@@ -27,6 +27,16 @@ const configure = (({ operation, z }) => ({
       handler: async () => ({ id: 1 }),
     }),
     bare: { query: "query { ping }", rest: { path: "/bare" } },
+    search: operation({
+      type: "query",
+      query: "query { ping }",
+      rest: { path: "/search", method: "POST" },
+    }),
+    archive: operation({
+      type: "mutation",
+      rest: { path: "/archive" },
+      handler: async () => true,
+    }),
   },
 })) satisfies ConfigurationFn;
 
@@ -57,6 +67,12 @@ const typeChecks = async () => {
   await client.listOrders.mutate({ customerId: 1 });
   // @ts-expect-error any other method is a mutation
   await client.createTask.query({ title: "write the docs" });
+  await client.search.query();
+  // @ts-expect-error a query by its type, whatever its method
+  await client.search.mutate();
+  await client.archive.mutate();
+  // @ts-expect-error a mutation by its type, without a method
+  await client.archive.query();
   // @ts-expect-error customerId is a number
   await client.listOrders.query({ customerId: "1" });
   // @ts-expect-error customerId is required

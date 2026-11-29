@@ -173,6 +173,7 @@ describe("Type definition generator", () => {
         remoteSchemas: [],
         operations: {
           publishBook: {
+            type: "mutation",
             graphql: { enabled: true },
             rest: { path: "/publish-book", method: "POST" },
             input,
@@ -197,6 +198,23 @@ describe("Type definition generator", () => {
 
     it("types an object output as its own non-null type", () => {
       expect(mutationField(book)).toBe("publishBookOutput!");
+    });
+
+    it("serves a query operation as no mutation, whatever its method", () => {
+      const typeDefs = generateMutationType({
+        storedProcedures: [],
+        queues: [],
+        remoteSchemas: [],
+        operations: {
+          searchBooks: {
+            type: "query",
+            graphql: { enabled: true },
+            rest: { path: "/search-books", method: "POST" },
+          },
+        },
+      } as unknown as Parameters<typeof generateMutationType>[0]);
+
+      expect(typeDefs).not.toContain("searchBooks");
     });
 
     // `.nullable()` converts to anyOf [object, null], which used to fall back

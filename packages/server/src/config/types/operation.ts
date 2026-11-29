@@ -1,5 +1,7 @@
+import { Kind, parse } from "graphql";
 import { z } from "zod";
 
+import type { OperationDefinitionNode } from "graphql";
 import type { QueueManager } from "./queue";
 
 /**
@@ -35,7 +37,8 @@ export type QueryResultOf<TQuery> = TQuery extends string
  */
 export const OperationRestConfigZod = z.strictObject({
   path: z.string(),
-  method: z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]).default("GET"),
+  /** Defaults to GET for a query operation, POST for a mutation one */
+  method: z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]).optional(),
   pathParams: z.custom<z.ZodType>().optional(),
   queryParams: z.custom<z.ZodType>().optional(),
   body: z.custom<z.ZodType>().optional(),
@@ -87,10 +90,38 @@ export type OperationCacheConfig = z.input<typeof OperationCacheConfigZod>;
 // Runtime Operation Validation Schema
 // ============================================================================
 
+type OperationKind = "query" | "mutation";
+
+type RestMethod = NonNullable<OperationRestConfig["method"]>;
+
+// An operation's kind: its `type`, else what its `rest.method` implies (absent or
+// GET: a query), else a query.
+const kindOf = ({ type, rest }: { type?: OperationKind; rest?: OperationRestConfig }) =>
+  type ?? (rest && (rest.method ?? "GET") !== "GET" ? "mutation" : "query");
+
+// A route's method: the one written, else its operation's kind's.
+const methodOf = (rest: OperationRestConfig, kind: OperationKind): RestMethod =>
+  rest.method ?? (kind === "query" ? "GET" : "POST");
+
+// The kind of a query's first operation; undefined when it does not parse, which
+// the boot's validation reports.
+const documentKindOf = (query: string) => {
+  try {
+    return parse(query).definitions.find(
+      (definition): definition is OperationDefinitionNode =>
+        definition.kind === Kind.OPERATION_DEFINITION,
+    )?.operation;
+  } catch {
+    return undefined;
+  }
+};
+
 export const OperationZod = z
   .strictObject({
     /** Description for documentation */
     description: z.string().optional(),
+    /** What the operation does: read (`query`) or write (`mutation`). Left out, `rest.method` decides */
+    type: z.enum(["query", "mutation"]).optional(),
     query: z.string().optional(),
     // oxlint-disable-next-line typescript/no-explicit-any
     handler: z.custom<OperationHandler<any, any, any>>().optional(),
@@ -138,10 +169,49 @@ export const OperationZod = z
       "Operation 'cache' applies to query operations only: a handler's response is never cached",
     path: ["cache"],
   })
-  .refine((operation) => operation.rest?.body === undefined || operation.rest.method !== "GET", {
-    message:
-      "Operation 'rest.body' on a GET route reads no body: declare a method other than GET, or remove rest.body",
-    path: ["rest", "body"],
+  .refine((operation) => operation.type !== "mutation" || operation.rest?.method !== "GET", {
+    message: "Operation is a mutation: rest.method cannot be GET",
+    path: ["rest", "method"],
+  })
+  .refine(
+    (operation) =>
+      operation.type !== "query" ||
+      !["PUT", "PATCH", "DELETE"].includes(operation.rest?.method ?? "GET"),
+    { message: "Operation is a query: rest.method must be GET or POST", path: ["rest", "method"] },
+  )
+  .refine(
+    (operation) =>
+      operation.query === undefined ||
+      kindOf(operation) === "mutation" ||
+      documentKindOf(operation.query) !== "mutation",
+    { message: 'Operation runs a GraphQL mutation: declare type: "mutation"', path: ["type"] },
+  )
+  .superRefine((operation, ctx) => {
+    if (operation.cache === undefined || operation.handler !== undefined) return;
+    if (kindOf(operation) === "query") return;
+
+    ctx.addIssue({
+      code: "custom",
+      path: ["cache"],
+      message: operation.type
+        ? "Operation is a mutation: cache applies to queries only"
+        : `Operation is a mutation: cache applies to queries only; declare type: "query" to cache a query served over ${operation.rest?.method}`,
+    });
+  })
+  .refine(
+    (operation) =>
+      operation.rest?.body === undefined || methodOf(operation.rest, kindOf(operation)) !== "GET",
+    {
+      message:
+        "Operation 'rest.body' on a GET route reads no body: declare a method other than GET, or remove rest.body",
+      path: ["rest", "body"],
+    },
+  )
+  // Resolved once, here: every reader takes the kind and the route's method as given.
+  .transform(({ rest, ...operation }) => {
+    const type = kindOf({ type: operation.type, rest });
+
+    return { ...operation, type, ...(rest && { rest: { ...rest, method: methodOf(rest, type) } }) };
   });
 
 export type Operation = z.input<typeof OperationZod>;

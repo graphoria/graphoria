@@ -182,17 +182,35 @@ describe("operation() type carrier", () => {
         rest: { path: "/i", method: "DELETE" },
         handler: async () => "ok",
       }),
+      queryOverPost: operation({
+        type: "query",
+        query: "query { ping }",
+        rest: { path: "/j", method: "POST" },
+      }),
+      typedMutation: operation({
+        type: "mutation",
+        rest: { path: "/k" },
+        handler: async () => true,
+      }),
     },
   })) satisfies ConfigurationFn;
 
   type Operations = ReturnType<typeof configure>["operations"];
 
-  it("reads the method from rest.method, GET by default", () => {
-    const getByDefault: Equal<CarrierOf<Operations["getByDefault"]>["method"], "GET"> = true;
-    const post: Equal<CarrierOf<Operations["post"]>["method"], "POST"> = true;
-    const handledBare: Equal<CarrierOf<Operations["handledBare"]>["method"], "DELETE"> = true;
+  it("reads the kind from type, else from rest.method: GET or none is a query", () => {
+    const getByDefault: Equal<CarrierOf<Operations["getByDefault"]>["type"], "query"> = true;
+    const post: Equal<CarrierOf<Operations["post"]>["type"], "mutation"> = true;
+    const handledBare: Equal<CarrierOf<Operations["handledBare"]>["type"], "mutation"> = true;
+    const queryOverPost: Equal<CarrierOf<Operations["queryOverPost"]>["type"], "query"> = true;
+    const typedMutation: Equal<CarrierOf<Operations["typedMutation"]>["type"], "mutation"> = true;
 
-    expect([getByDefault, post, handledBare]).toEqual([true, true, true]);
+    expect([getByDefault, post, handledBare, queryOverPost, typedMutation]).toEqual([
+      true,
+      true,
+      true,
+      true,
+      true,
+    ]);
   });
 
   it("reads the caller's input: optional where the schema defaults, nothing without a schema", () => {
@@ -255,7 +273,7 @@ describe("operation() type carrier", () => {
     const spread = { ...operation({ query: doc, rest: { path: "/k" } }), timeout: 5 };
     const carrier: Equal<
       CarrierOf<typeof spread>,
-      { method: "GET"; input: void; output: { ping: boolean } }
+      { type: "query"; input: void; output: { ping: boolean } }
     > = true;
 
     expect(carrier).toBe(true);
