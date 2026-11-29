@@ -1,10 +1,11 @@
 import { Database as SQLiteDatabase } from "bun:sqlite";
-import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import { afterAll, beforeAll, describe, expect, it, spyOn } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { ConfigurationInput } from "../config";
+import type { Env } from "../types/env";
 
 // `singletons/env` parses process.env at module load.
 process.env.ADMIN_SECRET ??= "test-admin-secret";
@@ -28,11 +29,12 @@ afterAll(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-const boot = async (operations: ConfigurationInput["operations"]) => {
+const boot = async (operations: ConfigurationInput["operations"], options: Partial<Env> = {}) => {
   const { createGraphQLEngine } = await import("../index");
   const { env } = await import("../singletons/env");
 
   return createGraphQLEngine({
+    ...options,
     dbConnectRetryMs: 0,
     // A boot sets the process-wide query timeout, so it gets 0, its value before any boot.
     queryTimeoutMs: 0,
@@ -63,5 +65,37 @@ describe("an operation whose query does not validate", () => {
     ).rejects.toThrow(
       'Endpoint broken has invalid query: Cannot query field "nonexistent" on type "Query".',
     );
+  });
+});
+
+describe("the boot warning for 0.7's GraphQL mutations", () => {
+  const MESSAGE =
+    "0.7 served these operations as GraphQL mutations; they declare no graphql now: declare graphql: {} to keep them";
+  const handler = async () => true;
+  const operations = {
+    legacy: { handler, rest: { path: "/legacy", method: "PUT" } },
+    kept: { handler, rest: { path: "/kept", method: "POST" }, graphql: {} },
+    typed: { type: "mutation", handler, rest: { path: "/typed" } },
+    read: { query: "query { main_items { id } }", rest: { path: "/read" } },
+  } as const;
+
+  const warningsOf = async (options: Partial<Env> = {}) => {
+    const { logger } = await import("../logging");
+    const warn = spyOn(logger("graphoria"), "warn").mockImplementation((() => {}) as never);
+    try {
+      await (await boot(operations, options)).close();
+      return warn.mock.calls.filter(([, message]) => message === MESSAGE);
+    } finally {
+      warn.mockRestore();
+    }
+  };
+
+  // Read as written: 0.7 could write no type, and served every method but GET.
+  it("names each operation 0.7 served that declares no graphql", async () => {
+    expect(await warningsOf()).toEqual([[{ operations: ["legacy"] }, MESSAGE]]);
+  });
+
+  it("stays quiet with GraphQL off", async () => {
+    expect(await warningsOf({ graphqlEnabled: false })).toEqual([]);
   });
 });

@@ -174,7 +174,7 @@ describe("Type definition generator", () => {
         operations: {
           publishBook: {
             type: "mutation",
-            graphql: { enabled: true },
+            graphql: {},
             rest: { path: "/publish-book", method: "POST" },
             input,
             output,
@@ -200,6 +200,19 @@ describe("Type definition generator", () => {
       expect(mutationField(book)).toBe("publishBookOutput!");
     });
 
+    it("serves no mutation that declares no graphql", () => {
+      const typeDefs = generateMutationType({
+        storedProcedures: [],
+        queues: [],
+        remoteSchemas: [],
+        operations: {
+          addBook: { type: "mutation", rest: { path: "/add-book", method: "POST" } },
+        },
+      } as unknown as Parameters<typeof generateMutationType>[0]);
+
+      expect(typeDefs).not.toContain("addBook");
+    });
+
     it("serves a query operation as no mutation, whatever its method", () => {
       const typeDefs = generateMutationType({
         storedProcedures: [],
@@ -208,7 +221,7 @@ describe("Type definition generator", () => {
         operations: {
           searchBooks: {
             type: "query",
-            graphql: { enabled: true },
+            graphql: {},
             rest: { path: "/search-books", method: "POST" },
           },
         },

@@ -1251,6 +1251,9 @@ describe("renderProject graphoria.ts", () => {
       path: "/add-book",
       method: "POST",
     });
+    // The GraphQL mutation the scaffold's comments name.
+    expect(configuration.operations.addBook!.type).toBe("mutation");
+    expect(configuration.operations.addBook!.graphql).toEqual({});
   });
 
   it.each([
@@ -1461,6 +1464,7 @@ describe("renderProject with --auth", () => {
 
       expect(Object.keys(operations)).toEqual(["addBook", "publishBook"]);
       expect(operations.publishBook!.rest).toMatchObject({ path: "/publish-book", method: "POST" });
+      expect(operations.publishBook!.graphql).toEqual({});
       expect(operations.publishBook!.output!.safeParse(null).success).toBe(true);
       expect(
         operations.publishBook!.output!.safeParse({
@@ -1875,7 +1879,7 @@ describe("renderProject with the frontend", () => {
       expect(config).toContain("addBook: operation.typed<Repository>()(");
       expect(config).toContain('queues.sendMessage("events_bookAdded"');
       expect(config).toContain('path: "/add-book"');
-      expect(config).toContain('method: "POST"');
+      expect(config).toContain('type: "mutation"');
       expect(files["repository.ts"]).toContain(`satisfies CustomRepositoryFactory<"${database}">`);
       expect(files["repository.ts"]).toContain(
         {

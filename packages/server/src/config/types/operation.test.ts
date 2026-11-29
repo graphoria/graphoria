@@ -196,6 +196,49 @@ describe("OperationZod type", () => {
   });
 });
 
+describe("OperationZod graphql", () => {
+  const handler = async () => true;
+  const rest = { path: "/q", method: "POST" } as const;
+
+  it("serves no GraphQL field unless graphql is declared", () => {
+    expect(OperationZod.parse({ handler, rest }).graphql).toBeUndefined();
+  });
+
+  it("takes graphql on a mutation, with or without a name", () => {
+    expect(OperationZod.parse({ handler, rest, graphql: {} }).graphql).toEqual({});
+    expect(OperationZod.parse({ handler, rest, graphql: { name: "addIt" } }).graphql).toEqual({
+      name: "addIt",
+    });
+  });
+
+  it("refuses graphql.enabled, naming what replaces it", () => {
+    expect(
+      OperationZod.safeParse({ handler, rest, graphql: { enabled: true } }).error?.issues,
+    ).toContainEqual(
+      expect.objectContaining({
+        path: ["graphql", "enabled"],
+        message:
+          "graphql.enabled was removed: declare graphql: {} to serve the operation over GraphQL, or leave graphql out",
+      }),
+    );
+  });
+
+  it.each([true, false])("refuses graphql: %p", (graphql) => {
+    expect(OperationZod.safeParse({ handler, rest, graphql }).success).toBe(false);
+  });
+
+  it("refuses graphql on a query", () => {
+    expect(
+      OperationZod.safeParse({ query, rest: { path: "/q" }, graphql: {} }).error?.issues,
+    ).toContainEqual(
+      expect.objectContaining({
+        path: ["graphql"],
+        message: "Operation is a query: graphql serves mutation operations only",
+      }),
+    );
+  });
+});
+
 describe("OperationZod cache", () => {
   it("accepts a cache on a query operation", () => {
     expect(OperationZod.safeParse({ query, cache: { ttl: 1_000 } }).success).toBe(true);

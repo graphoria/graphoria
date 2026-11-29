@@ -40,6 +40,7 @@ const configure = (({ operation, z }) => ({
     bump: operation({
       input: z.object({ n: z.number().int() }),
       output: z.object({ n: z.number().int() }),
+      graphql: {},
       rest: { path: "/bump", method: "POST" },
       handler: async (_options, input) => input,
     }),

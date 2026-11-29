@@ -592,11 +592,12 @@ const ADD_BOOK_HANDLER_QUEUED = `      handler: async ({ repository, queues }, i
 const ADD_BOOK_OPERATION = (
   values: ProjectValues,
 ) => `${addBookComment(values)}    addBook: operation.typed<Repository>()({
+      type: "mutation",
       input: addBookInput,
       output: book,
+      graphql: {},
       rest: {
         path: "/add-book",
-        method: "POST",
         body: addBookInput,
       },
 ${values.rabbitmq ? ADD_BOOK_HANDLER_QUEUED : ADD_BOOK_HANDLER}    }),
@@ -644,9 +645,11 @@ const PUBLISH_BOOK_OPERATION = (
 ) => `    // POST /rest/publish-book: an editor publishes a draft, which readers then
     // see. Answers the published row, or null when no book has that id.
     publishBook: operation.typed<Repository>()({
+      type: "mutation",
       input: publishBookInput,
       output: book.nullable(),
-      rest: { path: "/publish-book", method: "POST", body: publishBookInput },
+      graphql: {},
+      rest: { path: "/publish-book", body: publishBookInput },
 ${values.rabbitmq ? PUBLISH_BOOK_HANDLER_QUEUED : PUBLISH_BOOK_HANDLER}    }),
 `;
 

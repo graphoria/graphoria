@@ -434,7 +434,7 @@ describe("collectCrossReferenceErrors", () => {
       const errors = collectCrossReferenceErrors(
         config({
           permissions: { user: { operations: ["dashboard"] } },
-          operations: { dashboard: { graphql: { enabled: true } } },
+          operations: { dashboard: { graphql: {} } },
         }),
         known(),
       );

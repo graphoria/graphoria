@@ -808,6 +808,7 @@ describe("data schema of what the server answers", () => {
         makeTags: {
           handler: async () => ({ tags: ["a"], counts: [1] }),
           output: z.object({ tags: z.array(z.string()), counts: z.array(z.number().int()) }),
+          graphql: {},
           rest: { path: "/make-tags", method: "POST" },
         },
         ...probe("mutation { makeTags { tags counts } }", "POST"),

@@ -97,7 +97,6 @@ export const buildApiRoutes = (
 
     operationsEnhanced["login"] = {
       type: "mutation",
-      graphql: { enabled: false },
       hasError: false,
       routeKey: "login",
       testPath: match("/auth/login"),
@@ -121,7 +120,6 @@ export const buildApiRoutes = (
 
     operationsEnhanced["logout"] = {
       type: "mutation",
-      graphql: { enabled: false },
       hasError: false,
       routeKey: "logout",
       testPath: match("/auth/logout"),
@@ -134,7 +132,6 @@ export const buildApiRoutes = (
 
     operationsEnhanced["refresh"] = {
       type: "mutation",
-      graphql: { enabled: false },
       hasError: false,
       routeKey: "refresh",
       testPath: match("/auth/refresh"),
@@ -151,7 +148,6 @@ export const buildApiRoutes = (
 
     operationsEnhanced["me"] = {
       type: "query",
-      graphql: { enabled: false },
       hasError: false,
       routeKey: "me",
       testPath: match("/auth/me"),

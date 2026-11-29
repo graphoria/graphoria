@@ -102,7 +102,7 @@ export const mergeEntities = (
   // Register operations
   if (entityOfRole.operations) {
     Object.entries(entityOfRole.operations).forEach(([name, operation]) => {
-      if (operation.graphql.enabled && operation.type === "mutation") {
+      if (operation.graphql && operation.type === "mutation") {
         resolverRegistry[operation.graphql.name ?? name] = createResolverEntry.operation(
           operation as TypedOperation<unknown, unknown, unknown>,
           name,

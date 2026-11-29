@@ -48,7 +48,14 @@ export const OperationRestConfigZod = z.strictObject({
  * Zod schema for GraphQL configuration
  */
 export const OperationGraphQLConfigZod = z.strictObject({
-  enabled: z.boolean().optional().default(true),
+  /** Removed: declaring `graphql` serves the operation */
+  enabled: z
+    .never({
+      message:
+        "graphql.enabled was removed: declare graphql: {} to serve the operation over GraphQL, or leave graphql out",
+    })
+    .optional(),
+  /** The GraphQL field's name, the operation's key by default */
   name: z.string().optional(),
 });
 
@@ -147,8 +154,8 @@ export const OperationZod = z
       .optional(),
     /** REST exposure configuration */
     rest: OperationRestConfigZod.optional(),
-    /** GraphQL exposure configuration (enabled by default) */
-    graphql: OperationGraphQLConfigZod.optional().default({ enabled: true }),
+    /** Serves the operation as a GraphQL mutation field */
+    graphql: OperationGraphQLConfigZod.optional(),
     /** Cache configuration */
     cache: OperationCacheConfigZod.optional(),
     /** Statement timeout in milliseconds. Overrides QUERY_TIMEOUT_MS for this operation. */
@@ -168,6 +175,10 @@ export const OperationZod = z
     message:
       "Operation 'cache' applies to query operations only: a handler's response is never cached",
     path: ["cache"],
+  })
+  .refine((operation) => operation.graphql === undefined || kindOf(operation) === "mutation", {
+    message: "Operation is a query: graphql serves mutation operations only",
+    path: ["graphql"],
   })
   .refine((operation) => operation.type !== "mutation" || operation.rest?.method !== "GET", {
     message: "Operation is a mutation: rest.method cannot be GET",

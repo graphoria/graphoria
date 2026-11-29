@@ -264,6 +264,18 @@ searchBooks: operation({
 }),
 ```
 
+An operation is now a GraphQL mutation only when it declares `graphql: {}` (or `graphql: { name }`): 0.7 served every operation whose `rest.method` was not `GET`, unless it set `graphql.enabled` to `false`. `graphql.enabled` is gone, `graphql: true` and `graphql: false` fail the boot, and so does `graphql` on a query operation, until GraphQL serves those. For this release, the boot logs a warning naming each operation 0.7 served this way that now declares no `graphql`. Write `graphql: {}` to keep one:
+
+```typescript
+addBook: operation({
+  type: "mutation",
+  input: addBookInput,
+  graphql: {}, // 0.7 served it over GraphQL for its POST
+  rest: { path: "/add-book", body: addBookInput },
+  handler: async ({ repository }, input) => repository.main.books.add(input),
+}),
+```
+
 ## Hooks lifecycle
 
 Three optional hooks let you extend an operation without changing its core query/handler. They run on its REST route, its [tRPC](./TRPC.md) procedure and its GraphQL field, which caches nothing.

@@ -63,13 +63,20 @@ const configure = (({ operation, z }) => ({
         address: z.object({ city: z.string() }).optional(),
         items: z.array(z.object({ sku: z.string() })).optional(),
       }),
+      graphql: {},
       rest: { path: "/echo", method: "POST" },
       handler: async (_options, input) => input,
     }),
     toggle: operation({
       input: z.object({ on: z.boolean() }),
+      graphql: {},
       rest: { path: "/toggle", method: "POST" },
       handler: async (_options, { on }) => (on ? { changed: 1 } : false),
+    }),
+    restOnly: operation({
+      type: "mutation",
+      rest: { path: "/rest-only" },
+      handler: async () => true,
     }),
     renamed: operation({
       graphql: { name: "renamedMutation" },
@@ -82,10 +89,12 @@ const configure = (({ operation, z }) => ({
         "query ($minId: Int!) { main_items(where: { id: { gte: $minId } }, orderBy: [{ id: ASC }]) { id } }",
       input: z.object({ minId: z.number().int() }),
       output: z.object({ main_items: z.array(z.object({ id: z.number().int() })) }),
+      graphql: {},
       rest: { path: "/items", method: "POST" },
     }),
     countItems: operation({
       output: z.object({ count: z.number().int() }),
+      graphql: {},
       rest: { path: "/count-items", method: "POST" },
       handler: async ({ gqlQuery }) => {
         const { data } = await gqlQuery<{ main_items: { id: number }[] }>(
@@ -97,6 +106,7 @@ const configure = (({ operation, z }) => ({
     itemCount: operation({
       query: "query { main_items { id } }",
       output: z.object({ count: z.number().int() }),
+      graphql: {},
       rest: { path: "/item-count", method: "POST" },
       hooks: {
         afterRequest: ({ output }) => ({
@@ -109,12 +119,14 @@ const configure = (({ operation, z }) => ({
         "query ($minId: Int!) { main_items(where: { id: { gte: $minId } }, orderBy: [{ id: ASC }]) { id } }",
       input: z.object({ from: z.number().int() }),
       output: z.object({ main_items: z.array(z.object({ id: z.number().int() })) }),
+      graphql: {},
       rest: { path: "/items-from", method: "POST" },
       hooks: { beforeRequest: ({ input }) => ({ minId: input.from }) },
     }),
     greet: operation({
       input: z.object({ name: z.string() }),
       output: z.object({ text: z.string() }),
+      graphql: {},
       rest: { path: "/greet", method: "POST" },
       hooks: {
         init: async () => ({ greeting: "Hello" }),
@@ -211,6 +223,16 @@ describe("an operation's input", () => {
     await expect(
       asAna("mutation ($in: echoInput!) { echo(input: $in) { name } }", { in: { name: 5 } }),
     ).rejects.toThrow('Variable "$in" has invalid value');
+  });
+});
+
+describe("an operation that declares no graphql", () => {
+  it("is no field of the schema", async () => {
+    const { errors } = (await asAna("mutation { restOnly }")) as { errors: { message: string }[] };
+
+    expect(errors.map(({ message }) => message)).toEqual([
+      'Cannot query field "restOnly" on type "Mutation".',
+    ]);
   });
 });
 
