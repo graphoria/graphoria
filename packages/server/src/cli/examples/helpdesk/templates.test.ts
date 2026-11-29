@@ -3,7 +3,7 @@ import { describe, expect, it } from "bun:test";
 import type { DatabaseType } from "../../../config";
 
 import { DEFAULT_PORTS, PROJECT_FILES, type ProjectValues } from "../core";
-import { renderProject } from "./templates";
+import { renderProject, sampleQuery } from "./templates";
 
 const DATABASE_TYPES: readonly DatabaseType[] = ["pg", "mysql", "mssql", "sqlite"];
 
@@ -88,6 +88,48 @@ describe("helpdesk operations", () => {
     expect(config).toContain('path: "/resolve-ticket"');
     expect(config).toContain('path: "/add-comment"');
     expect(config).toContain('operations: ["tickets", "assignTicket", "resolveTicket", "addComment"]');
+  });
+});
+
+describe("helpdesk events and jobs", () => {
+  it("declares the queue, its subscribers and the invalidation handler", () => {
+    const config = renderProject({ ...BASE, rabbitmq: true }, VERSIONS)["graphoria.ts"]!;
+    expect(config).toContain('topic: "tickets"');
+    expect(config).toContain("ticketResolved");
+    expect(config).toContain("notifyResolved");
+    expect(config).toContain('cache.invalidate("tickets")');
+  });
+
+  it("adds the Redis tier", () => {
+    const config = renderProject({ ...BASE, redis: true }, VERSIONS)["graphoria.ts"]!;
+    expect(config).toContain('default: ["memory", "redis"]');
+  });
+
+  it("schedules the SLA report", () => {
+    const config = renderProject({ ...BASE, cron: true }, VERSIONS)["graphoria.ts"]!;
+    expect(config).toContain("slaReport");
+    expect(config).toContain('"*/1 * * * *"');
+  });
+
+  it("computes ageHours in each engine's SQL", () => {
+    for (const database of DATABASE_TYPES) {
+      const config = renderProject(
+        { ...BASE, database, virtualColumns: true },
+        VERSIONS,
+      )["graphoria.ts"]!;
+      expect(config).toContain("ageHours");
+    }
+  });
+
+  it("publishes the resolved event from the handler with --rabbitmq", () => {
+    const config = renderProject({ ...BASE, rabbitmq: true }, VERSIONS)["graphoria.ts"]!;
+    expect(config).toContain('queues.sendMessage("events_ticketResolved"');
+  });
+
+  it("selects ageHours and truncates the subject in the sample query", () => {
+    const query = sampleQuery({ database: "pg", dbName: "app", virtualColumns: true });
+    expect(query).toContain("@truncate(length: 36)");
+    expect(query).toContain("ageHours");
   });
 });
 

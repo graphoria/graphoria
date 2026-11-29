@@ -39,6 +39,10 @@ export const helpdeskExample = {
   extras: {
     auth: { hint: "requester and agent roles", default: true },
     rateLimit: { hint: "requests a minute per caller" },
+    rabbitmq: { hint: "events, cache invalidation", default: true },
+    cron: { hint: "logs overdue tickets every minute" },
+    virtualColumns: { hint: "tickets.ageHours, worked out in SQL" },
+    redis: { hint: "cache and token store" },
   },
   renderProject: (values: ProjectValues, versions: Versions) => renderProject(values, versions),
   sampleQuery: (values: Pick<InitAnswers, "database" | "dbName" | "virtualColumns">) =>

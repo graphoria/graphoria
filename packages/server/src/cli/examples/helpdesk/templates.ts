@@ -78,6 +78,7 @@ ${values.database === "sqlite" ? '    // SQLite has no auth schema to create: th
           },
         },
         operations: ["tickets", "assignTicket", "resolveTicket", "addComment"],
+        queues: { events: { subscribers: ["notifyResolved"] } },
       },
 ${values.rateLimit ? `${anonymousRateLimitComment("      ")}      anonymous: { rateLimit: { max: 60 } },\n` : ""}    },
   },
@@ -262,6 +263,106 @@ export type Repository = { main: ReturnType<typeof createRepository> };
 `;
 };
 
+const queueConfig = `  queues: [
+    {
+      type: "rabbitmq",
+      name: "events",
+      enabled: true,
+      autoSetup: true,
+      connection: {
+        hostname: env("RABBITMQ_HOST"),
+        port: Number(env("RABBITMQ_PORT")),
+        username: env("RABBITMQ_USER"),
+        password: env("RABBITMQ_PASSWORD"),
+        vhost: env("RABBITMQ_VHOST"),
+      },
+      // The handler publishes ticket.resolved; both subscribers consume it.
+      publishers: {
+        ticketResolved: { topic: "tickets", routingKey: "ticket.resolved", persistent: true },
+      },
+      subscribers: {
+        notifyResolved: {
+          topic: "tickets",
+          pattern: "ticket.resolved",
+          handler: (message) => {
+            console.log("[events] ticket resolved:", message);
+          },
+        },
+        // Clears the cached GET /rest/tickets, in this process and in Redis.
+        invalidateTickets: {
+          topic: "tickets",
+          pattern: "ticket.resolved",
+          handler: async (_message, { cache }) => {
+            await cache.invalidate("tickets");
+          },
+        },
+      },
+      topics: {
+        tickets: { type: "topic", durable: true },
+      },
+    },
+  ],
+`;
+
+const CACHES_CONFIG = `  // A cached operation answers from this process first, then from Redis.
+  caches: {
+    default: ["memory", "redis"],
+    stores: {
+      redis: { type: "redis", url: env("REDIS_URL") },
+    },
+  },
+`;
+
+const AGE_EXPRESSIONS: Record<DatabaseType, string> = {
+  pg: "CAST(EXTRACT(EPOCH FROM (NOW() - created_at)) / 3600 AS int)",
+  mysql: "TIMESTAMPDIFF(HOUR, created_at, NOW())",
+  mssql: "DATEDIFF(HOUR, created_at, SYSUTCDATETIME())",
+  sqlite: "CAST((julianday('now') - julianday(created_at)) * 24 AS INTEGER)",
+};
+
+const schemaEntry = (values: ProjectValues) => `      // Hours since the ticket was opened, worked out on every read.
+      schema: {
+        database: {
+          ${seedSchema(values)}_tickets: {
+            columns: [
+              virtualColumnExpression(
+                "ageHours",
+                "int",
+                false,
+                ${JSON.stringify(AGE_EXPRESSIONS[values.database])},
+              ),
+            ],
+          },
+        },
+      },
+`;
+
+const cronConfig = (values: ProjectValues) => {
+  const tickets = `${seedSchema(values)}_tickets`;
+  return `  // Every minute the server runs the query as the superadmin and hands the
+  // answer to onTick, which logs the open tickets older than two hours.
+  cron: [
+    {
+      name: "slaReport",
+      pattern: "*/1 * * * *",
+      // A tick still running when the next one is due makes that one skip.
+      protect: true,
+      query: "query { ${tickets} { id status created_at } }",
+      onTick: (_options, _context, response) => {
+        const data = response?.data as { ${tickets}: { id: number; status: string; created_at: string }[] } | null | undefined;
+        // A failed query answers no data: throw, and the job logs the errors.
+        if (!data) throw new Error(\`slaReport: \${JSON.stringify(response?.errors)}\`);
+        const cutoff = Date.now() - 2 * 60 * 60 * 1000;
+        const overdue = data.${tickets}
+          .filter((ticket) => ticket.status === "open" && new Date(ticket.created_at).getTime() < cutoff)
+          .map((ticket) => ticket.id);
+        console.log("[slaReport] open tickets older than 2h:", overdue);
+      },
+    },
+  ],
+`;
+};
+
 const OPERATION_SCHEMAS = `
 // What a ticket looks like on the way out, and the bodies of the three agent
 // mutations.
@@ -302,7 +403,7 @@ const operationsConfig = (values: ProjectValues) => {
     // runs the query again once the entry is 10 seconds old. It runs as its
     // caller, so each role's row filter applies.
     tickets: operation({
-      query: "query { ${schema}_tickets(orderBy: { created_at: DESC }) { id organization requester assignee subject body status priority created_at resolved_at ${schema}_comments { id ticket_id author body created_at } } }",
+      query: "query { ${schema}_tickets(orderBy: { created_at: DESC }) { id organization requester assignee subject @truncate(length: 36) body status priority${values.virtualColumns ? " ageHours" : ""} created_at resolved_at ${schema}_comments { id ticket_id author body created_at } } }",
       rest: { path: "/tickets", method: "GET" },
       cache: { ttl: 10_000, max: 100 },
     }),
@@ -318,8 +419,13 @@ const operationsConfig = (values: ProjectValues) => {
       input: resolveTicketInput,
       output: ticket.nullable(),
       rest: { path: "/resolve-ticket", method: "POST", body: resolveTicketInput },
-      handler: ({ repository }, { id }) => repository.main.tickets.resolve(id),
-    }),
+${values.rabbitmq ? `      handler: async ({ repository, queues }, { id }) => {
+        const resolved = await repository.main.tickets.resolve(id);
+        queues.sendMessage("events_ticketResolved", { id });
+        return resolved;
+      },
+` : `      handler: ({ repository }, { id }) => repository.main.tickets.resolve(id),
+`}    }),
     // POST /rest/add-comment: an agent replies on a ticket.
     addComment: operation.typed<Repository>()({
       input: addCommentInput,
@@ -331,7 +437,7 @@ const operationsConfig = (values: ProjectValues) => {
 `;
 };
 
-const graphoriaConfig = (values: ProjectValues) => `${values.trpc ? '// The output types of the plain-string operations, which bun run types writes.\nimport type {} from "./graphoria-env";\n' : ""}import { operation, z } from "@graphoria/server/config";
+const graphoriaConfig = (values: ProjectValues) => `${values.trpc ? '// The output types of the plain-string operations, which bun run types writes.\nimport type {} from "./graphoria-env";\n' : ""}import { operation, ${values.virtualColumns ? "virtualColumnExpression, " : ""}z } from "@graphoria/server/config";
 import type { ConfigurationFn } from "@graphoria/server/config";
 
 import { createRepository, type Repository } from "./repository";
@@ -351,10 +457,9 @@ export default (() => ({
       name: "main",
       type: "${values.database}",
       enabled: true,
-${values.database === "sqlite" ? SQLITE_CONNECTION : SERVER_CONNECTION}${values.database === "mysql" ? MYSQL_CONNECTION_OPTIONS : ""}      repository: createRepository,
-    },
+${values.database === "sqlite" ? SQLITE_CONNECTION : SERVER_CONNECTION}${values.database === "mysql" ? MYSQL_CONNECTION_OPTIONS : ""}      repository: createRepository,${values.virtualColumns ? "\n" + schemaEntry(values) : ""}    },
   ],
-${operationsConfig(values)}${values.auth ? authConfig(values) : anonymousGrant(values)}})) satisfies ConfigurationFn;
+${values.rabbitmq ? queueConfig : ""}${values.redis ? CACHES_CONFIG : ""}${operationsConfig(values)}${values.cron ? cronConfig(values) : ""}${values.auth ? authConfig(values) : anonymousGrant(values)}})) satisfies ConfigurationFn;
 `;
 
 const pgSeed = `-- Runs once, when the Postgres volume is first created. \`docker compose down -v\` resets it.
@@ -554,7 +659,7 @@ export const sampleQuery = (
   values: Pick<ProjectValues, "database" | "dbName" | "virtualColumns">,
 ) => {
   const schema = seedSchema(values);
-  return `{ ${schema}_tickets(orderBy: { created_at: DESC }) { id subject status priority assignee } }`;
+  return `{ ${schema}_tickets(orderBy: { created_at: DESC }) { id subject @truncate(length: 36) status priority assignee${values.virtualColumns ? " ageHours" : ""} } }`;
 };
 
 export const renderProject = (
