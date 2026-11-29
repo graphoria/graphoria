@@ -27,6 +27,61 @@ const SQLITE_CONNECTION = `      connection: { filename: env("DB_FILE") },
       },
 `;
 
+const anonymousRateLimitComment = (indent: string) =>
+  `${indent}// 60 requests a minute per address. Every other caller, the admin
+${indent}// secret included, gets RATE_LIMIT_MAX from .env.
+`;
+
+const anonymousGrant = (values: ProjectValues) => {
+  const schema = seedSchema(values);
+  return `  // Without a login the app is a shared inbox: anyone reads every table.
+  auth: {
+    enabled: false,
+    database: "main",
+    permissions: {
+      anonymous: {
+        tables: ["${schema}_organizations", "${schema}_tickets", "${schema}_comments"],
+${values.rateLimit ? `${anonymousRateLimitComment("        ")}        rateLimit: { max: 60 },\n` : ""}      },
+    },
+  },
+`;
+};
+
+const authConfig = (values: ProjectValues) => {
+  const schema = seedSchema(values);
+  return `  // A requester reads the tickets they opened and their comments. An agent
+  // reads every ticket in their organization, and handles them.
+  auth: {
+    enabled: true,
+    database: "main",
+${values.database === "sqlite" ? '    // SQLite has no auth schema to create: the user table lives in the database file.\n    schema: "main",\n' : ""}    // The first boot, or seed-auth, creates the auth user table.
+    autoCreateTables: true,
+    permissions: {
+      requester: {
+        tables: {
+          ${schema}_organizations: { columns: "ALL", filter: { name: { eq: "$session.claims.org" } } },
+          ${schema}_tickets: { columns: "ALL", filter: { requester: { eq: "$session.sub" } } },
+          ${schema}_comments: {
+            columns: "ALL",
+            filter: { ${schema}_tickets: { requester: { eq: "$session.sub" } } },
+          },
+        },
+      },
+      agent: {
+        tables: {
+          ${schema}_organizations: { columns: "ALL", filter: { name: { eq: "$session.claims.org" } } },
+          ${schema}_tickets: { columns: "ALL", filter: { organization: { eq: "$session.claims.org" } } },
+          ${schema}_comments: {
+            columns: "ALL",
+            filter: { ${schema}_tickets: { organization: { eq: "$session.claims.org" } } },
+          },
+        },
+      },
+${values.rateLimit ? `${anonymousRateLimitComment("      ")}      anonymous: { rateLimit: { max: 60 } },\n` : ""}    },
+  },
+`;
+};
+
 const repository = (values: ProjectValues) => `import type { CustomRepositoryFactory } from "@graphoria/server/config";
 
 export const createRepository = (() => ({
@@ -56,7 +111,7 @@ export default (() => ({
 ${values.database === "sqlite" ? SQLITE_CONNECTION : SERVER_CONNECTION}${values.database === "mysql" ? MYSQL_CONNECTION_OPTIONS : ""}      repository: createRepository,
     },
   ],
-})) satisfies ConfigurationFn;
+${values.auth ? authConfig(values) : anonymousGrant(values)}})) satisfies ConfigurationFn;
 `;
 
 const pgSeed = `-- Runs once, when the Postgres volume is first created. \`docker compose down -v\` resets it.

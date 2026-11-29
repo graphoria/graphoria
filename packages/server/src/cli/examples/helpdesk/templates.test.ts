@@ -44,6 +44,32 @@ describe("helpdesk renderProject paths", () => {
   });
 });
 
+describe("helpdesk roles", () => {
+  it("gives requester and agent their row filters", () => {
+    const config = renderProject({ ...BASE, auth: true }, VERSIONS)["graphoria.ts"]!;
+    expect(config).toContain('filter: { requester: { eq: "$session.sub" } }');
+    expect(config).toContain('filter: { name: { eq: "$session.claims.org" } }');
+    expect(config).toContain('filter: { organization: { eq: "$session.claims.org" } }');
+    expect(config).toContain("_tickets: { requester:");
+    expect(config).toContain("_tickets: { organization:");
+  });
+
+  it("hands the anonymous role every table without auth", () => {
+    const config = renderProject({ ...BASE, auth: false }, VERSIONS)["graphoria.ts"]!;
+    expect(config).toContain("enabled: false");
+    expect(config).toMatch(
+      /anonymous: \{[^}]*tables: \["[^"]+_organizations", "[^"]+_tickets", "[^"]+_comments"\]/,
+    );
+  });
+
+  it("caps the anonymous tier with --rate-limit", () => {
+    const config = renderProject({ ...BASE, auth: false, rateLimit: true }, VERSIONS)[
+      "graphoria.ts"
+    ]!;
+    expect(config).toContain("rateLimit: { max: 60 }");
+  });
+});
+
 describe("helpdesk seed", () => {
   it("writes the three tables into every engine's seed", () => {
     for (const database of DATABASE_TYPES) {

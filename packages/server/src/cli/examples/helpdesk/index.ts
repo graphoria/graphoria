@@ -36,7 +36,10 @@ export const helpdeskExample = {
   demoAccounts,
   seedAuthBlock,
   mcpBlurb,
-  extras: {},
+  extras: {
+    auth: { hint: "requester and agent roles", default: true },
+    rateLimit: { hint: "requests a minute per caller" },
+  },
   renderProject: (values: ProjectValues, versions: Versions) => renderProject(values, versions),
   sampleQuery: (values: Pick<InitAnswers, "database" | "dbName" | "virtualColumns">) =>
     sampleQuery(values),
