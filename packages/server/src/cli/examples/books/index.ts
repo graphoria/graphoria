@@ -1,9 +1,21 @@
-import type { GuideContext } from "../../initExamples";
+import type { GuideContext, InitExample } from "../../initExamples";
 import type { InitAnswers, ProjectValues, Versions } from "../core";
 
-import { seedAuthCommands } from "../../initExamples";
+import { seedAuthCommand } from "../../initExamples";
 import { seedSchema } from "../core";
 import { renderProject } from "./templates";
+
+const seedAuthBlock: InitExample["seedAuthBlock"] = (users, paint, when) => [
+  `${paint.name("Two demo users")}, one per role${when === "failure" ? "; their passwords print only here" : ""}. Once the database is up, create them:`,
+  ...users.map((user) => seedAuthCommand(user, paint)),
+];
+
+const mcpBlurb: InitExample["mcpBlurb"] = ({ auth, frontend }) =>
+  auth
+    ? "without a header a client reads the authors; send a reader's or an editor's token, or the admin secret."
+    : frontend
+      ? "without a header a client reads what anyone reads; send the admin secret to read everything."
+      : "without a header a client reads no table; send the admin secret.";
 
 const sampleQuery = (
   answers: Pick<InitAnswers, "database" | "dbName" | "virtualColumns">,
@@ -20,8 +32,7 @@ const guide = (ctx: GuideContext) => {
     ...(values.auth && users
       ? {
           auth: [
-            `${paint.name("Two demo users")}, one per role. Once the database is up, create them:`,
-            ...seedAuthCommands(users, paint),
+            ...seedAuthBlock(users, paint, "guide"),
             ...(values.database === "sqlite"
               ? [
                   `(SQLite in Docker: run them inside the container, prefixed with ${paint.code("`docker compose exec graphoria`")}.)`,
@@ -80,6 +91,12 @@ export const booksExample = {
   id: "books",
   label: "Books",
   hint: "authors, books and publishing",
+  demoAccounts: [
+    { username: "reader", role: "reader" },
+    { username: "editor", role: "editor" },
+  ],
+  seedAuthBlock,
+  mcpBlurb,
   extras: {
     frontend: { hint: "app at localhost:3000", default: true },
     trpc: { hint: "operations as typed procedures at /trpc" },
@@ -98,4 +115,4 @@ export const booksExample = {
   renderProject: (values: ProjectValues, versions: Versions) => renderProject(values, versions),
   sampleQuery,
   guide,
-} as const;
+} as const satisfies InitExample;

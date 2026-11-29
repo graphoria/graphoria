@@ -24,7 +24,7 @@ import {
   sampleQuery,
   upCommand,
 } from "./init";
-import { INIT_EXAMPLES } from "./initExamples";
+import { INIT_EXAMPLES, seedAuthCommand } from "./initExamples";
 import { DEFAULT_PORTS } from "./examples/core";
 import { COLOR_PAINT, PLAIN_PAINT } from "./paint";
 
@@ -907,6 +907,33 @@ describe("upCommand", () => {
   });
 });
 
+describe("seedAuthCommand", () => {
+  it("gives every demo account its own password and seed-auth line", () => {
+    const ada = seedAuthCommand(
+      {
+        username: "ada",
+        role: "requester",
+        claims: { org: "acme" },
+        password: "pw-one",
+      },
+      PLAIN_PAINT,
+    );
+    const grace = seedAuthCommand(
+      {
+        username: "grace",
+        role: "agent",
+        claims: { org: "acme" },
+        password: "pw-two",
+      },
+      PLAIN_PAINT,
+    );
+
+    expect(ada).toContain("--user ada --password pw-one --role requester");
+    expect(ada).toContain(`--claims '{"org":"acme"}'`);
+    expect(grace).toContain("--user grace --password pw-two --role agent");
+  });
+});
+
 describe("nextSteps", () => {
   it("closes with the command that recreates the answers", () => {
     expect(nextSteps(ANSWERS, true)).toContain(
@@ -925,7 +952,10 @@ describe("nextSteps", () => {
     );
   });
 
-  const USERS = { reader: "ReaderPass123", editor: "EditorPass456" };
+  const USERS = [
+    { username: "reader", role: "reader", password: "ReaderPass123" },
+    { username: "editor", role: "editor", password: "EditorPass456" },
+  ];
 
   it("prints a seed-auth command per role, with its password, only with auth", () => {
     const steps = nextSteps({ ...ANSWERS, auth: true }, true, USERS);
@@ -1315,8 +1345,8 @@ describe("nextSteps", () => {
       .at(-1)!;
 
     expect(recreate).toContain("--auth");
-    expect(recreate).not.toContain(USERS.reader);
-    expect(recreate).not.toContain(USERS.editor);
+    expect(recreate).not.toContain("ReaderPass123");
+    expect(recreate).not.toContain("EditorPass456");
   });
 
   it("prints the same steps without auth, whatever users are passed", () => {

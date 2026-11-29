@@ -5,7 +5,7 @@ import { customAlphabet } from "nanoid";
 
 import type { DatabaseType } from "../config";
 import type { InitArgs } from "./initArgs";
-import type { DemoUsers, Extra, InitExample } from "./initExamples";
+import type { DemoUser, Extra, InitExample } from "./initExamples";
 import type { HostPorts, InitAnswers } from "./examples/core";
 import type { Paint } from "./paint";
 import type { Step } from "./progress";
@@ -13,13 +13,7 @@ import type { Ask, Choice, MultiSelect, Say, Select } from "./prompt";
 
 import { version } from "../../package.json";
 import { DATABASE_TYPES, dbNameError, parseInitArgs, portError } from "./initArgs";
-import {
-  DEFAULT_EXAMPLE,
-  EXTRA_FLAGS,
-  INIT_EXAMPLES,
-  exampleOf,
-  seedAuthCommands,
-} from "./initExamples";
+import { DEFAULT_EXAMPLE, EXTRA_FLAGS, INIT_EXAMPLES, exampleOf } from "./initExamples";
 import {
   DEFAULT_PORTS,
   ENGINES,
@@ -378,7 +372,7 @@ export const upCommand = ({ frontend, trpc }: Pick<InitAnswers, "frontend" | "tr
 export const nextSteps = (
   answers: InitAnswers,
   installed: boolean,
-  users?: DemoUsers,
+  users?: readonly DemoUser[],
   paint: Paint = PLAIN_PAINT,
   up = false,
 ) => {
@@ -456,7 +450,8 @@ export const nextSteps = (
     ? `${paint.name("Grafana")} opens on the Graphoria dashboard at ${link(ports.grafana)} in the Docker run: Prometheus scrapes the graphoria service, not a host run${answers.tracing ? "; the traces are under Explore → Jaeger" : ""}.`
     : `${paint.name("Grafana")} shows the traces at ${link(ports.grafana)}, under Explore → Jaeger.`;
 
-  const parts = exampleOf(answers.example).guide({ values: answers, users, paint, link });
+  const example = exampleOf(answers.example);
+  const parts = example.guide({ values: answers, users, paint, link });
 
   return [
     ...run,
@@ -467,11 +462,7 @@ export const nextSteps = (
       ? [
           "",
           `The ${paint.name("MCP server")} answers MCP clients at ${link(ports.app, "/mcp")}. Its tools run as the caller, as on /graphql:`,
-          answers.auth
-            ? "without a header a client reads the authors; send a reader's or an editor's token, or the admin secret."
-            : answers.frontend
-              ? "without a header a client reads what anyone reads; send the admin secret to read everything."
-              : "without a header a client reads no table; send the admin secret.",
+          example.mcpBlurb(answers),
         ]
       : []),
     ...(parts.redis ? ["", parts.redis] : []),
@@ -637,11 +628,12 @@ export const initCommand = async (argv: string[]): Promise<never> => {
   for (const note of portNotes(answers, io.isPortFree)) console.warn(stderrPaint.warning(note));
 
   const name = projectName(dir);
+  const example = exampleOf(answers.example);
   // Printed with the seed-auth commands only: not in .env, never in recreateCommand.
   const users = answers.auth
-    ? { reader: generatePassword(), editor: generatePassword() }
+    ? example.demoAccounts.map((account) => ({ ...account, password: generatePassword() }))
     : undefined;
-  const files = exampleOf(answers.example).renderProject(
+  const files = example.renderProject(
     {
       ...answers,
       name,
@@ -678,13 +670,7 @@ export const initCommand = async (argv: string[]): Promise<never> => {
   if (failed) {
     // The guide is for a project that runs, but the passwords print nowhere else.
     if (users) {
-      console.log(
-        [
-          `${paint.name("Two demo users")}, one per role; their passwords print only here. Once the database is up, create them:`,
-          ...seedAuthCommands(users, paint),
-          "",
-        ].join("\n"),
-      );
+      console.log([...example.seedAuthBlock(users, paint, "failure"), ""].join("\n"));
     }
     const url = `http://localhost:${answers.ports.app}${answers.frontend ? "" : "/graphiql"}`;
     console.error(

@@ -5,13 +5,15 @@ import { booksExample } from "./examples/books";
 
 export type { ExampleId } from "./examples/core";
 
-export type DemoUsers = { reader: string; editor: string };
+export type DemoAccount = { username: string; role: string; claims?: Record<string, unknown> };
 
-export const seedAuthCommands = (users: DemoUsers, paint: Paint): string[] => {
-  const seed = (role: "reader" | "editor", password: string) =>
-    `  ${paint.code(`bunx graphoria seed-auth --user ${role} --password `)}${paint.secret(password)}${paint.code(` --role ${role} --config ./graphoria.ts`)}`;
-  return [seed("reader", users.reader), seed("editor", users.editor)];
-};
+export type DemoUser = DemoAccount & { password: string };
+
+export const seedAuthCommand = (
+  { username, password, role, claims }: DemoUser,
+  paint: Paint,
+): string =>
+  `  ${paint.code(`bunx graphoria seed-auth --user ${username} --password `)}${paint.secret(password)}${paint.code(` --role ${role}${claims ? ` --claims '${JSON.stringify(claims)}'` : ""} --config ./graphoria.ts`)}`;
 
 export type Extra =
   | "rabbitmq"
@@ -46,7 +48,7 @@ export const EXTRA_FLAGS: Record<Extra, string> = {
 
 export type GuideContext = {
   values: InitAnswers;
-  users?: DemoUsers;
+  users?: readonly DemoUser[];
   paint: Paint;
   link: (port: number, path?: string) => string;
 };
@@ -66,6 +68,9 @@ export type InitExample = {
   label: string;
   hint: string;
   extras: Partial<Record<Extra, { hint: string; default?: boolean }>>;
+  demoAccounts: readonly DemoAccount[];
+  seedAuthBlock: (users: readonly DemoUser[], paint: Paint, when: "guide" | "failure") => string[];
+  mcpBlurb: (values: InitAnswers) => string;
   renderProject: (values: ProjectValues, versions: Versions) => Record<string, string>;
   sampleQuery: (values: Pick<InitAnswers, "database" | "dbName" | "virtualColumns">) => string;
   guide: (ctx: GuideContext) => GuideParts;
