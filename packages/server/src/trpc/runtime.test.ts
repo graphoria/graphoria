@@ -6,6 +6,8 @@ import { z } from "zod";
 import type { BunRequest } from "bun";
 import type { CreateTRPCHandlerOptions } from "./runtime";
 
+import { claimsDigestOf } from "../utils/sessionVariables";
+
 // `singletons/env` parses process.env at module load. Ensure required vars exist
 // before any transitive import touches it.
 process.env.ADMIN_SECRET ??= "test-admin-secret";
@@ -554,7 +556,13 @@ describe("createTRPCHandler cache", () => {
     const store = getCache("trpc_cached")!;
     const [key] = await store.keys();
     expect(key).toBe(
-      JSON.stringify({ trpc: "trpc_cached", variables: { id: 7 }, sub: "alice", role: "user" }),
+      JSON.stringify({
+        trpc: "trpc_cached",
+        variables: { id: 7 },
+        sub: "alice",
+        role: "user",
+        claims: claimsDigestOf(USER.session),
+      }),
     );
     expect(await store.get(key)).toBe(JSON.stringify({ ping: true, n: 1 }));
   });
@@ -579,6 +587,33 @@ describe("createTRPCHandler cache", () => {
 
     expect(gql.calls).toBe(3);
     expect(await getCache("trpc_cached_callers")!.keys()).toHaveLength(3);
+  });
+
+  // A role filter may read any claim: one caller's two claim sets share no entry.
+  it("keeps one entry per claim set of a caller, whichever token carries it", async () => {
+    const { getCache } = await import("../singletons/cache");
+    const gql = countingGql();
+    const operations = { trpc_cached_claims: { query: "query { ping }", cache: CACHE } };
+    const tokenOf = (orgId: number, jti: string, iat: number) => ({
+      role: "user",
+      session: { role: "user", sub: "alice", claims: { org_id: orgId }, jti, iat, exp: iat + 60 },
+    });
+    let caller = tokenOf(1, "a", 1);
+    const handler = handlerFor(
+      { user: roleOf(operations, gql) },
+      { resolveCaller: async () => caller },
+    );
+
+    await query(handler, "trpc_cached_claims");
+    // Another token, the same claims.
+    caller = tokenOf(1, "b", 2);
+    await query(handler, "trpc_cached_claims");
+    // Another org.
+    caller = tokenOf(2, "c", 3);
+    await query(handler, "trpc_cached_claims");
+
+    expect(gql.calls).toBe(2);
+    expect(await getCache("trpc_cached_claims")!.keys()).toHaveLength(2);
   });
 
   it("answers an afterRequest that returns nothing, and stores nothing", async () => {
@@ -633,6 +668,7 @@ describe("createTRPCHandler cache", () => {
         variables: { id: 8 },
         sub: "alice",
         role: "user",
+        claims: claimsDigestOf(USER.session),
       }),
     ]);
 

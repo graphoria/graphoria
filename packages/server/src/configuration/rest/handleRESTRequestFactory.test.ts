@@ -4,6 +4,8 @@ import { z } from "zod";
 
 import type { BunRequest } from "bun";
 
+import { claimsDigestOf } from "../../utils/sessionVariables";
+
 // `singletons/env` parses process.env at module load. Ensure required vars exist
 // before any transitive import touches it.
 process.env.ADMIN_SECRET ??= "test-admin-secret";
@@ -686,6 +688,44 @@ describe("handleRESTRequestFactory afterRequest (query operations)", () => {
     expect(await getCache("op_query_coalesced_keys")!.keys()).toHaveLength(2);
   });
 
+  // A role filter may read any claim: one caller's two claim sets share no entry.
+  it("keeps one entry per claim set of a caller, whichever token carries it", async () => {
+    let operatorCalls = 0;
+    const factory = handleRESTRequestFactory(
+      stubEntities("op_query_cached_claims", {
+        query: "query { ping }",
+        rest: { path: "/q", method: "GET" },
+        cache: { ttl: 10_000, max: 10 },
+      }),
+      {
+        ...stubGqlWithData({ ping: true }),
+        operatorQuery: async () => {
+          operatorCalls++;
+          return { data: { ping: true } };
+        },
+      },
+    );
+    const tokenOf = (orgId: number, jti: string, iat: number) => ({
+      sub: "ana",
+      role: "member",
+      claims: { org_id: orgId },
+      jti,
+      iat,
+      exp: iat + 60,
+    });
+    const call = (session: ReturnType<typeof tokenOf>) =>
+      factory.handler(new URL("http://x/q"), "/q", "GET", fakeReq("GET"), session);
+
+    await call(tokenOf(1, "a", 1));
+    // Another token, the same claims.
+    await call(tokenOf(1, "b", 2));
+    // Another org.
+    await call(tokenOf(2, "c", 3));
+
+    expect(operatorCalls).toBe(2);
+    expect(await getCache("op_query_cached_claims")!.keys()).toHaveLength(2);
+  });
+
   it("shares a failing query across concurrent missers and retries later", async () => {
     let operatorCalls = 0;
 
@@ -762,7 +802,7 @@ describe("handleRESTRequestFactory afterRequest (query operations)", () => {
     ]);
   });
 
-  it("keys a session-scoped request with sub and role", async () => {
+  it("keys a session-scoped request with sub, role and its claims", async () => {
     const factory = handleRESTRequestFactory(
       stubEntities("op_key_session", {
         query: "query { ping }",
@@ -778,7 +818,9 @@ describe("handleRESTRequestFactory afterRequest (query operations)", () => {
     });
 
     expect(await getCache("op_key_session")!.keys()).toEqual([
-      '{"pathname":"/q","method":"GET","variables":{},"sub":"u1","role":"user"}',
+      `{"pathname":"/q","method":"GET","variables":{},"sub":"u1","role":"user","claims":${JSON.stringify(
+        claimsDigestOf({ sub: "u1", role: "user" }),
+      )}}`,
     ]);
   });
 

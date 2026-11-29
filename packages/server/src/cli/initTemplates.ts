@@ -606,7 +606,7 @@ const booksCaller = ({ auth, frontend }: ProjectValues) => {
   if (auth) {
     return `
     // A reader gets the published books and an editor every book: the cache
-    // keeps one entry per caller, keyed by the token's sub and role.`;
+    // keeps one entry per caller, keyed by the token's claims.`;
   }
   return frontend ? "" : " Call it with the admin secret.";
 };

@@ -256,16 +256,17 @@ asserted directly, from a primed cache.
 | does not serve one caller's cached query analysis to another             |
 
 A tRPC call keeps its own entries in the operation's store, keyed by the operation, the variables
-and the caller's `sub` and role; `trpc/runtime.test.ts` asserts that two callers who differ by `sub`,
-or by role, share none.
+and the caller's `sub`, role and a digest of its other claims (all but `jti`, `iat`, `exp` and
+`nbf`, which each token carries afresh); `trpc/runtime.test.ts` asserts that two callers who differ
+by `sub`, by role or by a claim share none.
 
 ### C9 — A subscriber is pushed only rows it may read
 
 A table subscription is a query that repeats, and the row filter reaches its pushed rows the same
 way it reaches a response. Subscribers asking for the identical document share one poller, and that
-sharing is scoped to the caller: role, subject, arguments and selections all take part in the group
-key, so two callers are served the same rows only when they asked the same question as the same
-person.
+sharing is scoped to the caller: role, subject, a digest of the other claims, arguments and
+selections all take part in the group key, so two callers are served the same rows only when they
+asked the same question with the same claims.
 
 | Test (`escape.test.ts`)                                                     |
 | --------------------------------------------------------------------------- |
@@ -488,10 +489,11 @@ with that deployment's `url` and `prefix` wherever its revocations must hold her
 
 ### Two deployments sharing one Redis can serve each other's rows
 
-The REST response cache key hashes the pathname, method, variables, `sub` and `role`. Nothing in it
+The REST response cache key hashes the pathname, method, variables, `sub`, `role` and a digest of
+the caller's other claims. Nothing in it
 names the deployment, the database or the configuration. Two Graphoria servers pointed at the same
 Redis, with an operation of the same name, will serve each other's cached rows to a caller whose
-`role` and `sub` match, and share their rate-limit buckets, unless their stores set different
+claims match, and share their rate-limit buckets, unless their stores set different
 prefixes. **Closed by `prefix`**: a Redis store's [`prefix`](./CONFIGURATION.md#caches) starts every
 key it holds, so two deployments that each set their own share no key. It separates their keys, not
 their access: a deployment that must not read or flush the other's keys needs a Redis of its own

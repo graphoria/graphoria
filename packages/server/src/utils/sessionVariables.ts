@@ -137,3 +137,28 @@ export const hasSessionVariables = (filter: Record<string, unknown>): boolean =>
   }
   return false;
 };
+
+// What each token carries afresh, whatever it says about its caller.
+const PER_TOKEN = new Set(["jti", "iat", "exp", "nbf"]);
+
+const canonical = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (value === null || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.keys(value)
+      .sort()
+      .map((key) => [key, canonical((value as Record<string, unknown>)[key])]),
+  );
+};
+
+/**
+ * A digest of what a session says about its caller: every claim but those each
+ * token carries afresh. A shared answer (a cache entry, a subscription poller)
+ * may read any claim, so two sessions share one only while their digests agree.
+ */
+export const claimsDigestOf = (session: SessionContext): string =>
+  Bun.hash(
+    JSON.stringify(
+      canonical(Object.fromEntries(Object.entries(session).filter(([key]) => !PER_TOKEN.has(key)))),
+    ),
+  ).toString(36);

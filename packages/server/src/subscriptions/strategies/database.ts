@@ -1,5 +1,6 @@
 import type { SubscriptionContext, SubscriptionResult, SubscriptionStrategy } from "../types";
 import { EntitySource } from "../../types/resolver";
+import { claimsDigestOf } from "../../utils/sessionVariables";
 import { createDatabasePoller } from "../utils/polling";
 
 /**
@@ -22,8 +23,8 @@ export const createDatabaseSubscriptionStrategy = (): SubscriptionStrategy => ({
     // Every part of this is load-bearing. A group shares one poller, and every
     // client joined to it is served that poller's rows — so two callers may
     // only share a key when the query they asked for is the same query,
-    // resolved against the same session. The role and the subject carry the row
-    // filter; the variables carry everything the caller chose; the selections
+    // resolved against the same session. The role, the subject and the claims
+    // carry the row filter; the variables carry everything the caller chose; the selections
     // carry the shape. Two keys that differ where they should not merely cost a
     // second poller, but two that match where they should not is a cross-tenant
     // read.
@@ -31,6 +32,7 @@ export const createDatabaseSubscriptionStrategy = (): SubscriptionStrategy => ({
       base,
       session.role ?? "",
       session.sub ?? "",
+      claimsDigestOf(session),
       field.alias ?? "",
       JSON.stringify(field.selections),
       JSON.stringify(variables),

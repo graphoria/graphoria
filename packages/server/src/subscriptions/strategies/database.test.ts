@@ -24,6 +24,7 @@ type ContextOverrides = {
   alias?: string;
   selections?: unknown[];
   variables?: Record<string, unknown>;
+  session?: Record<string, unknown>;
 };
 
 const contextFor = ({
@@ -33,13 +34,14 @@ const contextFor = ({
   alias,
   selections = [{ name: "id" }],
   variables = {},
+  session = {},
 }: ContextOverrides = {}) =>
   ({
     analysis: {
       operations: [{ name: operationName ?? undefined, fields: [{ name: "app_tasks" }] }],
     },
     field: { name: "app_tasks", alias, selections },
-    session: { sub, role },
+    session: { sub, role, ...session },
     variables,
   }) as unknown as SubscriptionContext;
 
@@ -56,6 +58,19 @@ describe("database subscription key", () => {
 
   it("separates two users inside one role", () => {
     expect(keyFor({ sub: "ana@acme.test" })).not.toBe(keyFor({ sub: "eve@umbrella.test" }));
+  });
+
+  // A role filter may read any claim, not only the sub and the role.
+  it("separates two claim sets of one user", () => {
+    expect(keyFor({ session: { claims: { org_id: 1 } } })).not.toBe(
+      keyFor({ session: { claims: { org_id: 2 } } }),
+    );
+  });
+
+  it("shares a poller across two tokens of one claim set", () => {
+    expect(keyFor({ session: { jti: "a", iat: 1, exp: 61 } })).toBe(
+      keyFor({ session: { jti: "b", iat: 2, exp: 62 } }),
+    );
   });
 
   it("separates two argument sets", () => {

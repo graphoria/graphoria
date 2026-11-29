@@ -17,6 +17,7 @@ import type { CacheStore } from "../../singletons/cache";
 import { databasesConnections, repositoryMap } from "../../singletons/databases";
 import { queueManager } from "../../singletons/queues";
 import { S200, S200Serialized, S304, S401, S404 } from "../../utils/responses";
+import { claimsDigestOf } from "../../utils/sessionVariables";
 import { buildApiRoutes } from "../rest";
 import { parseStringParams } from "./parseStringParams";
 import { logger } from "../../logging";
@@ -406,6 +407,8 @@ export const handleRESTRequestFactory = (
                 )},"variables":${JSON.stringify(variables)}`;
                 if (session?.sub !== undefined) key += `,"sub":${JSON.stringify(session.sub)}`;
                 if (session?.role !== undefined) key += `,"role":${JSON.stringify(session.role)}`;
+                // A role filter may read any claim, not only the sub and the role.
+                if (session) key += `,"claims":${JSON.stringify(claimsDigestOf(session))}`;
                 return key + "}";
               })();
 

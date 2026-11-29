@@ -52,8 +52,10 @@ the child's foreign key column before looking anywhere else.
 GraphQL-level response cache: a GraphQL query hits the database every time.
 
 The cache key is built from the request path, method, variables, and the
-session's subject and role — so two users never share an entry, and neither do
-two roles.
+session's subject, role and a digest of its other claims — so two users never
+share an entry, neither do two roles, and neither do two tokens of one user
+whose claims differ: a role filter may read any of them. A refreshed token with
+the same claims keeps its entries.
 
 An operation reads the stores of its [cache chain](./CONFIGURATION.md#caches) in order. With
 `memory` in front of Redis, repeats are served from the process — under 2 µs per hit in

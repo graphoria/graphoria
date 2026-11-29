@@ -332,7 +332,7 @@ cache: {
 }
 ```
 
-Caches are operation-scoped. These fields shape the in-process `memory` store; whether the operation also reads a Redis store comes from [`caches`](./CONFIGURATION.md#caches) or its own `stores`. See [Cache Configuration](./CONFIGURATION.md#cache-configuration). The cache key is built from the path, the method, the resolved input and the caller's `sub` and role — two requests share a cache entry only when all of these match. A [tRPC](./TRPC.md) call keeps its own entries in the same store, keyed by the operation, the resolved input and the same `sub` and role, so the two surfaces never share an entry.
+Caches are operation-scoped. These fields shape the in-process `memory` store; whether the operation also reads a Redis store comes from [`caches`](./CONFIGURATION.md#caches) or its own `stores`. See [Cache Configuration](./CONFIGURATION.md#cache-configuration). The cache key is built from the path, the method, the resolved input and the caller's `sub`, role and a digest of its other claims — two requests share a cache entry only when all of these match. A [tRPC](./TRPC.md) call keeps its own entries in the same store, keyed by the operation, the resolved input and the same `sub`, role and claims digest, so the two surfaces never share an entry.
 
 To invalidate a cache from outside the request flow, attach a queue subscriber and call `cache.invalidate(operationName, pattern?)` from its handler. See [Queues](./QUEUES.md) for examples. With `memory` in front of Redis, see [invalidation across processes](./CONFIGURATION.md#caches).
 

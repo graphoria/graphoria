@@ -10,6 +10,7 @@ import type { SessionContext } from "../utils/sessionVariables";
 
 import { logger } from "../logging";
 import { S200, setCorsHeaders } from "../utils/responses";
+import { claimsDigestOf } from "../utils/sessionVariables";
 
 /** The caller of a request: what every procedure of that request runs as. */
 export type TRPCContext = { role: string; session: SessionContext; req: BunRequest };
@@ -97,6 +98,8 @@ const buildRouter = (role: string, { gql, rest }: RoleHandlers, argumentless: Se
         variables,
         sub: ctx.session.sub,
         role: ctx.session.role,
+        // A role filter may read any claim, not only the sub and the role.
+        claims: claimsDigestOf(ctx.session),
       });
 
       // Stored after afterRequest, so a hit does not run the hook again.
