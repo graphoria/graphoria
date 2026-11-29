@@ -249,6 +249,8 @@ An operation's hooks now run when GraphQL calls it, as on tRPC: `init` on each r
 
 A GraphQL mutation to an operation now parses its input with the operation's `input` schema, as REST and tRPC do, so a call that schema rejects, which 0.7 passed to the handler, answers `Invalid input for "<name>": …`: a `null` sent for a field declared `.optional()` (declare it `.nullish()`), text sent for a field without fixed properties (`z.record(...)`, `z.object({})`), which GraphQL types `String` (call such an operation over REST or tRPC), and a value one of its refinements rejects.
 
+A `PUT`, `PATCH` or `DELETE` operation's body is now parsed by its `rest.body`, as a `POST`'s is: 0.7 never read it, and the handler got none of it. A body that `rest.body` refuses fails the call (`400` on REST). Without `rest.body` no body is read, on any method, so a `POST` whose body is not JSON no longer answers `400`. `rest.body` on a `GET` route now fails the boot, since a `GET` route reads no body: move that schema to `queryParams`, or declare another method.
+
 ## Hooks lifecycle
 
 Three optional hooks let you extend an operation without changing its core query/handler. They run on its REST route, its [tRPC](./TRPC.md) procedure and its GraphQL field, which caches nothing.

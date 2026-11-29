@@ -488,7 +488,7 @@ export const generateOpenAPI = ({
                   schema: paramSchema,
                 })),
               ],
-              ...(hasBody && ["POST", "PUT", "PATCH"].includes(value.rest!.method!)
+              ...(hasBody && value.rest!.method !== "GET"
                 ? {
                     requestBody: {
                       content: {

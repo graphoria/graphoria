@@ -194,10 +194,12 @@ export const handleRESTRequestFactory = (
 
       let bodyVariables: Record<string, unknown> | undefined;
 
-      if (req.method === "POST") {
+      // Read on every method but GET, only where a schema parses it: boot
+      // refuses `rest.body` on a GET route.
+      if (route.rest!.body) {
         const body = req.body ? await req.json() : {};
 
-        bodyVariables = route.rest!.body?.parse(body) as Record<string, unknown> | undefined;
+        bodyVariables = route.rest!.body.parse(body) as Record<string, unknown>;
       }
 
       // Prepare all variables for the request

@@ -48,6 +48,30 @@ describe("OperationZod input", () => {
   });
 });
 
+describe("OperationZod rest.body", () => {
+  const body = z.object({ title: z.string() });
+
+  // A GET route never reads a body: a schema there would parse nothing.
+  it.each([undefined, "GET"] as const)("rejects a body on a GET route (method %p)", (method) => {
+    const result = OperationZod.safeParse({ query, rest: { path: "/books", method, body } });
+
+    expect(result.success).toBe(false);
+    expect(result.error!.issues).toContainEqual(
+      expect.objectContaining({
+        path: ["rest", "body"],
+        message:
+          "Operation 'rest.body' on a GET route reads no body: declare a method other than GET, or remove rest.body",
+      }),
+    );
+  });
+
+  it.each(["POST", "PUT", "PATCH", "DELETE"] as const)("accepts a body on a %s route", (method) => {
+    expect(OperationZod.safeParse({ query, rest: { path: "/books", method, body } }).success).toBe(
+      true,
+    );
+  });
+});
+
 describe("OperationZod cache", () => {
   it("accepts a cache on a query operation", () => {
     expect(OperationZod.safeParse({ query, cache: { ttl: 1_000 } }).success).toBe(true);

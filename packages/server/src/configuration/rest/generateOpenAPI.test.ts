@@ -445,6 +445,34 @@ describe("generateOpenAPI", () => {
     expect(querySchema.properties.data.properties.dbo_addresses.type).toBe("array");
   });
 
+  it.each(["post", "put", "patch", "delete"] as const)("documents a %s route's body", (method) => {
+    const role = getSchema({
+      tables: StoreMSSQL.tables,
+      storedProcedures: [],
+      queues: [],
+      operations: OperationsZod.parse({
+        editBook: {
+          output: z.boolean(),
+          handler: () => true,
+          rest: {
+            path: "/books",
+            method: method.toUpperCase(),
+            body: z.object({ title: z.string() }),
+          },
+        },
+      }),
+      remoteSchemas: [],
+      remoteREST: [],
+    });
+
+    // oxlint-disable-next-line typescript/no-explicit-any
+    const operation = (generateOpenAPI({ role, options }).paths as any)["/books"][method];
+
+    expect(
+      Object.keys(operation.requestBody.content["application/json"].schema.properties),
+    ).toEqual(["title"]);
+  });
+
   it("adds the paths of the role's remote REST APIs", () => {
     const payments: RemoteRESTResolved = {
       config: { name: "payments" },

@@ -382,6 +382,85 @@ describe("handleRESTRequestFactory beforeRequest REST parameter sources", () => 
   });
 });
 
+describe("handleRESTRequestFactory request body", () => {
+  const body = z.object({ title: z.string(), copies: z.number().default(1) });
+
+  it.each(["POST", "PUT", "PATCH", "DELETE"])("parses a %s body with rest.body", async (method) => {
+    let received: unknown;
+    const factory = handleRESTRequestFactory(
+      stubEntities("op_body", {
+        handler: (_options: unknown, input: unknown) => {
+          received = input;
+          return { ok: true };
+        },
+        rest: { path: "/books", method, body },
+      }),
+      stubGql(),
+    );
+
+    await factory.handler(
+      new URL("http://x/books"),
+      "/books",
+      method,
+      fakeJsonReq(method, { title: "Dune" }),
+    );
+
+    expect(received).toEqual({ title: "Dune", copies: 1 });
+  });
+
+  it("fails a PUT whose body rest.body refuses, before the handler runs", async () => {
+    let called = false;
+    const factory = handleRESTRequestFactory(
+      stubEntities("op_body_refused", {
+        handler: () => {
+          called = true;
+          return { ok: true };
+        },
+        rest: { path: "/books", method: "PUT", body },
+      }),
+      stubGql(),
+    );
+
+    await expect(
+      factory.handler(
+        new URL("http://x/books"),
+        "/books",
+        "PUT",
+        fakeJsonReq("PUT", { title: 42 }),
+      ),
+    ).rejects.toThrow();
+    expect(called).toBe(false);
+  });
+
+  // Without a schema no body is read, so one that is not JSON does not fail the call.
+  it.each(["POST", "PUT"])("reads no %s body without rest.body", async (method) => {
+    let received: unknown;
+    const factory = handleRESTRequestFactory(
+      stubEntities("op_no_body", {
+        handler: (_options: unknown, input: unknown) => {
+          received = input;
+          return { ok: true };
+        },
+        rest: { path: "/books", method },
+      }),
+      stubGql(),
+    );
+    const req = {
+      method,
+      body: "not json",
+      json: async () => {
+        throw new SyntaxError("JSON Parse error: Unexpected identifier");
+      },
+      headers: new Headers(),
+    } as unknown as BunRequest;
+
+    const response = await factory.handler(new URL("http://x/books"), "/books", method, req);
+
+    expect(response.status).toBe(200);
+    expect(received).toEqual({});
+  });
+});
+
 describe("handleRESTRequestFactory afterRequest (query operations)", () => {
   it("runs afterRequest and replaces the GraphQL data payload", async () => {
     let seen: unknown = null;

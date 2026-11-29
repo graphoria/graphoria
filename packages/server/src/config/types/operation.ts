@@ -137,6 +137,11 @@ export const OperationZod = z
     message:
       "Operation 'cache' applies to query operations only: a handler's response is never cached",
     path: ["cache"],
+  })
+  .refine((operation) => operation.rest?.body === undefined || operation.rest.method !== "GET", {
+    message:
+      "Operation 'rest.body' on a GET route reads no body: declare a method other than GET, or remove rest.body",
+    path: ["rest", "body"],
   });
 
 export type Operation = z.input<typeof OperationZod>;
