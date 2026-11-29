@@ -327,6 +327,8 @@ const buildCondition = (
         ? `${target} LIKE ${value} ESCAPE '\\'`
         : `${target} LIKE ${value}`;
     case "in":
+      // `IN ()` is a syntax error on every engine but SQLite, which matches no row.
+      if (Array.isArray(value) && value.length === 0) return "1 = 0";
       return `${target} IN (${Array.isArray(value) ? value.join(", ") : value})`;
     case "is_null":
       return value ? `${target} IS NULL` : `${target} IS NOT NULL`;
