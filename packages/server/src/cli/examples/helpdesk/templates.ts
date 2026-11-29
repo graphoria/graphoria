@@ -1,14 +1,17 @@
 import type { DatabaseType } from "../../../config";
 import type { ProjectValues, Versions } from "../core";
 
+import { GRAFANA_DASHBOARD } from "../../grafanaDashboard";
 import { EMPTY_OPERATION_TYPES } from "../../operationTypes";
 import {
   BUNFIG,
   FRONTEND_FILES,
   FRONTEND_SUBSCRIPTION_DEPENDENCIES,
+  GRAFANA_DASHBOARD_PROVIDER,
   INDEX,
   INDEX_FRONTEND,
   MYSQL_CONNECTION_OPTIONS,
+  PROMETHEUS_YML,
   SERVER_CONNECTION,
   STYLES,
   TSCONFIG,
@@ -17,6 +20,7 @@ import {
   dockerignore,
   dotEnv,
   gitignore,
+  grafanaDatasources,
   indexHtml,
   packageJson,
   seedSchema,
@@ -46,7 +50,7 @@ const anonymousGrant = (values: ProjectValues) => {
     permissions: {
       anonymous: {
         tables: ["${schema}_organizations", "${schema}_tickets", "${schema}_comments"],
-${values.rateLimit ? `${anonymousRateLimitComment("        ")}        rateLimit: { max: 60 },\n` : ""}      },
+${values.rateLimit ? `${anonymousRateLimitComment("        ")}        rateLimit: { max: 60 },\n` : ""}${values.ai ? "        ai: true,\n" : ""}      },
     },
   },
 `;
@@ -72,7 +76,7 @@ ${values.database === "sqlite" ? '    // SQLite has no auth schema to create: th
           },
         },
         operations: ["tickets"],
-      },
+${values.ai ? "        ai: true,\n" : ""}      },
       agent: {
         tables: {
           ${schema}_organizations: { columns: "ALL", filter: { name: { eq: "$session.claims.org" } } },
@@ -84,7 +88,7 @@ ${values.database === "sqlite" ? '    // SQLite has no auth schema to create: th
         },
         operations: ["tickets", "assignTicket", "resolveTicket", "addComment"],
         queues: { events: { subscribers: ["notifyResolved"] } },
-      },
+${values.ai ? "        ai: true,\n" : ""}      },
 ${values.rateLimit ? `${anonymousRateLimitComment("      ")}      anonymous: { rateLimit: { max: 60 } },\n` : ""}    },
   },
 `;
@@ -217,7 +221,7 @@ const REPOSITORY: Record<DatabaseType, { connection: string; body: string }> = {
         .get(id),
     assign: async (id: number, assignee: string): Promise<Ticket | null> =>
       db
-        .query<Ticket, [number, string]>(
+        .query<Ticket, [string, number]>(
           \`UPDATE tickets SET assignee = ? WHERE id = ?
            RETURNING id, organization, requester, assignee, subject, body, status, priority, created_at, resolved_at\`,
         )
@@ -246,8 +250,8 @@ export type Ticket = {
   assignee: string | null;
   subject: string;
   body: string;
-  status: string;
-  priority: string;
+  status: "open" | "pending" | "resolved";
+  priority: "low" | "normal" | "high";
   created_at: string;
   resolved_at: string | null;
 };
@@ -368,6 +372,16 @@ const cronConfig = (values: ProjectValues) => {
 `;
 };
 
+const MCP_CONFIG = `    // POST /mcp answers MCP clients, each as its caller, as /graphql does.
+    mcp: {
+      enabled: true,
+    },
+`;
+
+const aiConfig = ({ ai, mcp }: ProjectValues) => `  ai: {
+${ai ? "    enabled: true,\n" : ""}${mcp ? MCP_CONFIG : ""}  },
+`;
+
 const OPERATION_SCHEMAS = `
 // What a ticket looks like on the way out, and the bodies of the three agent
 // mutations.
@@ -464,7 +478,7 @@ export default (() => ({
       enabled: true,
 ${values.database === "sqlite" ? SQLITE_CONNECTION : SERVER_CONNECTION}${values.database === "mysql" ? MYSQL_CONNECTION_OPTIONS : ""}      repository: createRepository,${values.virtualColumns ? "\n" + schemaEntry(values) : ""}    },
   ],
-${values.rabbitmq ? queueConfig : ""}${values.redis ? CACHES_CONFIG : ""}${operationsConfig(values)}${values.cron ? cronConfig(values) : ""}${values.auth ? authConfig(values) : anonymousGrant(values)}})) satisfies ConfigurationFn;
+${values.ai || values.mcp ? aiConfig(values) : ""}${values.rabbitmq ? queueConfig : ""}${values.redis ? CACHES_CONFIG : ""}${operationsConfig(values)}${values.cron ? cronConfig(values) : ""}${values.auth ? authConfig(values) : anonymousGrant(values)}})) satisfies ConfigurationFn;
 `;
 
 const pgSeed = `-- Runs once, when the Postgres volume is first created. \`docker compose down -v\` resets it.
@@ -1057,6 +1071,14 @@ export const renderProject = (
   "docker-compose.yml": dockerCompose(values),
   "seed.sql": SEEDS[values.database],
   ...(values.trpc && { "graphoria-env.d.ts": EMPTY_OPERATION_TYPES }),
+  ...(values.metrics && {
+    "prometheus.yml": PROMETHEUS_YML,
+    "grafana/dashboards.yml": GRAFANA_DASHBOARD_PROVIDER,
+    "grafana/graphoria.json": GRAFANA_DASHBOARD,
+  }),
+  ...((values.metrics || values.tracing) && {
+    "grafana/datasources.yml": grafanaDatasources(values),
+  }),
   ...(values.frontend && frontendFiles(values)),
   ...(values.frontend && values.auth && values.trpc && { "web/trpc.ts": TRPC_TS }),
 });

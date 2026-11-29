@@ -1011,6 +1011,23 @@ describe("nextSteps", () => {
     );
   });
 
+  const HELP_USERS = [
+    { username: "ada", role: "requester", claims: { org: "acme" }, password: "AdaPass123" },
+    { username: "grace", role: "agent", claims: { org: "acme" }, password: "GracePass123" },
+    { username: "linus", role: "requester", claims: { org: "globex" }, password: "LinusPass123" },
+  ];
+
+  it("says who sees what, with three demo accounts and their claims", () => {
+    const guide = nextSteps(
+      { ...ANSWERS, example: "helpdesk", auth: true },
+      true,
+      HELP_USERS,
+    );
+    expect(guide).toMatch(/three demo users/i);
+    expect(guide).toContain(`--claims '{"org":"acme"}'`);
+    expect(guide).toContain(`--claims '{"org":"globex"}'`);
+  });
+
   it("says who may call the queue, the agent and the cached route with auth", () => {
     const steps = nextSteps(
       { ...ANSWERS, auth: true, rabbitmq: true, ai: true, redis: true },

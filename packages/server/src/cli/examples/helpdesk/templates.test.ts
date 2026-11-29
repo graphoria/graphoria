@@ -3,6 +3,7 @@ import { describe, expect, it } from "bun:test";
 import type { DatabaseType } from "../../../config";
 
 import { DEFAULT_PORTS, FRONTEND_FILES, PROJECT_FILES, type ProjectValues } from "../core";
+import { typeCheckScaffold } from "../../__test/tscHarness";
 import { renderProject, sampleQuery } from "./templates";
 
 const DATABASE_TYPES: readonly DatabaseType[] = ["pg", "mysql", "mssql", "sqlite"];
@@ -152,6 +153,39 @@ describe("helpdesk frontend", () => {
     const app = renderProject({ ...BASE, frontend: true, auth: true }, VERSIONS)["web/App.tsx"]!;
     expect(app).toContain('role === "agent"');
   });
+});
+
+describe("helpdesk types", () => {
+  it("type-checks every engine's helpdesk scaffold", async () => {
+    for (const database of DATABASE_TYPES) {
+      const files = renderProject(
+        {
+          ...BASE,
+          database,
+          frontend: true,
+          auth: true,
+          trpc: true,
+          virtualColumns: true,
+          rabbitmq: true,
+          redis: true,
+          ai: true,
+          mcp: true,
+          cron: true,
+          rateLimit: true,
+          dataTools: true,
+          metrics: true,
+          tracing: true,
+        },
+        VERSIONS,
+      );
+      const backend = Object.fromEntries(
+        Object.entries(files).filter(
+          ([name]) => !["web/App.tsx", "web/frontend.tsx", "web/graphql.ts"].includes(name),
+        ),
+      );
+      expect(await typeCheckScaffold(backend)).toBe("");
+    }
+  }, 60_000);
 });
 
 describe("helpdesk seed", () => {
