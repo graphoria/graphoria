@@ -329,7 +329,9 @@ const AGE_EXPRESSIONS: Record<DatabaseType, string> = {
   sqlite: "CAST((julianday('now') - julianday(created_at)) * 24 AS INTEGER)",
 };
 
-const schemaEntry = (values: ProjectValues) => `      // Hours since the ticket was opened, worked out on every read.
+const schemaEntry = (
+  values: ProjectValues,
+) => `      // Hours since the ticket was opened, worked out on every read.
       schema: {
         database: {
           ${seedSchema(values)}_tickets: {
@@ -438,13 +440,17 @@ const operationsConfig = (values: ProjectValues) => {
       input: resolveTicketInput,
       output: ticket.nullable(),
       rest: { path: "/resolve-ticket", method: "POST", body: resolveTicketInput },
-${values.rabbitmq ? `      handler: async ({ repository, queues }, { id }) => {
+${
+  values.rabbitmq
+    ? `      handler: async ({ repository, queues }, { id }) => {
         const resolved = await repository.main.tickets.resolve(id);
         queues.sendMessage("events_ticketResolved", { id });
         return resolved;
       },
-` : `      handler: ({ repository }, { id }) => repository.main.tickets.resolve(id),
-`}    }),
+`
+    : `      handler: ({ repository }, { id }) => repository.main.tickets.resolve(id),
+`
+}    }),
     // POST /rest/add-comment: an agent replies on a ticket.
     addComment: operation.typed<Repository>()({
       input: addCommentInput,
@@ -456,7 +462,9 @@ ${values.rabbitmq ? `      handler: async ({ repository, queues }, { id }) => {
 `;
 };
 
-const graphoriaConfig = (values: ProjectValues) => `${values.trpc ? '// The output types of the plain-string operations, which bun run types writes.\nimport type {} from "./graphoria-env";\n' : ""}import { operation, ${values.virtualColumns ? "virtualColumnExpression, " : ""}z } from "@graphoria/server/config";
+const graphoriaConfig = (
+  values: ProjectValues,
+) => `${values.trpc ? '// The output types of the plain-string operations, which bun run types writes.\nimport type {} from "./graphoria-env";\n' : ""}import { operation, ${values.virtualColumns ? "virtualColumnExpression, " : ""}z } from "@graphoria/server/config";
 import type { ConfigurationFn } from "@graphoria/server/config";
 
 import { createRepository, type Repository } from "./repository";
@@ -517,7 +525,7 @@ INSERT INTO tickets (organization, requester, assignee, subject, body, status, p
   ('acme', 'ada', 'grace', 'Cannot export invoices', 'The CSV export fails with a 500.', 'open', 'high', '2026-11-20 09:00:00+00', NULL),
   ('acme', 'ada', 'grace', 'Add SSO', 'Our team wants single sign-on.', 'resolved', 'normal', '2026-11-18 14:30:00+00', '2026-11-19 10:00:00+00'),
   ('globex', 'linus', NULL, 'Shipment stuck', 'Tracking has not moved for three days.', 'open', 'normal', '2026-11-22 08:15:00+00', NULL),
-  ('globex', 'linus', 'grace', 'Billing question', 'Why is the November invoice higher?', 'pending', 'low', '2026-11-24 16:45:00+00', NULL);
+  ('globex', 'linus', 'grace', 'November invoice is higher than last month', 'Why did the amount double?', 'pending', 'low', '2026-11-24 16:45:00+00', NULL);
 
 INSERT INTO comments (ticket_id, author, body, created_at) VALUES
   (1, 'grace', 'Looking into the exporter.', '2026-11-20 10:00:00+00'),
@@ -562,7 +570,7 @@ INSERT INTO tickets (organization, requester, assignee, subject, body, status, p
   ('acme', 'ada', 'grace', 'Cannot export invoices', 'The CSV export fails with a 500.', 'open', 'high', '2026-11-20 09:00:00', NULL),
   ('acme', 'ada', 'grace', 'Add SSO', 'Our team wants single sign-on.', 'resolved', 'normal', '2026-11-18 14:30:00', '2026-11-19 10:00:00'),
   ('globex', 'linus', NULL, 'Shipment stuck', 'Tracking has not moved for three days.', 'open', 'normal', '2026-11-22 08:15:00', NULL),
-  ('globex', 'linus', 'grace', 'Billing question', 'Why is the November invoice higher?', 'pending', 'low', '2026-11-24 16:45:00', NULL);
+  ('globex', 'linus', 'grace', 'November invoice is higher than last month', 'Why did the amount double?', 'pending', 'low', '2026-11-24 16:45:00', NULL);
 
 INSERT INTO comments (ticket_id, author, body, created_at) VALUES
   (1, 'grace', 'Looking into the exporter.', '2026-11-20 10:00:00'),
@@ -609,7 +617,7 @@ BEGIN
     (N'acme', N'ada', N'grace', N'Cannot export invoices', N'The CSV export fails with a 500.', N'open', N'high', '2026-11-20T09:00:00', NULL),
     (N'acme', N'ada', N'grace', N'Add SSO', N'Our team wants single sign-on.', N'resolved', N'normal', '2026-11-18T14:30:00', '2026-11-19T10:00:00'),
     (N'globex', N'linus', NULL, N'Shipment stuck', N'Tracking has not moved for three days.', N'open', N'normal', '2026-11-22T08:15:00', NULL),
-    (N'globex', N'linus', N'grace', N'Billing question', N'Why is the November invoice higher?', N'pending', N'low', '2026-11-24T16:45:00', NULL);
+    (N'globex', N'linus', N'grace', N'November invoice is higher than last month', N'Why did the amount double?', N'pending', N'low', '2026-11-24T16:45:00', NULL);
 
   INSERT INTO dbo.comments (ticket_id, author, body, created_at) VALUES
     (1, N'grace', N'Looking into the exporter.', '2026-11-20T10:00:00'),
@@ -657,7 +665,7 @@ INSERT INTO tickets (organization, requester, assignee, subject, body, status, p
   ('acme', 'ada', 'grace', 'Cannot export invoices', 'The CSV export fails with a 500.', 'open', 'high', '2026-11-20 09:00:00', NULL),
   ('acme', 'ada', 'grace', 'Add SSO', 'Our team wants single sign-on.', 'resolved', 'normal', '2026-11-18 14:30:00', '2026-11-19 10:00:00'),
   ('globex', 'linus', NULL, 'Shipment stuck', 'Tracking has not moved for three days.', 'open', 'normal', '2026-11-22 08:15:00', NULL),
-  ('globex', 'linus', 'grace', 'Billing question', 'Why is the November invoice higher?', 'pending', 'low', '2026-11-24 16:45:00', NULL);
+  ('globex', 'linus', 'grace', 'November invoice is higher than last month', 'Why did the amount double?', 'pending', 'low', '2026-11-24 16:45:00', NULL);
 
 INSERT INTO comments (ticket_id, author, body, created_at) VALUES
   (1, 'grace', 'Looking into the exporter.', '2026-11-20 10:00:00'),
@@ -673,7 +681,6 @@ const SEEDS: Record<DatabaseType, string> = {
   mssql: mssqlSeed,
   sqlite: sqliteSeed,
 };
-
 
 const GRAPHQL_TS = `import { initGraphQLTada } from "gql.tada";
 
@@ -995,7 +1002,7 @@ ${auth ? `  const { logout } = useAuth<Role>();\n` : ""}  const [{ data, fetchin
           </li>
         ))}
       </ul>
-      ${auth ? "{role === \"agent\" && current && (" : "{"}
+      ${auth ? '{role === "agent" && current && (' : "{"}
         <section className="mt-8 space-y-2 rounded border border-gray-200 p-4">
           <h2 className="text-xl font-semibold">Agent actions</h2>
           <input
