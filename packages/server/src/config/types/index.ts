@@ -27,6 +27,8 @@ export type {
   AfterRequestContext,
   GqlQueryResult,
   OperationOptions,
+  OperationCaller,
+  OperationHandlerOptions,
   OperationInitHook,
   OperationBeforeRequestHook,
   OperationAfterRequestHook,

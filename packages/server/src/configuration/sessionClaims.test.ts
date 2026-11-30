@@ -71,6 +71,15 @@ const configure = (({ operation, z }) => {
           return { count: data.main_items.length };
         },
       }),
+      viaCaller: operation({
+        type: "mutation",
+        output: count,
+        graphql: {},
+        handler: async ({ caller }) => {
+          const { data } = await caller.gqlQuery<{ main_items: unknown[] }>(ownedBySession);
+          return { count: data?.main_items.length ?? 0 };
+        },
+      }),
       fromInit: operation({
         type: "mutation",
         graphql: {},
@@ -175,11 +184,17 @@ describe("an operation's query reading its caller's claims", () => {
 describe("the gqlQuery handed to handlers and init", () => {
   it("refuses a $session literal, naming it", async () => {
     await expect(as(ana, "mutation { fromHandler { count } }")).rejects.toThrow(
-      "gqlQuery runs without a session, so it cannot read $session.sub",
+      "gqlQuery runs without a session, so it cannot read $session.sub: read the caller's claims with caller.gqlQuery",
     );
     await expect(as(ana, "mutation { fromInit }")).rejects.toThrow(
-      "gqlQuery runs without a session, so it cannot read $session.sub",
+      "gqlQuery runs without a session, so it cannot read $session.sub: read the caller's claims with caller.gqlQuery",
     );
+  });
+
+  it("leaves the caller's claims to caller.gqlQuery", async () => {
+    expect(await as(ana, "mutation { viaCaller { count } }")).toEqual({
+      data: { viaCaller: { count: 2 } },
+    });
   });
 
   it("runs a document without one as it did, unvalidated", async () => {

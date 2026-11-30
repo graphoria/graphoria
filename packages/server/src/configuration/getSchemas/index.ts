@@ -30,6 +30,7 @@ export const getSchema = (
   auth: Auth | null = null,
   gqlSuperadminHandler: HandleGraphQLRequest | null = null,
   includeAI: boolean = false,
+  role = "",
 ) => {
   const mergedEntities = mergeEntities(entityOfRole, auth?.enabled ?? false, includeAI);
 
@@ -42,7 +43,7 @@ export const getSchema = (
   // factory, which needs the GraphQL one: the route is read per request.
   let rest: HandleRESTRequest | undefined;
   const gql = handleGraphQLRequestFactory(entities, auth, () => rest!);
-  rest = handleRESTRequestFactory(entities, gql, auth, gqlSuperadminHandler);
+  rest = handleRESTRequestFactory(entities, gql, auth, gqlSuperadminHandler, role);
 
   return {
     ...entities,
@@ -66,6 +67,7 @@ export const getSchemas = (
       auth,
       gqlSuperadminHandler,
       askEnabled && entitiesOfRole.ai === true,
+      role,
     );
   }
 

@@ -75,7 +75,10 @@ const buildRouter = (
 
     const execute = async (variables: Record<string, unknown>, ctx: TRPCContext) => {
       if (route.handler) {
-        const output = await route.handler(handlerOptions(), variables);
+        const output = await route.handler(
+          handlerOptions({ session: ctx.session, req: ctx.req }),
+          variables,
+        );
 
         return route.hooks?.afterRequest ? route.hooks.afterRequest({ output }) : output;
       }

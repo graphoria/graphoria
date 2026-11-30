@@ -2,6 +2,7 @@ import { Kind, parse } from "graphql";
 import { z } from "zod";
 
 import type { OperationDefinitionNode } from "graphql";
+import type { SessionContext } from "../../utils/sessionVariables";
 import type { QueueManager } from "./queue";
 
 /**
@@ -314,6 +315,31 @@ export type OperationOptions<TRepository = unknown> = {
 };
 
 /**
+ * Who called an operation's handler. `session` is `undefined` when no caller is
+ * behind the call: a cron job's, or a `gqlQuery`'s, document that reaches the
+ * operation's GraphQL field.
+ */
+export type OperationCaller = {
+  /** The role whose schema serves the call */
+  role: string;
+  session: SessionContext | undefined;
+  /**
+   * Runs a document as the caller: validated against the role's schema, with
+   * its row filters, and reading its `"$session.<path>"` literals as the
+   * caller's claims. One that does not validate answers `{ data: null, errors }`.
+   */
+  gqlQuery: <TReturn = unknown>(
+    query: string,
+    params?: Record<string, unknown>,
+  ) => Promise<GqlQueryResult<TReturn | null>>;
+};
+
+/** What a handler receives: the options its hooks receive, and its caller. */
+export type OperationHandlerOptions<TRepository = unknown> = OperationOptions<TRepository> & {
+  caller: OperationCaller;
+};
+
+/**
  * Init hook - runs once at startup, can return cached data
  */
 export type OperationInitHook<TInitData = unknown> = (
@@ -348,7 +374,7 @@ export type OperationAfterRequestHook<TOutput = unknown> = (
  * Custom handler function for operations with custom logic
  */
 export type OperationHandler<TInput = DefaultInput, TOutput = unknown, TRepository = unknown> = (
-  options: OperationOptions<TRepository>,
+  options: OperationHandlerOptions<TRepository>,
   input: TInput,
 ) => TOutput | Promise<TOutput>;
 

@@ -42,7 +42,7 @@ const configure = (({ operation, z }) => ({
         operations: "ALL" as const,
       },
       // Granted operations whose reads it is not granted.
-      guest: { operations: ["listItems", "countItems"] },
+      guest: { operations: ["listItems", "countItems", "whoAmI"] },
     },
   },
   operations: {
@@ -72,6 +72,27 @@ const configure = (({ operation, z }) => ({
       graphql: {},
       rest: { path: "/toggle", method: "POST" },
       handler: async (_options, { on }) => (on ? { changed: 1 } : false),
+    }),
+    whoAmI: operation({
+      type: "mutation",
+      output: z.object({
+        role: z.string(),
+        sub: z.string(),
+        ids: z.array(z.number()),
+        errors: z.array(z.string()),
+      }),
+      graphql: {},
+      handler: async ({ caller }) => {
+        const { data, errors } = await caller.gqlQuery<{ main_items: { id: number }[] }>(
+          "query { main_items(orderBy: [{ id: ASC }]) { id } }",
+        );
+        return {
+          role: caller.role,
+          sub: caller.session?.sub ?? "",
+          ids: data?.main_items.map(({ id }) => id) ?? [],
+          errors: (errors ?? []).map((error) => (error as { message: string }).message),
+        };
+      },
     }),
     graphqlOnly: operation({
       type: "mutation",
@@ -274,6 +295,27 @@ describe("an operation runs as its REST route does", () => {
   it("runs a handler's gqlQuery as the superadmin role", async () => {
     expect(await asGus("mutation { countItems { count } }")).toEqual({
       data: { countItems: { count: 3 } },
+    });
+  });
+});
+
+describe("an operation handler's caller", () => {
+  it("is the role and the session of the call, and reads with its row filter", async () => {
+    expect(await asAna("mutation { whoAmI { role sub ids errors } }")).toEqual({
+      data: { whoAmI: { role: "member", sub: "ana", ids: [1, 3], errors: [] } },
+    });
+  });
+
+  it("answers the errors of a document the role cannot read", async () => {
+    expect(await asGus("mutation { whoAmI { role sub ids errors } }")).toEqual({
+      data: {
+        whoAmI: {
+          role: "guest",
+          sub: "gus",
+          ids: [],
+          errors: ['Cannot query field "main_items" on type "Query".'],
+        },
+      },
     });
   });
 });

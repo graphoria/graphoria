@@ -1079,6 +1079,92 @@ describe("handleRESTRequestFactory query analysis", () => {
   });
 });
 
+describe("handleRESTRequestFactory caller", () => {
+  const session = { sub: "ana", role: "member" };
+  // oxlint-disable-next-line typescript/no-explicit-any
+  type Caller = any;
+
+  it("hands a handler its role, its session and a gqlQuery that runs as them", async () => {
+    const calls: unknown[][] = [];
+    let caller: Caller;
+    const gql = {
+      ...stubGql(),
+      operatorQuery: async (...args: unknown[]) => {
+        calls.push(args);
+        return { data: { ok: true } };
+      },
+    };
+    const factory = handleRESTRequestFactory(
+      stubEntities("whoAmI", {
+        handler: async (options: { caller: Caller }) => {
+          caller = options.caller;
+          return caller.gqlQuery("query { ping }", { n: 1 });
+        },
+      }),
+      gql,
+      null,
+      null,
+      "member",
+    );
+    const req = fakeReq();
+
+    const response = await factory.handler(new URL("http://x/test"), "/test", "GET", req, session);
+
+    expect(await response.json()).toEqual({ data: { ok: true } });
+    expect([caller.role, caller.session]).toEqual(["member", session]);
+    expect(calls).toEqual([["query { ping }", { n: 1 }, req, session]]);
+  });
+
+  it("answers the errors of a document the role cannot read, running nothing", async () => {
+    let ran = false;
+    const error = { message: 'Cannot query field "secret" on type "Query".', locations: [] };
+    const gql = {
+      ...stubGql(),
+      hasErrors: () => ({ hasErrors: true, validationErrors: [error] }),
+      operatorQuery: async () => {
+        ran = true;
+        return { data: null };
+      },
+    };
+    const factory = handleRESTRequestFactory(
+      stubEntities("peek", {
+        handler: (options: { caller: Caller }) => options.caller.gqlQuery("query { secret }"),
+      }),
+      gql,
+    );
+
+    const response = await factory.handler(new URL("http://x/test"), "/test", "GET", fakeReq());
+
+    expect(await response.json()).toEqual({ data: null, errors: [error] });
+    expect(ran).toBe(false);
+  });
+
+  it("hands init no caller", async () => {
+    let initOptions: Record<string, unknown> = {};
+    const factory = handleRESTRequestFactory(
+      stubEntities("op", {
+        handler: () => true,
+        hooks: {
+          init: (options: Record<string, unknown>) => {
+            initOptions = options;
+            return 1;
+          },
+        },
+      }),
+      stubGql(),
+    );
+
+    await factory.handler(new URL("http://x/test"), "/test", "GET", fakeReq(), session);
+
+    expect(Object.keys(initOptions).sort()).toEqual([
+      "databases",
+      "gqlQuery",
+      "queues",
+      "repository",
+    ]);
+  });
+});
+
 describe("handleRESTRequestFactory operations without a REST route", () => {
   const operation = { handler: () => ({ ok: true }), rest: undefined };
 

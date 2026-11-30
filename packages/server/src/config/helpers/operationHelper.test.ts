@@ -285,6 +285,22 @@ describe("operation() type carrier", () => {
     expect(true).toBe(true);
   });
 
+  it("types a handler's caller", () => {
+    operation({
+      type: "mutation",
+      rest: { path: "/c" },
+      handler: async ({ caller }) => {
+        const role: string = caller.role;
+        const sub: string | undefined = caller.session?.sub;
+        const { data } = await caller.gqlQuery<{ ping: boolean }>("query { ping }");
+        const pinged: boolean | undefined = data?.ping;
+        return { role, sub, pinged };
+      },
+    });
+
+    expect(true).toBe(true);
+  });
+
   it("survives a spread", () => {
     const spread = { ...operation({ query: doc, rest: { path: "/k" } }), timeout: 5 };
     const carrier: Equal<

@@ -354,7 +354,7 @@ describe("createTRPCHandler pipeline", () => {
 
   it("hands a handler the options a REST call hands it, then runs afterRequest", async () => {
     const gql = stubGql();
-    let options: { gqlQuery?: unknown } = {};
+    let options: { gqlQuery?: unknown; caller?: { session: unknown } } = {};
     const handler = handlerFor({
       user: roleOf(
         {
@@ -375,7 +375,14 @@ describe("createTRPCHandler pipeline", () => {
 
     expect(await dataOf(await query(handler, "echo", { id: 7 }))).toEqual({ id: 7, shaped: true });
     expect(options.gqlQuery).toBe(gql.sessionlessQuery);
-    expect(Object.keys(options).sort()).toEqual(["databases", "gqlQuery", "queues", "repository"]);
+    expect(options.caller!.session).toEqual(USER.session);
+    expect(Object.keys(options).sort()).toEqual([
+      "caller",
+      "databases",
+      "gqlQuery",
+      "queues",
+      "repository",
+    ]);
   });
 
   it("runs a query operation as its caller and answers the payload, unwrapped", async () => {

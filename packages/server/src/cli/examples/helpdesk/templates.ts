@@ -61,7 +61,7 @@ const authConfig = (values: ProjectValues) => {
   const schema = seedSchema(values);
   return `  // A requester reads the tickets they opened and their comments. An agent
   // reads every ticket in their organization. Agent operations are role-gated
-  // only: a handler cannot see the caller, so no tenant filter reaches them.
+  // only: their handlers add no tenant filter.
   auth: {
     enabled: true,
     database: "main",

@@ -173,7 +173,13 @@ export const analyzeConfiguration = async (configuration: Configuration, options
 
   const aiSurfaces = resolveAISurfaces(options, configuration.ai);
 
-  const superadminSchema = getSchema(superadmin, configuration.auth, null, aiSurfaces.ask);
+  const superadminSchema = getSchema(
+    superadmin,
+    configuration.auth,
+    null,
+    aiSurfaces.ask,
+    superadminRole,
+  );
 
   const schemas: Record<string, GetSchemaReturn> = {
     [superadminRole]: superadminSchema,

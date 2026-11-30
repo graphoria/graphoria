@@ -23,10 +23,11 @@ import type {
   SelectionAnalysis,
 } from "../../analyzeQuery/types";
 import type { SchemaEntities } from "../../configuration/getSchemas";
-import type { OperationOptions } from "../../config/types/operation";
+import type { OperationHandlerOptions } from "../../config/types/operation";
 import type { Auth } from "../../types/configuration";
 import type { SessionContext } from "../../utils/sessionVariables";
 import type { OperationsEnhanced } from "../rest";
+import type { CallerContext } from "../rest/handleRESTRequestFactory";
 
 import { analyzeQuery } from "../../analyzeQuery";
 import { checkQueryCost } from "../../analyzeQuery/costLimit";
@@ -62,7 +63,7 @@ import { startSpan, withActiveSpan } from "../../observability/tracing";
 export type OperationRoutes = {
   operationsEnhanced: OperationsEnhanced;
   operationRuntime: {
-    handlerOptions: () => OperationOptions;
+    handlerOptions: (caller: CallerContext) => OperationHandlerOptions;
     initDataOf: (route: OperationsEnhanced[string]) => Promise<unknown>;
   };
 };
@@ -168,7 +169,7 @@ export const handleGraphQLRequestFactory = (
         )) ?? input;
 
       const output = route.handler
-        ? await route.handler(routes.operationRuntime.handlerOptions(), variables)
+        ? await route.handler(routes.operationRuntime.handlerOptions({ session, req }), variables)
         : (
             await operatorQuery(
               route.queryStructure!,
@@ -902,7 +903,11 @@ export const handleGraphQLRequestFactory = (
     req?: BunRequest,
   ) => {
     const literal = sessionLiteralOf(query);
-    if (literal) throw new Error(`gqlQuery runs without a session, so it cannot read ${literal}`);
+    if (literal) {
+      throw new Error(
+        `gqlQuery runs without a session, so it cannot read ${literal}: read the caller's claims with caller.gqlQuery`,
+      );
+    }
 
     return operatorQuery(query, variables, req);
   };
