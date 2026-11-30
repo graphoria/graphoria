@@ -156,6 +156,8 @@ export const OperationZod = z
     rest: OperationRestConfigZod.optional(),
     /** Serves the operation as a GraphQL mutation field */
     graphql: OperationGraphQLConfigZod.optional(),
+    /** Serves the operation as a tRPC procedure */
+    trpc: z.strictObject({}).optional(),
     /** Cache configuration */
     cache: OperationCacheConfigZod.optional(),
     /** Statement timeout in milliseconds. Overrides QUERY_TIMEOUT_MS for this operation. */

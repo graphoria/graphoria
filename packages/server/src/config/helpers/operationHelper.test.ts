@@ -192,6 +192,13 @@ describe("operation() type carrier", () => {
         rest: { path: "/k" },
         handler: async () => true,
       }),
+      procedure: operation({ query: "query { ping }", rest: { path: "/l" }, trpc: {} }),
+      handledProcedure: operation.typed<{ main: object }>()({
+        type: "mutation",
+        rest: { path: "/m" },
+        trpc: {},
+        handler: async () => true,
+      }),
     },
   })) satisfies ConfigurationFn;
 
@@ -211,6 +218,14 @@ describe("operation() type carrier", () => {
       true,
       true,
     ]);
+  });
+
+  it("reads trpc: true where the operation declares it", () => {
+    const procedure: Equal<CarrierOf<Operations["procedure"]>["trpc"], true> = true;
+    const handledProcedure: Equal<CarrierOf<Operations["handledProcedure"]>["trpc"], true> = true;
+    const restOnly: Equal<CarrierOf<Operations["getByDefault"]>["trpc"], false> = true;
+
+    expect([procedure, handledProcedure, restOnly]).toEqual([true, true, true]);
   });
 
   it("reads the caller's input: optional where the schema defaults, nothing without a schema", () => {
@@ -273,7 +288,7 @@ describe("operation() type carrier", () => {
     const spread = { ...operation({ query: doc, rest: { path: "/k" } }), timeout: 5 };
     const carrier: Equal<
       CarrierOf<typeof spread>,
-      { type: "query"; input: void; output: { ping: boolean } }
+      { type: "query"; input: void; output: { ping: boolean }; trpc: false }
     > = true;
 
     expect(carrier).toBe(true);

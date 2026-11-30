@@ -22,11 +22,11 @@ export default (({ operation, z }) => ({
   name: "generated-outputs",
   version: "1.0.0",
   operations: {
-    books: operation({ query: "query { main_books { id title } }", rest: { path: "/books" } }),
-    addBook: operation({ query: "mutation { main_add_book }", rest: { path: "/add-book", method: "POST" } }),
-    ping: operation({ query: "query { ping }", rest: { path: "/ping" } }),
-    typed: operation({ query: "query { main_books { id } }", output: z.object({ count: z.number() }), rest: { path: "/typed" } }),
-    loose: operation({ query: "query { main_books { id } }", output: z.any(), rest: { path: "/loose" } }),
+    books: operation({ query: "query { main_books { id title } }", rest: { path: "/books" }, trpc: {} }),
+    addBook: operation({ query: "mutation { main_add_book }", rest: { path: "/add-book", method: "POST" }, trpc: {} }),
+    ping: operation({ query: "query { ping }", rest: { path: "/ping" }, trpc: {} }),
+    typed: operation({ query: "query { main_books { id } }", output: z.object({ count: z.number() }), rest: { path: "/typed" }, trpc: {} }),
+    loose: operation({ query: "query { main_books { id } }", output: z.any(), rest: { path: "/loose" }, trpc: {} }),
   },
 })) satisfies ConfigurationFn;
 `;

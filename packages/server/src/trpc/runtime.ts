@@ -51,17 +51,23 @@ const internalError = () =>
  * ungranted operation is absent, so tRPC answers it as a name that does not
  * exist, before it checks the method or parses the input.
  */
-const buildRouter = (role: string, { gql, rest }: RoleHandlers, argumentless: Set<string>) => {
+const buildRouter = (
+  role: string,
+  { gql, rest }: RoleHandlers,
+  argumentless: Set<string>,
+  served: Set<string>,
+) => {
   const { initDataOf, handlerOptions, cacheFor } = rest.operationRuntime;
   // Concurrent misses on one key share one execution, as on REST.
   const inflight = new Map<string, Promise<unknown>>();
   const procedures: Record<string, AnyTRPCProcedure> = {};
 
   for (const [name, route] of Object.entries(rest.operationsEnhanced)) {
-    // The auth routes stay on REST and GraphQL.
-    if (route.authOperation) continue;
+    // The operations that declare trpc: the auth routes declare none.
+    if (!route.trpc) continue;
 
     const { type } = route;
+    served.add(name);
 
     if (!route.input && (route.rest?.pathParams || route.rest?.queryParams || route.rest?.body)) {
       argumentless.add(name);
@@ -173,11 +179,16 @@ export const createTRPCHandler = ({
   resolveCaller,
 }: CreateTRPCHandlerOptions) => {
   const argumentless = new Set<string>();
+  const served = new Set<string>();
   const routers = new Map<string, AnyTRPCRouter>();
   for (const [role, { handlers }] of Object.entries(roles)) {
-    routers.set(role, buildRouter(role, handlers, argumentless));
+    routers.set(role, buildRouter(role, handlers, argumentless, served));
   }
   const emptyRouter = t.router({});
+
+  if (served.size === 0) {
+    log.warn({ endpoint }, "no operation declares trpc: the tRPC endpoint serves nothing");
+  }
 
   if (argumentless.size > 0) {
     log.warn(

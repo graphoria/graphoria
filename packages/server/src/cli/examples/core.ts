@@ -386,6 +386,9 @@ RATE_LIMIT_STORE=redis
 
 export const trpcEnv = ({ trpc }: ProjectValues) => (trpc ? "TRPC_ENABLED=true\n" : "");
 
+// With --trpc every operation is a tRPC procedure too.
+export const trpcSurface = ({ trpc }: ProjectValues) => (trpc ? "      trpc: {},\n" : "");
+
 // The anonymous ceiling sits on the anonymous role in graphoria.ts when the
 // project grants one there.
 export const rateLimitEnv = ({ rateLimit, auth, frontend }: ProjectValues) =>

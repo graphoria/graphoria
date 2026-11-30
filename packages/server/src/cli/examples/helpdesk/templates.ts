@@ -24,6 +24,7 @@ import {
   indexHtml,
   packageJson,
   seedSchema,
+  trpcSurface,
   tsconfigFrontend,
 } from "../core";
 
@@ -426,7 +427,7 @@ const operationsConfig = (values: ProjectValues) => {
     tickets: operation({
       query: "query { ${schema}_tickets(orderBy: { created_at: DESC }) { id organization requester assignee subject @truncate(length: 36) body status priority${values.virtualColumns ? " ageHours" : ""} created_at resolved_at ${schema}_comments { id ticket_id author body created_at } } }",
       rest: { path: "/tickets", method: "GET" },
-      cache: { ttl: 10_000, max: 100 },
+${trpcSurface(values)}      cache: { ttl: 10_000, max: 100 },
     }),
     // POST /rest/assign-ticket: an agent hands a ticket to a colleague.
     assignTicket: operation.typed<Repository>()({
@@ -435,7 +436,7 @@ const operationsConfig = (values: ProjectValues) => {
       output: ticket.nullable(),
       graphql: {},
       rest: { path: "/assign-ticket", body: assignTicketInput },
-      handler: ({ repository }, { id, assignee }) => repository.main.tickets.assign(id, assignee),
+${trpcSurface(values)}      handler: ({ repository }, { id, assignee }) => repository.main.tickets.assign(id, assignee),
     }),
     // POST /rest/resolve-ticket: an agent closes a ticket.
     resolveTicket: operation.typed<Repository>()({
@@ -444,17 +445,17 @@ const operationsConfig = (values: ProjectValues) => {
       output: ticket.nullable(),
       graphql: {},
       rest: { path: "/resolve-ticket", body: resolveTicketInput },
-${
-  values.rabbitmq
-    ? `      handler: async ({ repository, queues }, { id }) => {
+${trpcSurface(values)}${
+    values.rabbitmq
+      ? `      handler: async ({ repository, queues }, { id }) => {
         const resolved = await repository.main.tickets.resolve(id);
         queues.sendMessage("events_ticketResolved", { id });
         return resolved;
       },
 `
-    : `      handler: ({ repository }, { id }) => repository.main.tickets.resolve(id),
+      : `      handler: ({ repository }, { id }) => repository.main.tickets.resolve(id),
 `
-}    }),
+  }    }),
     // POST /rest/add-comment: an agent replies on a ticket.
     addComment: operation.typed<Repository>()({
       type: "mutation",
@@ -462,7 +463,7 @@ ${
       output: comment,
       graphql: {},
       rest: { path: "/add-comment", body: addCommentInput },
-      handler: ({ repository }, input) => repository.main.comments.add(input),
+${trpcSurface(values)}      handler: ({ repository }, input) => repository.main.comments.add(input),
     }),
   },
 `;

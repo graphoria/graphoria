@@ -239,6 +239,19 @@ describe("OperationZod graphql", () => {
   });
 });
 
+describe("OperationZod trpc", () => {
+  const rest = { path: "/q" };
+
+  it("serves a procedure only when trpc is declared", () => {
+    expect(OperationZod.parse({ query, rest }).trpc).toBeUndefined();
+    expect(OperationZod.parse({ query, rest, trpc: {} }).trpc).toEqual({});
+  });
+
+  it.each([true, false, { batch: true }])("refuses trpc: %p", (trpc) => {
+    expect(OperationZod.safeParse({ query, rest, trpc }).success).toBe(false);
+  });
+});
+
 describe("OperationZod cache", () => {
   it("accepts a cache on a query operation", () => {
     expect(OperationZod.safeParse({ query, cache: { ttl: 1_000 } }).success).toBe(true);

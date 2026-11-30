@@ -254,6 +254,15 @@ describe("generated types", () => {
     expect(renderWith({})["graphoria.ts"]).not.toContain("graphoria-env");
   });
 
+  it("serves books, addBook and publishBook as tRPC procedures with --trpc only", () => {
+    const procedures = (patch: object) =>
+      renderWith({ redis: true, auth: true, ...patch })["graphoria.ts"]!.split("      trpc: {},\n")
+        .length - 1;
+
+    expect(procedures({ trpc: true })).toBe(3);
+    expect(procedures({})).toBe(0);
+  });
+
   it("names bun run types and graphoria-env.d.ts in the web clients' comments", () => {
     const files = renderWith({ frontend: true, auth: true, trpc: true });
 

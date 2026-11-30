@@ -26,6 +26,7 @@ beforeAll(async () => {
 
 type StubOperation = {
   type?: "query" | "mutation";
+  trpc?: Record<string, never>;
   // oxlint-disable-next-line typescript/no-explicit-any
   handler?: (...args: any[]) => unknown;
   query?: string;
@@ -62,6 +63,7 @@ const roleOf = (
             {
               // As OperationZod resolves it when no type is written.
               type: (operation.rest?.method ?? "GET") === "GET" ? "query" : "mutation",
+              trpc: {},
               ...operation,
               rest: { path: `/${name}`, method: "GET", ...operation.rest },
             },
@@ -244,6 +246,13 @@ describe("createTRPCHandler procedures", () => {
     } finally {
       debug.mockRestore();
     }
+  });
+
+  it("serves only the operations that declare trpc", async () => {
+    const handler = handlerFor({ user: roleOf({ echo, restOnly: { ...echo, trpc: undefined } }) });
+
+    expect((await query(handler, "echo", { id: 7 })).status).toBe(200);
+    expect((await failureOf(await query(handler, "restOnly", { id: 7 }))).code).toBe("NOT_FOUND");
   });
 
   it("fails the boot on an operation named with a word tRPC reserves", () => {
@@ -508,6 +517,21 @@ describe("createTRPCHandler boot warning", () => {
       expect(warn).toHaveBeenCalledWith(
         { operations: ["byId", "search"] },
         "operations declare REST parameters but no input: tRPC serves them without arguments",
+      );
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("says the endpoint serves nothing when no operation declares trpc", () => {
+    const warn = spyOn(logger("trpc"), "warn").mockImplementation((() => {}) as never);
+    try {
+      handlerFor({ user: roleOf({ echo: { ...echo, trpc: undefined } }) });
+
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(
+        { endpoint: "/trpc" },
+        "no operation declares trpc: the tRPC endpoint serves nothing",
       );
     } finally {
       warn.mockRestore();

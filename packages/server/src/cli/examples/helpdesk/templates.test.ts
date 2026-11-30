@@ -112,6 +112,16 @@ describe("helpdesk operations", () => {
     expect(count("      graphql: {},\n")).toBe(3);
     expect(config).not.toContain('method: "POST"');
   });
+
+  it("serves the four operations as tRPC procedures with --trpc only", () => {
+    const procedures = (trpc: boolean) =>
+      renderProject({ ...BASE, auth: true, trpc }, VERSIONS)["graphoria.ts"]!.split(
+        "      trpc: {},\n",
+      ).length - 1;
+
+    expect(procedures(true)).toBe(4);
+    expect(procedures(false)).toBe(0);
+  });
 });
 
 describe("helpdesk events and jobs", () => {

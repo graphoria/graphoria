@@ -54,7 +54,7 @@ type OperationsOf<TConfig> = TConfig extends (...args: never[]) => infer TReturn
     : never;
 
 type ProcedureOf<TName, TOperation> =
-  TOperation extends OperationTypes<infer TType, infer TInput, infer TOutput>
+  TOperation extends OperationTypes<infer TType, infer TInput, infer TOutput, true>
     ? TType extends "query"
       ? TRPCQueryProcedure<{ input: TInput; output: OutputOf<TName, TOutput>; meta: object }>
       : TRPCMutationProcedure<{ input: TInput; output: OutputOf<TName, TOutput>; meta: object }>
@@ -62,9 +62,10 @@ type ProcedureOf<TName, TOperation> =
 
 /**
  * The router type of a configuration: one procedure per operation made with
- * `operation()` or `operation.typed()`, a query or a mutation by its `type`, or,
- * without one, by its `rest.method` (`GET` or none: a query). `TConfig` is the
- * configuration function or object, kept literal with `satisfies ConfigurationFn`.
+ * `operation()` or `operation.typed()` that declares `trpc`, a query or a
+ * mutation by its `type`, or, without one, by its `rest.method` (`GET` or none: a
+ * query). `TConfig` is the configuration function or object, kept literal with
+ * `satisfies ConfigurationFn`.
  */
 export type TRPCRouterOf<TConfig> = TRPCBuiltRouter<
   { ctx: object; meta: object; errorShape: TRPCDefaultErrorShape; transformer: false },

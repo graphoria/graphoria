@@ -72,16 +72,17 @@ export const renderOperationTypes = (outputs: Record<string, unknown>): string =
 };
 
 /**
- * The operations a tRPC client cannot type from `graphoria.ts` alone: a `query`
- * with no `output` and no `afterRequest` (which reshapes the answer), and that
- * validates (a query that does not answers no data). A gql.tada document is
- * printed to a string too, so it gets an entry, which its own type keeps unread.
+ * The tRPC procedures a client cannot type from `graphoria.ts` alone: an
+ * operation that declares `trpc` and runs a `query` with no `output` and no
+ * `afterRequest` (which reshapes the answer), and that validates (a query that
+ * does not answers no data). A gql.tada document is printed to a string too, so
+ * it gets an entry, which its own type keeps unread.
  */
 export const operationOutputs = (role: GetSchemaReturn) => {
   const outputs: Record<string, Record<string, unknown>> = {};
   for (const [name, operation] of Object.entries(role.handlers.rest.operationsEnhanced)) {
     if (
-      operation.authOperation ||
+      !operation.trpc ||
       !operation.queryStructure ||
       operation.hasError ||
       operation.output ||

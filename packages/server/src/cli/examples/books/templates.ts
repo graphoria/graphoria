@@ -24,6 +24,7 @@ import {
   indexHtml,
   packageJson,
   seedSchema,
+  trpcSurface,
   tsconfigFrontend,
 } from "../core";
 
@@ -325,7 +326,7 @@ const ADD_BOOK_OPERATION = (
         path: "/add-book",
         body: addBookInput,
       },
-${values.rabbitmq ? ADD_BOOK_HANDLER_QUEUED : ADD_BOOK_HANDLER}    }),
+${trpcSurface(values)}${values.rabbitmq ? ADD_BOOK_HANDLER_QUEUED : ADD_BOOK_HANDLER}    }),
 `;
 
 const booksCaller = ({ auth, frontend }: ProjectValues) => {
@@ -351,7 +352,7 @@ const BOOKS_OPERATION = (
     books: operation({
       query: ${booksQuery(values)},
       rest: { path: "/books", method: "GET" },
-      cache: { ttl: 10_000, max: 100 },
+${trpcSurface(values)}      cache: { ttl: 10_000, max: 100 },
     }),
 `;
 
@@ -375,7 +376,7 @@ const PUBLISH_BOOK_OPERATION = (
       output: book.nullable(),
       graphql: {},
       rest: { path: "/publish-book", body: publishBookInput },
-${values.rabbitmq ? PUBLISH_BOOK_HANDLER_QUEUED : PUBLISH_BOOK_HANDLER}    }),
+${trpcSurface(values)}${values.rabbitmq ? PUBLISH_BOOK_HANDLER_QUEUED : PUBLISH_BOOK_HANDLER}    }),
 `;
 
 const operationsConfig = (values: ProjectValues) => `  operations: {
