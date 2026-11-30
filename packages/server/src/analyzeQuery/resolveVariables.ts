@@ -10,6 +10,7 @@ import type {
 
 import { EntitySource } from "../types/resolver";
 import { hasSessionVariables, replaceSessionVariables } from "../utils/sessionVariables";
+import { claimOf, isSessionLiteral, withClaims } from "./sessionClaims";
 import { isHoistedName } from "./valueExtractors";
 
 const PRIMITIVE_GRAPHQL_TYPES = new Set(["Int", "Float", "String", "Boolean", "ID"]);
@@ -309,6 +310,61 @@ const parameterizeWhereLiterals = (value: unknown, sink: VariableSink): unknown 
 };
 
 /**
+ * The claims an operator document reads: the session it runs with, and the
+ * claim of each hoisted `"$session.<path>"` literal, by the literal's variable.
+ */
+export type DocumentClaims = {
+  session: SessionContext | undefined;
+  hoisted: Map<string, { literal: string; claim: unknown }>;
+};
+
+const isPrimitive = (value: unknown) =>
+  value === null || ["string", "number", "boolean"].includes(typeof value);
+
+/**
+ * Puts each claim in place of its literal's reference, bound as a parameter of
+ * the claim's own type. A list binds one placeholder per element, as a role
+ * filter's does, and only as the operand of `in` or `between`, the list positions.
+ */
+const bindClaims = (
+  value: unknown,
+  hoisted: DocumentClaims["hoisted"],
+  sink: VariableSink,
+  key?: string,
+): unknown => {
+  if (isString(value)) {
+    const read = value.startsWith("$") ? hoisted.get(value.substring(1)) : undefined;
+    if (!read) return value;
+
+    const { literal, claim } = read;
+    const list = Array.isArray(claim) && claim.every(isPrimitive);
+    if (
+      claim !== null &&
+      typeof claim === "object" &&
+      !(list && (key === "in" || key === "between"))
+    ) {
+      throw new Error(
+        `Session variable ${literal} holds a list or an object: only in and between take a list`,
+      );
+    }
+    return parameterize(sink, claim);
+  }
+
+  if (Array.isArray(value)) return value.map((item) => bindClaims(item, hoisted, sink));
+
+  if (value !== null && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value).map(([name, nested]) => [
+        name,
+        bindClaims(nested, hoisted, sink, name),
+      ]),
+    );
+  }
+
+  return value;
+};
+
+/**
  * Recursively replaces `$varName` references with their resolved (already-flattened) values from
  * `resolvedMap`, walking nested objects/arrays so a reference nested inside an inline argument
  * object (e.g. `where: { rel: { sub: $where } }`) is substituted like a top-level one. The resolved
@@ -351,12 +407,14 @@ export const resolveFieldArguments = (
   resolvedMap: Map<string, unknown>,
   session?: SessionContext,
   sink?: VariableSink,
+  claims?: DocumentClaims,
 ): SelectionAnalysis[] => {
   return fields.map((field) => {
     // Sent upstream as text, not bound into SQL: its `$name`s stay for the proxy.
     if (field.source === EntitySource.REMOTE_SCHEMA) return field;
     // Read by graphql-js from the request: `argumentsOf` in handleGraphQLRequestFactory.
-    if (field.node) return field;
+    if (field.node)
+      return claims ? { ...field, node: withClaims(field.node, claims.session) } : field;
 
     let newArguments = field.arguments;
 
@@ -378,6 +436,10 @@ export const resolveFieldArguments = (
         newArguments = resolveSessionInArguments(newArguments, session, sink);
       }
 
+      if (claims && claims.hoisted.size > 0 && sink) {
+        newArguments = bindClaims(newArguments, claims.hoisted, sink) as Record<string, unknown>;
+      }
+
       // Bind whatever literals remain in `where`. After the two passes above the
       // only ones left are the constants a role filter was configured with.
       if (sink && newArguments["where"] !== undefined) {
@@ -387,7 +449,7 @@ export const resolveFieldArguments = (
 
     // Recurse into nested selections
     const newSelections = field.selections
-      ? resolveFieldArguments(field.selections, resolvedMap, session, sink)
+      ? resolveFieldArguments(field.selections, resolvedMap, session, sink, claims)
       : field.selections;
 
     // Only create a new field object if something changed
@@ -462,15 +524,32 @@ export const buildFinalVariables = (
  * 3. Produces new fields with argument references and session variables resolved
  * 4. Builds the final variable list and merged value map
  *
+ * With `readsClaims`, for an operator document, a `"$session.<path>"` literal is
+ * the session's claim, and the call fails where the session has none.
+ *
  * Returns a `ResolvedOperation` — the input `operation` is NEVER mutated.
  */
 export const resolveVariables = (
   operation: OperationAnalysis,
   variables: Record<string, unknown>,
   session?: SessionContext,
+  readsClaims = false,
 ): ResolvedOperation => {
   // 1. Validate
   validateVariables(operation.variables, variables);
+
+  const claims: DocumentClaims | undefined = readsClaims
+    ? {
+        session,
+        hoisted: new Map(
+          (operation.variables ?? []).flatMap(({ name, defaultValue }) =>
+            isHoistedName(name) && isSessionLiteral(defaultValue)
+              ? [[name, { literal: defaultValue, claim: claimOf(defaultValue, session) }] as const]
+              : [],
+          ),
+        ),
+      }
+    : undefined;
 
   // 2. Flatten object-type variables
   const hasVars = operation.variables && operation.variables.length > 0;
@@ -484,7 +563,7 @@ export const resolveVariables = (
       startIndex: 0,
     };
 
-    const fields = resolveFieldArguments(operation.fields, new Map(), session, sink);
+    const fields = resolveFieldArguments(operation.fields, new Map(), session, sink, claims);
 
     return {
       fields,
@@ -512,7 +591,13 @@ export const resolveVariables = (
     startIndex: existingStaticCount + flattenResult.newStaticVariables.length,
   };
 
-  const fields = resolveFieldArguments(operation.fields, flattenResult.resolvedMap, session, sink);
+  const fields = resolveFieldArguments(
+    operation.fields,
+    flattenResult.resolvedMap,
+    session,
+    sink,
+    claims,
+  );
 
   // 4. Build final variable list and merged values
   const { variables: resolvedVarDefs, allVariables } = buildFinalVariables(

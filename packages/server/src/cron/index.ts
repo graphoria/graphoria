@@ -4,6 +4,7 @@ import type { GqlQueryFn } from "../types/common";
 import type { CronJob } from "../types/configuration";
 import type { TickContext } from "../types/zod/cron";
 
+import { sessionLiteralOf } from "../analyzeQuery/sessionClaims";
 import { databasesConnections, repositoryMap } from "../singletons/databases";
 import { queueManager } from "../singletons/queues";
 import { logger } from "../logging";
@@ -33,6 +34,16 @@ export interface ScheduledCronJob {
     currentRun: Date | null;
   };
 }
+
+// A tick has no session, so a claim its query names could never be read.
+const assertSessionless = (config: CronJob) => {
+  const literal = config.query && sessionLiteralOf(config.query);
+  if (literal) {
+    throw new Error(
+      `Cron job "${config.name}" reads ${literal}, but a cron job runs without a session`,
+    );
+  }
+};
 
 /**
  * Create a scheduled cron job
@@ -176,6 +187,9 @@ export const startCronJobs = async (jobs: CronJob[], gqlQuery: GqlQueryFn<true>)
 
   // Schedule all jobs
   for (const jobConfig of jobs) {
+    // Outside the try: this fails the boot, where a pattern croner refuses skips the job.
+    assertSessionless(jobConfig);
+
     try {
       if (scheduledJobs.has(jobConfig.name)) {
         log.error({ job: jobConfig.name }, "job name already exists, skipping");
@@ -268,6 +282,7 @@ export const startCronJobs = async (jobs: CronJob[], gqlQuery: GqlQueryFn<true>)
       if (scheduledJobs.has(config.name)) {
         throw new Error(`Cron job with name "${config.name}" already exists`);
       }
+      assertSessionless(config);
       const scheduled = createScheduledJob(config, gqlQuery);
       scheduledJobs.set(config.name, scheduled);
       return scheduled;

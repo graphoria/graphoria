@@ -1,5 +1,7 @@
 import { describe, expect, it } from "bun:test";
+import { parse } from "graphql";
 
+import type { FieldNode, OperationDefinitionNode } from "graphql";
 import type { OperationAnalysis, VariableDefinition } from "./types";
 
 import {
@@ -1285,5 +1287,100 @@ describe("resolveVariables", () => {
 
     // Deep equality — nothing mutated
     expect(operation).toEqual(snapshot);
+  });
+});
+
+describe("resolveVariables reading an operator document's claims", () => {
+  // What the analyzer makes of `main_items(where: { org_id: { <operator>: "<literal>" } })`.
+  const reading = (operator: string, literal: string): OperationAnalysis => ({
+    name: null,
+    operation: "query",
+    variables: [{ name: "static_0", type: "String", required: false, defaultValue: literal }],
+    fields: [{ name: "main_items", arguments: { where: { org_id: { [operator]: "$static_0" } } } }],
+  });
+  const ana = { sub: "ana", role: "member", claims: { org_id: 2, orgs: [1, 2] } };
+  const whereOf = (resolved: ReturnType<typeof resolveVariables>) =>
+    (resolved.fields[0]!.arguments as { where: { org_id: Record<string, unknown> } }).where.org_id;
+
+  it("binds a claim by its own type", () => {
+    const resolved = resolveVariables(reading("eq", "$session.claims.org_id"), {}, ana, true);
+
+    expect(whereOf(resolved)).toEqual({ eq: "$static_1" });
+    expect(resolved.variables).toContainEqual({
+      name: "static_1",
+      type: "Int",
+      required: false,
+      defaultValue: 2,
+    });
+    expect(resolved.allVariables["static_1"]).toBe(2);
+  });
+
+  it("binds a list claim per element as the operand of in", () => {
+    const resolved = resolveVariables(reading("in", "$session.claims.orgs"), {}, ana, true);
+
+    expect(whereOf(resolved)).toEqual({ in: ["$static_1", "$static_2"] });
+    expect([resolved.allVariables["static_1"], resolved.allVariables["static_2"]]).toEqual([1, 2]);
+  });
+
+  it("binds a list claim per element as the operand of between", () => {
+    const resolved = resolveVariables(reading("between", "$session.claims.orgs"), {}, ana, true);
+
+    expect(whereOf(resolved)).toEqual({ between: ["$static_1", "$static_2"] });
+  });
+
+  it("fails on a list claim in a scalar position", () => {
+    expect(() => resolveVariables(reading("eq", "$session.claims.orgs"), {}, ana, true)).toThrow(
+      "Session variable $session.claims.orgs holds a list or an object: only in and between take a list",
+    );
+  });
+
+  it("fails without the claim, or without a session, naming it", () => {
+    const operation = reading("eq", "$session.claims.team");
+
+    expect(() => resolveVariables(operation, {}, ana, true)).toThrow(
+      "Session variable $session.claims.team not found",
+    );
+    expect(() => resolveVariables(operation, {}, undefined, true)).toThrow(
+      "Session variable $session.claims.team not found",
+    );
+  });
+
+  it("keeps the claim when the request sends a variable named like its literal's", () => {
+    const resolved = resolveVariables(
+      reading("eq", "$session.claims.org_id"),
+      { static_0: 9, static_1: 9 },
+      ana,
+      true,
+    );
+
+    expect(whereOf(resolved)).toEqual({ eq: "$static_1" });
+    expect(resolved.allVariables["static_1"]).toBe(2);
+  });
+
+  it("keeps the literal as text in a caller's document", () => {
+    const resolved = resolveVariables(reading("eq", "$session.claims.org_id"), {}, ana);
+
+    expect(whereOf(resolved)).toEqual({ eq: "$static_0" });
+    expect(resolved.allVariables["static_0"]).toBe("$session.claims.org_id");
+  });
+
+  it("puts the claim in a copy of a root field's node, which graphql-js reads", () => {
+    const node = (
+      parse('mutation { tag(owner: "$session.sub") }').definitions[0] as OperationDefinitionNode
+    ).selectionSet.selections[0] as FieldNode;
+    const operation: OperationAnalysis = {
+      name: null,
+      operation: "mutation",
+      fields: [{ name: "tag", node }],
+    };
+
+    const resolved = resolveVariables(operation, {}, ana, true);
+
+    expect(resolved.fields[0]!.node!.arguments![0]!.value).toEqual({
+      kind: "StringValue",
+      value: "ana",
+    });
+    expect(operation.fields[0]!.node).toBe(node);
+    expect(resolveVariables(operation, {}, ana).fields[0]!.node).toBe(node);
   });
 });

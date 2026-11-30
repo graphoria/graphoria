@@ -85,7 +85,7 @@ export const handleRESTRequestFactory = (
 
   // Built per call: the singletons are read when a hook or a handler runs.
   const handlerOptions = () => ({
-    gqlQuery: gqlSuperadminHandler?.operatorQuery ?? gql.operatorQuery,
+    gqlQuery: gqlSuperadminHandler?.sessionlessQuery ?? gql.sessionlessQuery,
     databases: databasesConnections,
     queues: queueManager,
     repository: repositoryMap,

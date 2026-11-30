@@ -41,10 +41,12 @@ export const buildApiRoutes = (
     if (routeConfig.query) {
       // Operation queries come from the configuration, not from a caller, so the
       // depth and cost limits do not apply to them — they would turn an
-      // operator's own deep or wide query into a dead route.
+      // operator's own deep or wide query into a dead route — and their
+      // `"$session.<path>"` literals are the caller's claims.
       const validationErrors = gql.hasErrors(routeConfig.query, {
         enforceDepthLimit: false,
         enforceCostLimit: false,
+        operator: true,
       });
 
       if (validationErrors.hasErrors) {
@@ -54,6 +56,7 @@ export const buildApiRoutes = (
           ? gqlSuperadminHandler.hasErrors(routeConfig.query, {
               enforceDepthLimit: false,
               enforceCostLimit: false,
+              operator: true,
             })
           : validationErrors;
 

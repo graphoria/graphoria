@@ -132,3 +132,24 @@ describe("the boot warning for an operation no endpoint serves", () => {
     expect(await warningsOf({ trpc: { ...env.trpc, enabled: true } })).toEqual([]);
   });
 });
+
+describe("a $session literal where no claim is read", () => {
+  it.each([
+    [
+      'main_items(orderBy: [{ name: "$session.claims.dir" }])',
+      "$session.claims.dir",
+      "an enum position of main_items(orderBy:)",
+    ],
+    [
+      'main_items @include(if: "$session.claims.on")',
+      "$session.claims.on",
+      "an argument of @include",
+    ],
+  ])("fails the boot, naming its position: %s", async (field, literal, position) => {
+    await expect(
+      boot({ reading: { query: `query { ${field} { id } }`, rest: { path: "/reading" } } }),
+    ).rejects.toThrow(
+      `Endpoint reading has invalid query: ${literal} is read in ${position}: a claim is read only in a scalar field argument`,
+    );
+  });
+});

@@ -42,6 +42,7 @@ const stubGql = (data: unknown = null, hasErrors = false) => ({
   handler: async () => ({ data }),
   // oxlint-disable-next-line typescript/no-explicit-any
   operatorQuery: async (..._args: any[]) => ({ data }),
+  sessionlessQuery: async () => ({ data }),
   hasErrors: () => ({ hasErrors, errors: [] }),
 });
 
@@ -373,7 +374,7 @@ describe("createTRPCHandler pipeline", () => {
     });
 
     expect(await dataOf(await query(handler, "echo", { id: 7 }))).toEqual({ id: 7, shaped: true });
-    expect(options.gqlQuery).toBe(gql.operatorQuery);
+    expect(options.gqlQuery).toBe(gql.sessionlessQuery);
     expect(Object.keys(options).sort()).toEqual(["databases", "gqlQuery", "queues", "repository"]);
   });
 

@@ -118,3 +118,19 @@ describe("a cron job's query", () => {
     expect((await tick("sweep", answers)).data.main_items).toHaveLength(101);
   });
 });
+
+describe("a cron job that reads a $session literal", () => {
+  it("fails the boot, naming the job: a tick has no session", async () => {
+    await expect(
+      boot([
+        {
+          name: "mine",
+          pattern: "0 0 1 1 *",
+          query: 'query { main_items(where: { id: { eq: "$session.claims.id" } }) { id } }',
+        },
+      ]),
+    ).rejects.toThrow(
+      'Cron job "mine" reads $session.claims.id, but a cron job runs without a session',
+    );
+  });
+});

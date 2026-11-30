@@ -18,7 +18,7 @@ export type SessionContext = {
   [key: string]: unknown;
 };
 
-const resolveDotPath = (obj: Record<string, unknown>, path: string): unknown => {
+export const resolveDotPath = (obj: Record<string, unknown>, path: string): unknown => {
   const parts = path.split(".");
   let current: unknown = obj;
 

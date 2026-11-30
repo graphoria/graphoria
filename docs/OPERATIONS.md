@@ -278,6 +278,8 @@ addBook: operation({
 
 An operation that declares no `graphql`, `rest` or `trpc` now fails the boot: one without `rest` was served nowhere. An operation may now have no REST route and be served over GraphQL or tRPC alone. A handler without `rest` declares its `type`, which no route's method implies.
 
+`"$session.<claim>"` written in an operation's own `query` now reads the caller's claim, as a role filter does: 0.7 bound it as text, which matched only rows holding `$session.<claim>`. It is read in a scalar argument of a field, a list's element included, and bound by the claim's own type, so `eq: "$session.claims.org_id"` on an `Int` column now validates; a list claim binds one value per element as the operand of `in` or `between`. Where no claim can be read it fails: at boot in an enum position (an `orderBy` direction), a directive's argument, a variable's default value, a remote-schema field's argument or a cron job's query, and when called for a caller without that claim (`Session variable $session.<claim> not found`) or in a document passed to the `gqlQuery` that handlers, `init` and `onTick` get, which runs without a session.
+
 ## Hooks lifecycle
 
 Three optional hooks let you extend an operation without changing its core query/handler. They run on its REST route, its [tRPC](./TRPC.md) procedure and its GraphQL field, which caches nothing.
