@@ -1,15 +1,15 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, spyOn } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 
-import type { DatabaseType } from "../config";
+import type { DatabaseType } from "../../../config";
 
-import { devDependencies } from "../../package.json";
-import { genResolverName } from "../databases/transformers/genResolverName";
-import { storesInUse } from "../singletons/cache";
-import { ConfigurationZod } from "../types/zod/configuration";
-import { GRAFANA_DASHBOARD } from "./grafanaDashboard";
+import { devDependencies } from "../../../../package.json";
+import { genResolverName } from "../../../databases/transformers/genResolverName";
+import { storesInUse } from "../../../singletons/cache";
+import { ConfigurationZod } from "../../../types/zod/configuration";
+import { GRAFANA_DASHBOARD } from "../../grafanaDashboard";
 import {
   DEFAULT_PORTS,
   FRONTEND_FILES,
@@ -17,24 +17,21 @@ import {
   METRICS_FILES,
   PROJECT_FILES,
   TRPC_FILES,
-  renderProject,
-  type ProjectValues,
   upSteps,
-} from "./initTemplates";
-import { EMPTY_OPERATION_TYPES } from "./operationTypes";
+} from "../core";
+import type { ProjectValues } from "../core";
+import { renderProject } from "./templates";
+import { EMPTY_OPERATION_TYPES } from "../../operationTypes";
+import { typeCheckScaffolds, type TypeCheckProject } from "../../__test/tscHarness";
 
-const STARTER = join(import.meta.dir, "../../../../examples/docker-compose-starter");
-const PLAYGROUNDS = join(import.meta.dir, "../../../playgrounds/package.json");
+const STARTER = join(import.meta.dir, "../../../../../../examples/docker-compose-starter");
+const PLAYGROUNDS = join(import.meta.dir, "../../../../../playgrounds/package.json");
 // What `@graphoria/server/config` resolves to. A generated config written outside
 // the workspace imports this instead: no node_modules above it holds the package.
-const CONFIG_SOURCE = join(import.meta.dir, "../config/index.ts");
-// The same for `@graphoria/server`, which index.ts imports.
-const SERVER_SOURCE = join(import.meta.dir, "../index.ts");
-// The same for `@graphoria/server/trpc` and `@graphoria/react`, which web/trpc.ts imports.
-const TRPC_SOURCE = join(import.meta.dir, "../trpc/index.ts");
-const REACT_SOURCE = join(import.meta.dir, "../../../react/src/index.ts");
+const CONFIG_SOURCE = join(import.meta.dir, "../../../config/index.ts");
 
 const values = (database: DatabaseType): ProjectValues => ({
+  example: "books",
   database,
   name: "my-api",
   dbName: "shop",
@@ -2500,10 +2497,6 @@ describe("renderProject for SQLite", () => {
 });
 
 describe("renderProject types the add-book operation", () => {
-  let dir: string;
-
-  afterAll(() => rm(dir, { recursive: true, force: true }));
-
   // gql.tada is not installed here: this graphql() types every document's
   // answer as the books query's.
   const TYPED_GRAPHQL = `export const graphql = (
@@ -2522,30 +2515,30 @@ describe("renderProject types the add-book operation", () => {
   // ones. books' answer takes its type from the app's graphql() with
   // --frontend, and from graphoria-env.d.ts without.
   it("type-checks every engine's scaffold and rejects wrong repository and client calls", async () => {
-    dir = await mkdtemp(join(tmpdir(), "graphoria-init-types-"));
-    const files: string[] = [];
-    const write = async (
+    const projects: TypeCheckProject[] = [];
+    const selected = [
+      "graphoria.ts",
+      "repository.ts",
+      "index.ts",
+      "web/trpc.ts",
+      "web/graphql.ts",
+      "graphoria-env.d.ts",
+      "tsconfig.json",
+    ];
+    const write = (
       project: string,
       rendered: Record<string, string>,
       edit = (text: string) => text,
     ) => {
-      await mkdir(join(dir, project));
-      for (const name of [
-        "graphoria.ts",
-        "repository.ts",
-        "index.ts",
-        "web/trpc.ts",
-        "web/graphql.ts",
-        "graphoria-env.d.ts",
-      ]) {
-        if (rendered[name] === undefined) continue;
-        await mkdir(dirname(join(dir, project, name)), { recursive: true });
-        await writeFile(
-          join(dir, project, name),
-          name === "web/graphql.ts" ? TYPED_GRAPHQL : edit(rendered[name]),
-        );
-        files.push(`${project}/${name}`);
-      }
+      const entry: TypeCheckProject = {
+        name: project,
+        files: Object.fromEntries(
+          Object.entries(rendered).filter(([name]) => selected.includes(name)),
+        ),
+        edit: (name, text) => (name === "web/graphql.ts" ? TYPED_GRAPHQL : edit(text)),
+      };
+      projects.push(entry);
+      return entry;
     };
     const everything = {
       frontend: true,
@@ -2559,65 +2552,30 @@ describe("renderProject types the add-book operation", () => {
       virtualColumns: true,
     };
     for (const database of ENGINES) {
-      await write(database, renderWith(everything, database));
-      await write(`${database}-plain`, renderWith({}, database));
-      await write(`${database}-auth`, renderWith({ ...everything, auth: true }, database));
+      write(database, renderWith(everything, database));
+      write(`${database}-plain`, renderWith({}, database));
+      write(`${database}-auth`, renderWith({ ...everything, auth: true }, database));
     }
-    await write("typo", renderWith(everything), (text) =>
+    write("typo", renderWith(everything), (text) =>
       text.replace("repository.main.books.add(", "repository.main.books.ad("),
     );
-    await write("publish-typo", renderWith({ ...everything, auth: true }), (text) =>
+    write("publish-typo", renderWith({ ...everything, auth: true }), (text) =>
       text.replace("repository.main.books.publish(", "repository.main.books.publsh("),
     );
-    await write("pg-trpc", renderWith({ redis: true, trpc: true, auth: true }));
-    await writeFile(
-      join(dir, "pg-trpc/graphoria-env.d.ts"),
-      "declare global {\n  interface GraphoriaGeneratedOperationOutputs {\n    books: { main_books: { id: number; title: string; published_year: number }[] };\n  }\n}\nexport {};\n",
-    );
-    await writeFile(
-      join(dir, "pg-trpc/client.ts"),
-      'import { createTRPCClient } from "@trpc/client";\nimport type { TRPCRouterOf } from "@graphoria/server/trpc";\n\nimport type config from "./graphoria";\n\nconst trpc = createTRPCClient<TRPCRouterOf<typeof config>>({ links: [] });\nvoid trpc.books.query().then((answer) => answer.nope);\n',
-    );
-    files.push("pg-trpc/client.ts");
-    await writeFile(
-      join(dir, "pg-auth/web/probe.ts"),
-      'import { trpc } from "./trpc.ts";\n\nvoid trpc.publishBook.mutate({ id: 1 });\nvoid trpc.publishBook.mutate({ id: "1" });\nvoid trpc.books.query().then((answer) => answer.nope);\n',
-    );
-    files.push("pg-auth/web/probe.ts");
-    // web/trpc.ts imports @trpc/client by name, as the scaffold installs it.
-    await mkdir(join(dir, "node_modules/@trpc"), { recursive: true });
-    await symlink(
-      dirname(Bun.resolveSync("@trpc/client/package.json", import.meta.dir)),
-      join(dir, "node_modules/@trpc/client"),
-    );
-    const { compilerOptions } = JSON.parse(renderWith({ frontend: true })["tsconfig.json"]!);
-    await writeFile(
-      join(dir, "tsconfig.json"),
-      JSON.stringify({
-        compilerOptions: {
-          ...compilerOptions,
-          typeRoots: [
-            dirname(dirname(Bun.resolveSync("@types/bun/package.json", import.meta.dir))),
-          ],
-          paths: {
-            "@graphoria/server": [SERVER_SOURCE],
-            "@graphoria/server/config": [CONFIG_SOURCE],
-            "@graphoria/server/trpc": [TRPC_SOURCE],
-            "@graphoria/react": [REACT_SOURCE],
-          },
-        },
-        files,
-      }),
-    );
+    const pgTrpc = write("pg-trpc", renderWith({ redis: true, trpc: true, auth: true }));
+    pgTrpc.extra = {
+      "graphoria-env.d.ts":
+        "declare global {\n  interface GraphoriaGeneratedOperationOutputs {\n    books: { main_books: { id: number; title: string; published_year: number }[] };\n  }\n}\nexport {};\n",
+      "client.ts":
+        'import { createTRPCClient } from "@trpc/client";\nimport type { TRPCRouterOf } from "@graphoria/server/trpc";\n\nimport type config from "./graphoria";\n\nconst trpc = createTRPCClient<TRPCRouterOf<typeof config>>({ links: [] });\nvoid trpc.books.query().then((answer) => answer.nope);\n',
+    };
+    const pgAuth = write("pg-auth", renderWith({ ...everything, auth: true }));
+    pgAuth.extra = {
+      "web/probe.ts":
+        'import { trpc } from "./trpc.ts";\n\nvoid trpc.publishBook.mutate({ id: 1 });\nvoid trpc.publishBook.mutate({ id: "1" });\nvoid trpc.books.query().then((answer) => answer.nope);\n',
+    };
 
-    const tsc = Bun.spawnSync(
-      [process.execPath, Bun.resolveSync("typescript/bin/tsc", import.meta.dir), "-p", dir],
-      { cwd: dir },
-    );
-    const errors = tsc.stdout
-      .toString()
-      .split("\n")
-      .filter((line) => line.includes("error TS"));
+    const { errors } = await typeCheckScaffolds(projects);
 
     expect(errors).toHaveLength(5);
     expect(errors.find((line) => line.startsWith("typo/graphoria.ts("))).toContain(

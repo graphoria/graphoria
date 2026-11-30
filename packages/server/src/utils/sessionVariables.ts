@@ -66,55 +66,32 @@ export const replaceSessionVariables = (
     return filter;
   }
 
-  const result: Record<string, unknown> = {};
+  const replace = (value: unknown): unknown => {
+    if (typeof value === "string" && value.startsWith("$session.")) {
+      const claimPath = value.substring(9);
+      const sessionValue = resolveDotPath(session, claimPath);
 
-  for (const [key, value] of Object.entries(filter)) {
-    // Handle operator-based structure (e.g., { eq: "$session.sub", gt: 10 })
-    if (typeof value === "object" && value !== null && !Array.isArray(value)) {
-      const operatorObj = value as Record<string, unknown>;
-      const processedOperators: Record<string, unknown> = {};
-
-      for (const [operator, operatorValue] of Object.entries(operatorObj)) {
-        // Replace session variables in operator values
-        if (typeof operatorValue === "string" && operatorValue.startsWith("$session.")) {
-          const claimPath = operatorValue.substring(9);
-          const sessionValue = resolveDotPath(session, claimPath);
-
-          if (sessionValue === undefined) {
-            throw new Error(
-              `Session variable ${operatorValue} not found in JWT claims. Available claims: ${Object.keys(session).join(", ")}`,
-            );
-          }
-
-          processedOperators[operator] = onResolved ? onResolved(sessionValue) : sessionValue;
-        }
-        // Recursively handle nested objects
-        else if (
-          typeof operatorValue === "object" &&
-          operatorValue !== null &&
-          !Array.isArray(operatorValue)
-        ) {
-          processedOperators[operator] = replaceSessionVariables(
-            operatorValue as Record<string, unknown>,
-            session,
-            onResolved,
-          );
-        }
-        // Keep other values as-is
-        else {
-          processedOperators[operator] = operatorValue;
-        }
+      if (sessionValue === undefined) {
+        throw new Error(
+          `Session variable ${value} not found in JWT claims. Available claims: ${Object.keys(session).join(", ")}`,
+        );
       }
 
-      result[key] = processedOperators;
+      return onResolved ? onResolved(sessionValue) : sessionValue;
     }
-    // Keep other values as-is
-    else {
-      result[key] = value;
-    }
-  }
 
-  return result;
+    if (Array.isArray(value)) return value.map(replace);
+
+    if (value !== null && typeof value === "object") {
+      return Object.fromEntries(
+        Object.entries(value).map(([key, nested]) => [key, replace(nested)]),
+      );
+    }
+
+    return value;
+  };
+
+  return replace(filter) as Record<string, unknown>;
 };
 
 /**
