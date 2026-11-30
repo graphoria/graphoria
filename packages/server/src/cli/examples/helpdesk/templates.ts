@@ -59,7 +59,8 @@ ${values.rateLimit ? `${anonymousRateLimitComment("        ")}        rateLimit:
 const authConfig = (values: ProjectValues) => {
   const schema = seedSchema(values);
   return `  // A requester reads the tickets they opened and their comments. An agent
-  // reads every ticket in their organization, and handles them.
+  // reads every ticket in their organization. Agent operations are role-gated
+  // only: a handler cannot see the caller, so no tenant filter reaches them.
   auth: {
     enabled: true,
     database: "main",
@@ -322,9 +323,9 @@ const CACHES_CONFIG = `  // A cached operation answers from this process first, 
 `;
 
 const AGE_EXPRESSIONS: Record<DatabaseType, string> = {
-  pg: "CAST(EXTRACT(EPOCH FROM (NOW() - created_at)) / 3600 AS int)",
+  pg: "FLOOR(EXTRACT(EPOCH FROM (NOW() - created_at)) / 3600)::int",
   mysql: "TIMESTAMPDIFF(HOUR, created_at, NOW())",
-  mssql: "DATEDIFF(HOUR, created_at, SYSUTCDATETIME())",
+  mssql: "DATEDIFF(MINUTE, created_at, SYSUTCDATETIME()) / 60",
   sqlite: "CAST((julianday('now') - julianday(created_at)) * 24 AS INTEGER)",
 };
 
@@ -822,7 +823,7 @@ import type { SubmitEvent } from "react";
 import { useQuery, useSubscription } from "urql";
 ${auth ? 'import { getAccessToken, useAuth } from "@graphoria/react";\n' : ""}
 import { graphql } from "./graphql.ts";
-
+${values.trpc && auth ? 'import { trpc } from "./trpc.ts";\n' : ""}
 export type Role = "requester" | "agent";
 
 const TicketsQuery = graphql(\`
@@ -948,10 +949,21 @@ ${auth ? `  const { logout } = useAuth<Role>();\n` : ""}  const [{ data, fetchin
     if (response.ok) reexecute({ requestPolicy: "network-only" });
   };
 
-  const resolve = async (id: number) => {
+${
+  values.trpc
+    ? `  const resolve = async (id: number) => {
+    try {
+      await trpc.resolveTicket.mutate({ id });
+    } catch {
+      return;
+    }
+    reexecute({ requestPolicy: "network-only" });
+  };`
+    : `  const resolve = async (id: number) => {
     const response = await post("/rest/resolve-ticket", { id });
     if (response.ok) reexecute({ requestPolicy: "network-only" });
-  };
+  };`
+}
 
   const comment = async (ticketId: number) => {
     const response = await post("/rest/add-comment", { ticketId, author, body });

@@ -372,7 +372,8 @@ OLLAMA_HOST=http://localhost:11434
     : "";
 
 // Auth needs a token store; with --redis, redisEnv already names it.
-export const authEnv = ({ auth, redis }: ProjectValues) => (auth && !redis ? "AUTH_STORE=memory\n" : "");
+export const authEnv = ({ auth, redis }: ProjectValues) =>
+  auth && !redis ? "AUTH_STORE=memory\n" : "";
 
 export const redisEnv = (values: ProjectValues) =>
   values.redis
@@ -887,6 +888,5 @@ export const indexHtml = ({ name }: ProjectValues) => `<!doctype html>
   </body>
 </html>
 `;
-
 
 export const STYLES = `@import "tailwindcss";\n`;

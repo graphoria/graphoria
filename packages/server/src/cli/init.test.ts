@@ -24,12 +24,7 @@ import {
   sampleQuery,
   upCommand,
 } from "./init";
-import {
-  DEFAULT_EXAMPLE,
-  EXAMPLE_IDS,
-  INIT_EXAMPLES,
-  seedAuthCommand,
-} from "./initExamples";
+import { DEFAULT_EXAMPLE, EXAMPLE_IDS, INIT_EXAMPLES, seedAuthCommand } from "./initExamples";
 import { DEFAULT_PORTS } from "./examples/core";
 import { COLOR_PAINT, PLAIN_PAINT } from "./paint";
 
@@ -1018,14 +1013,11 @@ describe("nextSteps", () => {
   ];
 
   it("says who sees what, with three demo accounts and their claims", () => {
-    const guide = nextSteps(
-      { ...ANSWERS, example: "helpdesk", auth: true },
-      true,
-      HELP_USERS,
-    );
+    const guide = nextSteps({ ...ANSWERS, example: "helpdesk", auth: true }, true, HELP_USERS);
     expect(guide).toMatch(/three demo users/i);
     expect(guide).toContain(`--claims '{"org":"acme"}'`);
     expect(guide).toContain(`--claims '{"org":"globex"}'`);
+    expect(guide).toContain("not tenant-scoped");
   });
 
   it("says who may call the queue, the agent and the cached route with auth", () => {
@@ -1191,7 +1183,7 @@ describe("nextSteps", () => {
     expect(
       nextSteps({ ...ANSWERS, trpc: true, auth: true, frontend: true }, true, USERS),
     ).toContain(
-      "through TRPCRouterOf from @graphoria/server/trpc, as web/trpc.ts does for the app's Publish button.\n",
+      "through TRPCRouterOf from @graphoria/server/trpc, as web/trpc.ts does for the app.\n",
     );
     expect(nextSteps({ ...ANSWERS, trpc: true, frontend: true }, true)).not.toContain(
       "web/trpc.ts",

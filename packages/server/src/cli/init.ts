@@ -494,7 +494,7 @@ export const nextSteps = (
       ? [
           "",
           `${paint.name("tRPC")} serves the operations at ${link(ports.app, "/trpc")} (TRPC_ENABLED in .env); a call runs as its caller, as on /rest.`,
-          `A client made with @trpc/client types them from graphoria.ts through TRPCRouterOf from @graphoria/server/trpc${answers.auth && answers.frontend ? ", as web/trpc.ts does for the app's Publish button" : ""}.`,
+          `A client made with @trpc/client types them from graphoria.ts through TRPCRouterOf from @graphoria/server/trpc${answers.auth && answers.frontend ? ", as web/trpc.ts does for the app" : ""}.`,
         ]
       : []),
     ...(parts.cron ? ["", parts.cron] : []),

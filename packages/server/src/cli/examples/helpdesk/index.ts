@@ -36,7 +36,9 @@ const guide = (ctx: GuideContext) => {
                 ]
               : []),
             "ada reads her tickets and their comments in acme; grace reads every acme ticket, and",
-            "handles them; linus reads globex's tickets. The admin secret reads every row.",
+            "linus reads globex's tickets. The admin secret reads every row.",
+            "Agent actions are role-gated, not tenant-scoped: a handler cannot read the caller, so",
+            "in this demo treat every agent as trusted.",
             `Log in with auth_login in GraphiQL or POST /rest/auth/login${values.frontend ? `, or sign in at ${link(ports.app)}` : ""}.`,
           ],
         }

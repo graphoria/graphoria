@@ -1,5 +1,6 @@
 import { Database } from "bun:sqlite";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "bun:test";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -347,6 +348,24 @@ describe("cli init", () => {
     expect(
       JSON.parse(await readFile(join(cwd, "package.json"), "utf8")).dependencies,
     ).toHaveProperty("@graphoria/react", `^${version}`);
+  });
+
+  it("scaffolds helpdesk with --example helpdesk", async () => {
+    const { cwd, result } = await init([
+      "--yes",
+      "--example",
+      "helpdesk",
+      "--database",
+      "sqlite",
+      "--no-install",
+    ]);
+    cwds.push(cwd);
+
+    expect(result.exitCode).toBe(0);
+    expect(existsSync(join(cwd, "seed.sql"))).toBe(true);
+    const config = await readFile(join(cwd, "graphoria.ts"), "utf8");
+    expect(config).toContain('path: "/tickets"');
+    expect(config).toContain("ticketResolved");
   });
 
   it("generates the metrics secret apart from the admin secret with --metrics", async () => {

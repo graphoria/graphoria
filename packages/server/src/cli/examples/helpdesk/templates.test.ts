@@ -134,6 +134,17 @@ describe("helpdesk events and jobs", () => {
     }
   });
 
+  it("truncates ageHours the same way in every engine", () => {
+    const pg = renderProject({ ...BASE, database: "pg", virtualColumns: true }, VERSIONS)[
+      "graphoria.ts"
+    ]!;
+    const mssql = renderProject({ ...BASE, database: "mssql", virtualColumns: true }, VERSIONS)[
+      "graphoria.ts"
+    ]!;
+    expect(pg).toContain("FLOOR(EXTRACT(EPOCH");
+    expect(mssql).toContain("DATEDIFF(MINUTE");
+  });
+
   it("publishes the resolved event from the handler with --rabbitmq", () => {
     const config = renderProject({ ...BASE, rabbitmq: true }, VERSIONS)["graphoria.ts"]!;
     expect(config).toContain('queues.sendMessage("events_ticketResolved"');
@@ -164,6 +175,14 @@ describe("helpdesk frontend", () => {
   it("hides agent actions without auth", () => {
     const app = renderProject({ ...BASE, frontend: true, auth: false }, VERSIONS)["web/App.tsx"]!;
     expect(app).toContain('role === "agent"');
+  });
+
+  it("sends the agent resolve through tRPC with --trpc", () => {
+    const app = renderProject({ ...BASE, frontend: true, auth: true, trpc: true }, VERSIONS)[
+      "web/App.tsx"
+    ]!;
+    expect(app).toContain('from "./trpc.ts"');
+    expect(app).toContain("trpc.resolveTicket.mutate");
   });
 
   it("hides agent actions from a requester", () => {
