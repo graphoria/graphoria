@@ -441,8 +441,8 @@ export const generateOpenAPI = ({
       ...Object.entries(role.handlers.rest.operationsEnhanced).reduce<
         Record<string, Record<string, unknown>>
       >((acc, [key, value]) => {
-        // Skip if neither queryStructure nor responseSchema is available
-        if (!value.queryStructure && !value.output) {
+        // Skip an operation without a REST route, or with neither queryStructure nor responseSchema
+        if (!value.rest || (!value.queryStructure && !value.output)) {
           return acc;
         }
 

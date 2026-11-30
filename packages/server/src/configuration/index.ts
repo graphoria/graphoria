@@ -134,10 +134,6 @@ export const analyzeConfiguration = async (configuration: Configuration, options
     );
   }
 
-  const operationsWithRestEndpoints = Object.fromEntries(
-    Object.entries(configuration.operations).filter(([, operationConfig]) => operationConfig.rest),
-  );
-
   // A disabled queue neither connects nor serves fields; permissions may still name it.
   const enabledQueues = configuration.queues.filter((queue) => queue.enabled);
 
@@ -147,7 +143,7 @@ export const analyzeConfiguration = async (configuration: Configuration, options
     tables,
     storedProcedures,
     enabledQueues,
-    operationsWithRestEndpoints,
+    configuration.operations,
     {
       [options.anonymousRole]: {
         tables: {},

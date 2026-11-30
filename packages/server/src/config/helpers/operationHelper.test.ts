@@ -66,6 +66,7 @@ describe("operation() input", () => {
   it("takes only an object schema", () => {
     const op = operation({
       handler: async () => "ok",
+      rest: { path: "/users" },
       // @ts-expect-error input must be a Zod object schema
       input: z.string(),
     });

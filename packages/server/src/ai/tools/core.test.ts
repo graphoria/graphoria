@@ -413,6 +413,42 @@ describe("describeEntityCore", () => {
     expect(text).not.toContain("internal");
   });
 
+  // The zod schemas of `rest` would reach the agent and MCP as their internals.
+  it("describes an operation's kind and surfaces, its REST route as a path and a method", () => {
+    const withOperations = {
+      ...describing,
+      operations: {
+        addBook: {
+          type: "mutation",
+          handler: async () => true,
+          rest: { path: "/add-book", method: "POST", body: { def: {} } },
+          graphql: {},
+        },
+        listBooks: { type: "query", query: "query { ping }", trpc: {} },
+      },
+    } as unknown as RoleEntities;
+    const describe = (name: string) =>
+      describeEntityCore(deps, withOperations, { name, kind: "operation" });
+
+    expect(describe("addBook")).toEqual({
+      kind: "operation",
+      name: "addBook",
+      description: null,
+      type: "mutation",
+      hasQuery: false,
+      hasHandler: true,
+      rest: { path: "/add-book", method: "POST" },
+      graphql: {},
+      trpc: null,
+    });
+    expect(describe("listBooks")).toMatchObject({
+      type: "query",
+      rest: null,
+      graphql: null,
+      trpc: {},
+    });
+  });
+
   it("names relationship join columns as GraphQL fields, leaving out the ones the role cannot read", () => {
     const described = Object.fromEntries(
       ["shop_orders", "shop_customers", "shop_sellers", "shop_regions"].map((name) => [

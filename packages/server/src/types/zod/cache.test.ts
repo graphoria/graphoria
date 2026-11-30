@@ -4,7 +4,11 @@ import { ConfigurationZod } from "./configuration";
 
 const base = { name: "test", version: "1.0.0" };
 const redis = (url = "redis://cache:6379") => ({ type: "redis" as const, url });
-const cached = (cache: Record<string, unknown>) => ({ query: "{ ping }", cache });
+const cached = (cache: Record<string, unknown>) => ({
+  query: "{ ping }",
+  rest: { path: "/list" },
+  cache,
+});
 
 const problems = (input: Record<string, unknown>) => {
   const result = ConfigurationZod.safeParse({ ...base, ...input });

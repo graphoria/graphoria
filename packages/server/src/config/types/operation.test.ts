@@ -9,7 +9,7 @@ const query = "query { users { id } }";
 
 describe("OperationZod timeout", () => {
   it("leaves timeout undefined so the operation falls back to QUERY_TIMEOUT_MS", () => {
-    const result = OperationZod.parse({ query });
+    const result = OperationZod.parse({ query, rest: { path: "/users" } });
 
     expect(result.timeout).toBeUndefined();
   });
@@ -18,16 +18,24 @@ describe("OperationZod timeout", () => {
   // `connectionOptions` uses — the override and the default it replaces have to
   // read in the same unit.
   it("accepts an override in milliseconds", () => {
-    expect(OperationZod.parse({ query, timeout: 60_000 }).timeout).toBe(60_000);
+    expect(OperationZod.parse({ query, rest: { path: "/users" }, timeout: 60_000 }).timeout).toBe(
+      60_000,
+    );
   });
 
   it("rejects a non-positive timeout", () => {
-    expect(OperationZod.safeParse({ query, timeout: 0 }).success).toBe(false);
-    expect(OperationZod.safeParse({ query, timeout: -1 }).success).toBe(false);
+    expect(OperationZod.safeParse({ query, rest: { path: "/users" }, timeout: 0 }).success).toBe(
+      false,
+    );
+    expect(OperationZod.safeParse({ query, rest: { path: "/users" }, timeout: -1 }).success).toBe(
+      false,
+    );
   });
 
   it("rejects a fractional timeout", () => {
-    expect(OperationZod.safeParse({ query, timeout: 1.5 }).success).toBe(false);
+    expect(OperationZod.safeParse({ query, rest: { path: "/users" }, timeout: 1.5 }).success).toBe(
+      false,
+    );
   });
 });
 
@@ -35,7 +43,7 @@ describe("OperationZod input", () => {
   it("accepts an object schema, refined or not", () => {
     const input = z.strictObject({ id: z.string() }).refine((value) => value.id !== "");
 
-    expect(OperationZod.safeParse({ query, input }).success).toBe(true);
+    expect(OperationZod.safeParse({ query, input, rest: { path: "/users" } }).success).toBe(true);
   });
 
   // A non-object schema was never applied: REST parses only the `rest.*` schemas
@@ -196,6 +204,51 @@ describe("OperationZod type", () => {
   });
 });
 
+describe("OperationZod surfaces", () => {
+  const handler = async () => true;
+
+  it("refuses an operation that declares no surface", () => {
+    expect(OperationZod.safeParse({ query }).error?.issues).toContainEqual(
+      expect.objectContaining({
+        path: [],
+        message: "Operation declares no surface: add graphql, rest or trpc",
+      }),
+    );
+  });
+
+  it("serves an operation without a REST route: a query operation is a query", () => {
+    const parsed = OperationZod.parse({ query, trpc: {} });
+
+    expect(parsed.type).toBe("query");
+    expect(parsed.rest).toBeUndefined();
+  });
+
+  it("refuses a handler without a REST route that writes no type", () => {
+    expect(OperationZod.safeParse({ handler, trpc: {} }).error?.issues).toContainEqual(
+      expect.objectContaining({
+        path: ["type"],
+        message:
+          'Operation has a handler and no rest route: declare its type ("query" or "mutation")',
+      }),
+    );
+  });
+
+  it("takes a handler without a REST route that writes its type", () => {
+    expect(OperationZod.parse({ type: "mutation", handler, graphql: {} }).type).toBe("mutation");
+  });
+
+  it("refuses a mutation document without a REST route or a type", () => {
+    expect(
+      OperationZod.safeParse({ query: "mutation { bump { n } }", trpc: {} }).error?.issues,
+    ).toContainEqual(
+      expect.objectContaining({
+        path: ["type"],
+        message: 'Operation runs a GraphQL mutation: declare type: "mutation"',
+      }),
+    );
+  });
+});
+
 describe("OperationZod graphql", () => {
   const handler = async () => true;
   const rest = { path: "/q", method: "POST" } as const;
@@ -254,7 +307,9 @@ describe("OperationZod trpc", () => {
 
 describe("OperationZod cache", () => {
   it("accepts a cache on a query operation", () => {
-    expect(OperationZod.safeParse({ query, cache: { ttl: 1_000 } }).success).toBe(true);
+    expect(
+      OperationZod.safeParse({ query, rest: { path: "/users" }, cache: { ttl: 1_000 } }).success,
+    ).toBe(true);
   });
 
   it("rejects a cache on a handler operation, whose response is never cached", () => {
@@ -275,6 +330,7 @@ describe("OperationZod cache", () => {
   it("types a cache on a handler operation as an error", () => {
     const handlerOperation: HandlerOperation = {
       handler: async () => ({}),
+      rest: { path: "/users" },
       // @ts-expect-error a handler's response is never cached
       cache: { ttl: 1_000 },
     };

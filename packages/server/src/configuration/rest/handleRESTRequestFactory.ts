@@ -50,7 +50,10 @@ export const handleRESTRequestFactory = (
   const staticCacheKeys = new Map<(typeof routes)[number], string>();
   const dynamicRoutes: (typeof routes)[number][] = [];
   for (const route of routes) {
-    const path = route.rest!.path;
+    // An operation without a REST route is served on its other surfaces only.
+    if (!route.rest) continue;
+
+    const path = route.rest.path;
     if (/^[/a-zA-Z0-9_-]+$/.test(path)) {
       const key = `${route.rest!.method}:${path}`;
       if (!staticRoutes.has(key)) {
@@ -143,7 +146,7 @@ export const handleRESTRequestFactory = (
       const route =
         staticRoute ??
         dynamicRoutes.find((a) => {
-          const pathFound = a.testPath(pathname);
+          const pathFound = a.testPath!(pathname);
 
           if (pathFound && a.rest!.method === method) {
             pathParameters = pathFound.params as Record<string, string>;

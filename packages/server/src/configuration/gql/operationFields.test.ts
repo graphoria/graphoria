@@ -73,6 +73,12 @@ const configure = (({ operation, z }) => ({
       rest: { path: "/toggle", method: "POST" },
       handler: async (_options, { on }) => (on ? { changed: 1 } : false),
     }),
+    graphqlOnly: operation({
+      type: "mutation",
+      output: z.object({ ok: z.boolean() }),
+      graphql: {},
+      handler: async () => ({ ok: true }),
+    }),
     restOnly: operation({
       type: "mutation",
       rest: { path: "/rest-only" },
@@ -233,6 +239,14 @@ describe("an operation that declares no graphql", () => {
     expect(errors.map(({ message }) => message)).toEqual([
       'Cannot query field "restOnly" on type "Mutation".',
     ]);
+  });
+});
+
+describe("an operation without a REST route", () => {
+  it("answers as a GraphQL field", async () => {
+    expect(await asAna("mutation { graphqlOnly { ok } }")).toEqual({
+      data: { graphqlOnly: { ok: true } },
+    });
   });
 });
 

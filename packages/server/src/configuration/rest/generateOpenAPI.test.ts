@@ -491,6 +491,21 @@ describe("generateOpenAPI", () => {
     ).toEqual(["title"]);
   });
 
+  it("documents no path for an operation without a REST route", () => {
+    const role = getSchema({
+      tables: StoreMSSQL.tables,
+      storedProcedures: [],
+      queues: [],
+      operations: OperationsZod.parse({
+        graphqlOnly: { type: "mutation", output: z.boolean(), graphql: {}, handler: () => true },
+      }),
+      remoteSchemas: [],
+      remoteREST: [],
+    });
+
+    expect(JSON.stringify(generateOpenAPI({ role, options }).paths)).not.toContain("graphqlOnly");
+  });
+
   it("adds the paths of the role's remote REST APIs", () => {
     const payments: RemoteRESTResolved = {
       config: { name: "payments" },

@@ -30,7 +30,7 @@ describe("ConfigurationFn helpers", () => {
       name: "test",
       version: "1.0.0",
       operations: {
-        slow: operation({ handler: async () => "ok", timeout: 60_000 }),
+        slow: operation({ handler: async () => "ok", rest: { path: "/slow" }, timeout: 60_000 }),
       },
     })) satisfies ConfigurationFn;
 

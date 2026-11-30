@@ -178,6 +178,25 @@ export const OperationZod = z
       "Operation 'cache' applies to query operations only: a handler's response is never cached",
     path: ["cache"],
   })
+  .refine(
+    (operation) =>
+      operation.graphql !== undefined ||
+      operation.rest !== undefined ||
+      operation.trpc !== undefined,
+    { message: "Operation declares no surface: add graphql, rest or trpc" },
+  )
+  // A handler's kind cannot be read from what it runs, and no route's method implies one.
+  .refine(
+    (operation) =>
+      operation.handler === undefined ||
+      operation.rest !== undefined ||
+      operation.type !== undefined,
+    {
+      message:
+        'Operation has a handler and no rest route: declare its type ("query" or "mutation")',
+      path: ["type"],
+    },
+  )
   .refine((operation) => operation.graphql === undefined || kindOf(operation) === "mutation", {
     message: "Operation is a query: graphql serves mutation operations only",
     path: ["graphql"],

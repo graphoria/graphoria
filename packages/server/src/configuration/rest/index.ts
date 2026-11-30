@@ -17,7 +17,8 @@ const AUTH_ROUTE_KEYS: readonly AuthOperation[] = ["login", "logout", "refresh",
 export type OperationsEnhanced = {
   [K in keyof Operations]: Operations[K] & {
     queryStructure: AnalysisResult | null;
-    testPath: MatchFunction<Partial<Record<string, string | string[]>>>;
+    /** Only on an operation with a REST route */
+    testPath?: MatchFunction<Partial<Record<string, string | string[]>>>;
     hasError: boolean;
     routeKey: K;
     authOperation?: AuthOperation;
@@ -70,8 +71,6 @@ export const buildApiRoutes = (
       queryStructure = analyzeQuery(routeConfig.query, entities);
     }
 
-    const testPath = match(routeConfig.rest!.path);
-
     if (routeConfig.cache) {
       registerCache(routeKey, buildCacheStore(routeKey, routeConfig.cache));
     }
@@ -79,7 +78,7 @@ export const buildApiRoutes = (
     operationsEnhanced[routeKey] = {
       ...routeConfig,
       queryStructure,
-      testPath,
+      ...(routeConfig.rest && { testPath: match(routeConfig.rest.path) }),
       hasError,
       routeKey,
     };
@@ -168,8 +167,9 @@ export const buildApiRoutes = (
       const shadowed = authRoutes.find(
         (authRoute) =>
           !route.authOperation &&
-          authRoute.rest!.method === route.rest!.method &&
-          authRoute.rest!.path === route.rest!.path,
+          route.rest !== undefined &&
+          authRoute.rest!.method === route.rest.method &&
+          authRoute.rest!.path === route.rest.path,
       );
       if (shadowed) {
         throw new Error(

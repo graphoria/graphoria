@@ -99,3 +99,36 @@ describe("the boot warning for 0.7's GraphQL mutations", () => {
     expect(await warningsOf({ graphqlEnabled: false })).toEqual([]);
   });
 });
+
+describe("the boot warning for an operation no endpoint serves", () => {
+  const MESSAGE = "every surface these operations declare is off: no endpoint serves them";
+  const operations = {
+    viaTrpc: { query: "query { main_items { id } }", trpc: {} },
+    viaRest: { query: "query { main_items { id } }", rest: { path: "/via-rest" } },
+  } as const;
+
+  const warningsOf = async (options: Partial<Env>) => {
+    const { logger } = await import("../logging");
+    const warn = spyOn(logger("graphoria"), "warn").mockImplementation((() => {}) as never);
+    try {
+      await (await boot(operations, options)).close();
+      return warn.mock.calls.filter(([, message]) => message === MESSAGE);
+    } finally {
+      warn.mockRestore();
+    }
+  };
+
+  it("names each operation whose every surface is off", async () => {
+    const { env } = await import("../singletons/env");
+
+    expect(await warningsOf({ trpc: { ...env.trpc, enabled: false } })).toEqual([
+      [{ operations: ["viaTrpc"] }, MESSAGE],
+    ]);
+  });
+
+  it("stays quiet while a surface of each is on", async () => {
+    const { env } = await import("../singletons/env");
+
+    expect(await warningsOf({ trpc: { ...env.trpc, enabled: true } })).toEqual([]);
+  });
+});

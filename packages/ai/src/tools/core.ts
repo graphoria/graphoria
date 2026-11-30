@@ -504,10 +504,13 @@ export const describeEntityCore = (
         kind: "operation",
         name,
         description: op.description ?? null,
+        type: op.type,
         hasQuery: Boolean(op.query),
         hasHandler: Boolean(op.handler),
-        rest: op.rest ?? null,
+        // Its path and method: the zod schemas would reach the caller as their internals.
+        rest: op.rest ? { path: op.rest.path, method: op.rest.method } : null,
         graphql: op.graphql ?? null,
+        trpc: op.trpc ?? null,
       };
     },
     remote_schema: () => {

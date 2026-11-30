@@ -59,6 +59,11 @@ const configure = (({ operation, z }) => ({
       trpc: {},
       handler: async (_options, { name }) => ({ count: added.push(name) }),
     }),
+    countItems: operation({
+      query: "query { main_items { id } }",
+      output: z.object({ main_items: z.array(z.object({ id: z.number() })) }),
+      trpc: {},
+    }),
     adminOnly: operation({
       output: z.string(),
       rest: { path: "/admin-only" },
@@ -193,6 +198,12 @@ describe("tRPC surface, TRPC_ENABLED on", () => {
     expect(await clientFor({ [adminHeader]: ADMIN_SECRET }).adminOnly.query()).toBe(
       "for the superadmin role",
     );
+  });
+
+  it("answers an operation that declares only trpc", async () => {
+    expect(await clientFor({ [adminHeader]: ADMIN_SECRET }).countItems.query()).toEqual({
+      main_items: [{ id: 1 }, { id: 2 }, { id: 3 }],
+    });
   });
 
   it("records one admin_secret.used per request, single or batched", async () => {

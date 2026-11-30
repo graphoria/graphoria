@@ -276,6 +276,8 @@ addBook: operation({
 }),
 ```
 
+An operation that declares no `graphql`, `rest` or `trpc` now fails the boot: one without `rest` was served nowhere. An operation may now have no REST route and be served over GraphQL or tRPC alone. A handler without `rest` declares its `type`, which no route's method implies.
+
 ## Hooks lifecycle
 
 Three optional hooks let you extend an operation without changing its core query/handler. They run on its REST route, its [tRPC](./TRPC.md) procedure and its GraphQL field, which caches nothing.

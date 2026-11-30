@@ -15,7 +15,10 @@ import { MEMORY_STORE } from "./config/types/cache";
 import { analyzeConfiguration, assertDistinctRoles, loadConfiguration } from "./configuration";
 import { buildExecute } from "./configuration/gql/buildExecute";
 import { websocketHandlerFactory } from "./configuration/gql/handleGraphQLSubscriptionFactory";
-import { warnDroppedGraphQLMutations } from "./configuration/surfaceWarnings";
+import {
+  warnDroppedGraphQLMutations,
+  warnUnservedOperations,
+} from "./configuration/surfaceWarnings";
 import { consoleRoutesFactory } from "./console/api";
 import { createAuthTables, verifyAuthTablesExist } from "./databases";
 import { createCapabilityAuthorizer, scopedCredentialRole } from "./authentication/capabilities";
@@ -228,6 +231,7 @@ const bootAnalyzedConfiguration = async (
   const projectConfiguration: Configuration = ConfigurationZod.parse(configurationInput);
 
   if (env.graphqlEnabled) warnDroppedGraphQLMutations(configurationInput.operations);
+  warnUnservedOperations(projectConfiguration.operations, env);
 
   // The stores the env names need only the configuration, so a misnamed one
   // refuses boot before anything connects. The rate-limit store is resolved even

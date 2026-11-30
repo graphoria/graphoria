@@ -48,7 +48,7 @@ const stubEntities = (
     cache?: Record<string, unknown>;
     hooks?: Hooks;
     timeout?: number;
-    rest?: { path: string; method?: string } & Record<string, unknown>;
+    rest?: ({ path: string; method?: string } & Record<string, unknown>) | undefined;
   },
 ) =>
   ({
@@ -1076,6 +1076,27 @@ describe("handleRESTRequestFactory query analysis", () => {
     expect(analyses).toHaveLength(2);
     expect(analyses[0]).toBe(built);
     expect(analyses[1]).toBe(built);
+  });
+});
+
+describe("handleRESTRequestFactory operations without a REST route", () => {
+  const operation = { handler: () => ({ ok: true }), rest: undefined };
+
+  it("prepares the operation for the other surfaces, and serves it no route", async () => {
+    const factory = handleRESTRequestFactory(stubEntities("graphqlOnly", operation), stubGql());
+
+    expect(factory.operationsEnhanced.graphqlOnly.routeKey).toBe("graphqlOnly");
+    expect(factory.operationsEnhanced.graphqlOnly.testPath).toBeUndefined();
+    expect(
+      (await factory.handler(new URL("http://x/test"), "/test", "GET", fakeReq())).status,
+    ).toBe(404);
+  });
+
+  // The auth routes would replace it under that key too.
+  it("refuses one keyed like an auth route while auth is enabled", () => {
+    expect(() =>
+      handleRESTRequestFactory(stubEntities("me", operation), stubGql(), { enabled: true }),
+    ).toThrow('Operation "me" uses a key reserved for the auth routes');
   });
 });
 
