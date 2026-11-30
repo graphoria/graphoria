@@ -103,6 +103,25 @@ describe("helpdesk operations", () => {
       'operations: ["tickets", "assignTicket", "resolveTicket", "addComment"]',
     );
   });
+
+  it("serves the three agent mutations over GraphQL too", () => {
+    const config = renderProject({ ...BASE, auth: true }, VERSIONS)["graphoria.ts"]!;
+    const count = (text: string) => config.split(text).length - 1;
+
+    expect(count('      type: "mutation",\n')).toBe(3);
+    expect(count("      graphql: {},\n")).toBe(3);
+    expect(config).not.toContain('method: "POST"');
+  });
+
+  it("serves the four operations as tRPC procedures with --trpc only", () => {
+    const procedures = (trpc: boolean) =>
+      renderProject({ ...BASE, auth: true, trpc }, VERSIONS)["graphoria.ts"]!.split(
+        "      trpc: {},\n",
+      ).length - 1;
+
+    expect(procedures(true)).toBe(4);
+    expect(procedures(false)).toBe(0);
+  });
 });
 
 describe("helpdesk events and jobs", () => {

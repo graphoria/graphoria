@@ -66,6 +66,7 @@ describe("operation() input", () => {
   it("takes only an object schema", () => {
     const op = operation({
       handler: async () => "ok",
+      rest: { path: "/users" },
       // @ts-expect-error input must be a Zod object schema
       input: z.string(),
     });
@@ -182,17 +183,50 @@ describe("operation() type carrier", () => {
         rest: { path: "/i", method: "DELETE" },
         handler: async () => "ok",
       }),
+      queryOverPost: operation({
+        type: "query",
+        query: "query { ping }",
+        rest: { path: "/j", method: "POST" },
+      }),
+      typedMutation: operation({
+        type: "mutation",
+        rest: { path: "/k" },
+        handler: async () => true,
+      }),
+      procedure: operation({ query: "query { ping }", rest: { path: "/l" }, trpc: {} }),
+      handledProcedure: operation.typed<{ main: object }>()({
+        type: "mutation",
+        rest: { path: "/m" },
+        trpc: {},
+        handler: async () => true,
+      }),
     },
   })) satisfies ConfigurationFn;
 
   type Operations = ReturnType<typeof configure>["operations"];
 
-  it("reads the method from rest.method, GET by default", () => {
-    const getByDefault: Equal<CarrierOf<Operations["getByDefault"]>["method"], "GET"> = true;
-    const post: Equal<CarrierOf<Operations["post"]>["method"], "POST"> = true;
-    const handledBare: Equal<CarrierOf<Operations["handledBare"]>["method"], "DELETE"> = true;
+  it("reads the kind from type, else from rest.method: GET or none is a query", () => {
+    const getByDefault: Equal<CarrierOf<Operations["getByDefault"]>["type"], "query"> = true;
+    const post: Equal<CarrierOf<Operations["post"]>["type"], "mutation"> = true;
+    const handledBare: Equal<CarrierOf<Operations["handledBare"]>["type"], "mutation"> = true;
+    const queryOverPost: Equal<CarrierOf<Operations["queryOverPost"]>["type"], "query"> = true;
+    const typedMutation: Equal<CarrierOf<Operations["typedMutation"]>["type"], "mutation"> = true;
 
-    expect([getByDefault, post, handledBare]).toEqual([true, true, true]);
+    expect([getByDefault, post, handledBare, queryOverPost, typedMutation]).toEqual([
+      true,
+      true,
+      true,
+      true,
+      true,
+    ]);
+  });
+
+  it("reads trpc: true where the operation declares it", () => {
+    const procedure: Equal<CarrierOf<Operations["procedure"]>["trpc"], true> = true;
+    const handledProcedure: Equal<CarrierOf<Operations["handledProcedure"]>["trpc"], true> = true;
+    const restOnly: Equal<CarrierOf<Operations["getByDefault"]>["trpc"], false> = true;
+
+    expect([procedure, handledProcedure, restOnly]).toEqual([true, true, true]);
   });
 
   it("reads the caller's input: optional where the schema defaults, nothing without a schema", () => {
@@ -251,11 +285,27 @@ describe("operation() type carrier", () => {
     expect(true).toBe(true);
   });
 
+  it("types a handler's caller", () => {
+    operation({
+      type: "mutation",
+      rest: { path: "/c" },
+      handler: async ({ caller }) => {
+        const role: string = caller.role;
+        const sub: string | undefined = caller.session?.sub;
+        const { data } = await caller.gqlQuery<{ ping: boolean }>("query { ping }");
+        const pinged: boolean | undefined = data?.ping;
+        return { role, sub, pinged };
+      },
+    });
+
+    expect(true).toBe(true);
+  });
+
   it("survives a spread", () => {
     const spread = { ...operation({ query: doc, rest: { path: "/k" } }), timeout: 5 };
     const carrier: Equal<
       CarrierOf<typeof spread>,
-      { method: "GET"; input: void; output: { ping: boolean } }
+      { type: "query"; input: void; output: { ping: boolean }; trpc: false }
     > = true;
 
     expect(carrier).toBe(true);

@@ -41,6 +41,7 @@ const configSource = (dir: string, { roles = ["reader"], extra = "", filename }:
     books: operation({
       query: "query { main_books(orderBy: [{ id: ASC }]) { id title published_year } }",
       rest: { path: "/books", method: "GET" },
+      trpc: {},
       cache: { ttl: 1000 },
     }),
   },

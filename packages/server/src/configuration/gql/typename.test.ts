@@ -58,6 +58,7 @@ beforeAll(async () => {
             nested: z.object({ a: z.string() }),
             list: z.array(z.object({ a: z.string() })),
           }),
+          graphql: {},
           rest: { path: "/make-thing", method: "POST" },
         },
       },

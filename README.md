@@ -72,14 +72,14 @@ We ship fast and fix forward. If you're evaluating Graphoria for production, pin
 
 - **Auto-generated GraphQL API** from database schema with zero configuration
 - **Auto-generated REST API** from GraphQL schema for maximum compatibility
-- **Typed tRPC procedures** — every operation as a tRPC query or mutation, its types inferred from `graphoria.ts`, and from `graphoria codegen` for a plain-string query (opt-in)
+- **Typed tRPC procedures** — each operation that declares `trpc` as a tRPC query or mutation, by its `type`, its types inferred from `graphoria.ts`, and from `graphoria codegen` for a plain-string query (opt-in)
 - **Multi-database support** — PostgreSQL, SQL Server (MSSQL), MySQL, SQLite
 - **JWT or PASETO authentication** with argon2id password hashing and role-based access control (RBAC)
 - **Row-level security** — per-role filters with session variable injection
 - **Real-time subscriptions** via WebSocket (`graphql-ws` protocol)
 - **Message queues** — RabbitMQ and Kafka adapters (via `@graphoria/queues`) with pub/sub and cache invalidation
 - **Cron jobs** — scheduled background tasks with optional GraphQL query execution
-- **Custom operations** — type-safe query and handler-based endpoints with Zod validation
+- **Custom operations** — type-safe query and handler-based endpoints with Zod validation, served over REST, GraphQL or tRPC as each declares
 - **Remote GraphQL schemas** — stitch external GraphQL APIs into the unified schema
 - **Remote REST APIs** — proxy external OpenAPI services under `/rest`
 - **Virtual columns** — computed columns powered by SQL expressions or functions
@@ -384,7 +384,7 @@ Generated GraphQL fields follow the `{schema}_{name}` pattern by default — e.g
 | -------- | --------------- | ---------------------------------------------------------------------------------------------------------------------------- |
 | GET/POST | `/graphql`      | GraphQL over HTTP, POST only. GET is the WebSocket upgrade (graphql-ws); a plain GET is `404`. Opt-out: `GRAPHQL_ENABLED`.   |
 | GET/POST | `/rest/*`       | REST API (operations + remote-REST proxies). Opt-out: `REST_ENABLED`.                                                        |
-| GET/POST | `/trpc/*`       | Operations as typed tRPC procedures (opt-in via `TRPC_ENABLED`).                                                             |
+| GET/POST | `/trpc/*`       | The operations that declare `trpc`, as typed tRPC procedures (opt-in via `TRPC_ENABLED`).                                    |
 | GET      | `/graphiql`     | Bundled GraphiQL playground.                                                                                                 |
 | GET      | `/scalar`       | Bundled Scalar API docs.                                                                                                     |
 | GET      | `/openapi.json` | Unified OpenAPI spec (operations + remote-REST).                                                                             |
@@ -469,7 +469,7 @@ The three limits that ship on — query depth, page size and the statement timeo
 | [Permissions & Access Control](./docs/PERMISSIONS.md) | RBAC, row-level filtering, session variables, ordering                                                     |
 | [Resource Limits](./docs/LIMITS.md)                   | Depth, page size, timeouts, rate limiting and the query cost budget                                        |
 | [Operations](./docs/OPERATIONS.md)                    | Custom query and handler operations, hooks, caching                                                        |
-| [tRPC](./docs/TRPC.md)                                | Operations as typed tRPC procedures, typed from `graphoria.ts`                                             |
+| [tRPC](./docs/TRPC.md)                                | Operations that declare `trpc`, as typed tRPC procedures, typed from `graphoria.ts`                        |
 | [Cron Jobs](./docs/CRON.md)                           | Scheduled background work with cron expressions and ISO datetimes                                          |
 | [Queues](./docs/QUEUES.md)                            | RabbitMQ and Kafka publishers, subscribers, cache invalidation                                             |
 | [Subscriptions](./docs/SUBSCRIPTIONS.md)              | GraphQL subscriptions over WebSockets                                                                      |

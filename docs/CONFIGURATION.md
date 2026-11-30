@@ -22,24 +22,24 @@ export default (({ z, operation, virtualColumnExpression, virtualColumnFunction 
 
 All secrets and runtime knobs are set via environment variables. Bun auto-loads `.env`.
 
-| Variable                       | Type      | Default                       | Notes                                                                                                                                                                              |
-| ------------------------------ | --------- | ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `LOG_LEVEL`                    | `string`  | `debug` (dev) / `info` (prod) | pino log level: `trace`, `debug`, `info`, `warn`, `error`, `fatal`. [Audit records](../README.md#audit-log) are written at `info` regardless                                       |
-| `NODE_ENV`                     | `string`  | `DEVELOPMENT`                 | `production` (lowercase) switches off pino-pretty and sets the default `LOG_LEVEL` to `info`. `PRODUCTION`, or any other spelling, does neither                                    |
-| `SLOW_QUERY_MS`                | `number`  | `1000`                        | Log a statement that runs longer than this, in ms, at `warn`. `0` is off — see [Slow query log](./OBSERVABILITY.md#slow-query-log)                                                 |
-| `SHUTDOWN_TIMEOUT_MS`          | `number`  | `8000`                        | Drain time, in ms, for in-flight requests on shutdown. `0` resets them — see [Graceful shutdown](./API_REFERENCE.md#graceful-shutdown)                                             |
-| `SHUTDOWN_HANDLE_SIGNALS`      | `boolean` | `true`                        | `createBunServer` drains and exits on SIGTERM / SIGINT, and exits 0 at once on one received during boot. `false` leaves the signals to your own code                               |
-| `DB_CONNECT_RETRY_MS`          | `number`  | `60000`                       | How long boot keeps retrying a database it cannot connect to, in ms, before it exits 1. `0` tries once — see [Waiting for the database at boot](#waiting-for-the-database-at-boot) |
-| `MAX_QUERY_COST`               | `number`  | `0`                           | Estimated cost ceiling for a caller's query. `0` is off — see [Bounding how much one query asks for](#bounding-how-much-one-query-asks-for)                                        |
-| `METRICS_ENABLED`              | `boolean` | `false`                       | Mount the Prometheus endpoint — see [Metrics](./OBSERVABILITY.md#metrics)                                                                                                          |
-| `METRICS_ENDPOINT`             | `string`  | `/metrics`                    | Path the exposition is served at, under `PREFIX`                                                                                                                                   |
-| `METRICS_SECRET`               | `string`  | —                             | Scoped credential for scraping, in the admin-secret header. Comma-separated for rotation                                                                                           |
-| `METRICS_MAX_OPERATION_LABELS` | `number`  | `200`                         | Distinct GraphQL operation names given their own series before the rest fold into `other`                                                                                          |
-| `GRAPHQL_ENABLED`              | `boolean` | `true`                        | `false` unmounts `/graphql` (subscriptions included) and GraphiQL. Cron, MCP and the agent still run their queries in-process. `@graphoria/react` logs in over GraphQL             |
-| `REST_ENABLED`                 | `boolean` | `true`                        | `false` unmounts `/rest/*` (operations, remote REST, `/rest/auth/*`), `/openapi.json` and Scalar. tRPC still serves the operations; `/rest/ai` follows `AI_REST_ENABLED`           |
-| `TRPC_ENABLED`                 | `boolean` | `false`                       | Serve operations as tRPC procedures. Needs `@trpc/server` installed — see [tRPC](./TRPC.md)                                                                                        |
-| `TRPC_ENDPOINT`                | `string`  | `/trpc`                       | Path the procedures are served under, itself under `PREFIX`                                                                                                                        |
-| `TRPC_MAX_BATCH_SIZE`          | `number`  | `10`                          | Calls one batched tRPC request may carry. A larger batch is refused whole                                                                                                          |
+| Variable                       | Type      | Default                       | Notes                                                                                                                                                                                        |
+| ------------------------------ | --------- | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `LOG_LEVEL`                    | `string`  | `debug` (dev) / `info` (prod) | pino log level: `trace`, `debug`, `info`, `warn`, `error`, `fatal`. [Audit records](../README.md#audit-log) are written at `info` regardless                                                 |
+| `NODE_ENV`                     | `string`  | `DEVELOPMENT`                 | `production` (lowercase) switches off pino-pretty and sets the default `LOG_LEVEL` to `info`. `PRODUCTION`, or any other spelling, does neither                                              |
+| `SLOW_QUERY_MS`                | `number`  | `1000`                        | Log a statement that runs longer than this, in ms, at `warn`. `0` is off — see [Slow query log](./OBSERVABILITY.md#slow-query-log)                                                           |
+| `SHUTDOWN_TIMEOUT_MS`          | `number`  | `8000`                        | Drain time, in ms, for in-flight requests on shutdown. `0` resets them — see [Graceful shutdown](./API_REFERENCE.md#graceful-shutdown)                                                       |
+| `SHUTDOWN_HANDLE_SIGNALS`      | `boolean` | `true`                        | `createBunServer` drains and exits on SIGTERM / SIGINT, and exits 0 at once on one received during boot. `false` leaves the signals to your own code                                         |
+| `DB_CONNECT_RETRY_MS`          | `number`  | `60000`                       | How long boot keeps retrying a database it cannot connect to, in ms, before it exits 1. `0` tries once — see [Waiting for the database at boot](#waiting-for-the-database-at-boot)           |
+| `MAX_QUERY_COST`               | `number`  | `0`                           | Estimated cost ceiling for a caller's query. `0` is off — see [Bounding how much one query asks for](#bounding-how-much-one-query-asks-for)                                                  |
+| `METRICS_ENABLED`              | `boolean` | `false`                       | Mount the Prometheus endpoint — see [Metrics](./OBSERVABILITY.md#metrics)                                                                                                                    |
+| `METRICS_ENDPOINT`             | `string`  | `/metrics`                    | Path the exposition is served at, under `PREFIX`                                                                                                                                             |
+| `METRICS_SECRET`               | `string`  | —                             | Scoped credential for scraping, in the admin-secret header. Comma-separated for rotation                                                                                                     |
+| `METRICS_MAX_OPERATION_LABELS` | `number`  | `200`                         | Distinct GraphQL operation names given their own series before the rest fold into `other`                                                                                                    |
+| `GRAPHQL_ENABLED`              | `boolean` | `true`                        | `false` unmounts `/graphql` (subscriptions included) and GraphiQL. Cron, MCP and the agent still run their queries in-process. `@graphoria/react` logs in over GraphQL                       |
+| `REST_ENABLED`                 | `boolean` | `true`                        | `false` unmounts `/rest/*` (operations, remote REST, `/rest/auth/*`), `/openapi.json` and Scalar. tRPC still serves the operations that declare `trpc`; `/rest/ai` follows `AI_REST_ENABLED` |
+| `TRPC_ENABLED`                 | `boolean` | `false`                       | Serve the operations that declare `trpc` as tRPC procedures. Needs `@trpc/server` installed — see [tRPC](./TRPC.md)                                                                          |
+| `TRPC_ENDPOINT`                | `string`  | `/trpc`                       | Path the procedures are served under, itself under `PREFIX`                                                                                                                                  |
+| `TRPC_MAX_BATCH_SIZE`          | `number`  | `10`                          | Calls one batched tRPC request may carry. A larger batch is refused whole                                                                                                                    |
 
 See [`.env.example`](../.env.example) for the full list.
 
@@ -710,7 +710,7 @@ See [Permissions & Access Control](./PERMISSIONS.md) for full documentation on f
 
 ## Operations
 
-Operations are custom endpoints exposed via both GraphQL and REST. Two kinds: **query-based** (wraps a GraphQL query) and **handler-based** (custom function).
+Operations are custom endpoints, served on each surface they declare: `rest` (a REST route), `graphql` (a GraphQL mutation) and `trpc` (a tRPC procedure); one that declares none fails the boot. `type`, `"query"` or `"mutation"`, says what the operation does, and comes from `rest.method` when left out. See [Surfaces](./OPERATIONS.md#surfaces). Two kinds: **query-based** (wraps a GraphQL query) and **handler-based** (custom function).
 
 ### Query-Based Operation
 
@@ -729,6 +729,7 @@ operations: {
 ```typescript
 operations: {
   createOrder: operation({
+    type: "mutation",
     input: z.object({
       productId: z.string(),
       quantity: z.number().int().positive(),
@@ -738,11 +739,13 @@ operations: {
       total: z.number(),
     }),
     handler: async (options, input) => {
-      // options.gqlQuery, options.databases, options.queues, options.repository
+      // options.gqlQuery, options.databases, options.queues, options.repository,
+      // options.caller (its role, its session, and a gqlQuery that runs as it)
       const result = await options.gqlQuery(`mutation { ... }`, { ...input });
       return { orderId: "...", total: 0 };
     },
-    rest: { path: "/orders", method: "POST" },
+    graphql: {},
+    rest: { path: "/orders" }, // POST, a mutation's method
   }),
 }
 ```
@@ -796,22 +799,28 @@ operation({
 ```typescript
 type OperationRestConfig = {
   path: string;
-  description?: string;
-  method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+  method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; // default: GET for a query, POST for a mutation
   pathParams?: z.ZodType;
   queryParams?: z.ZodType;
-  body?: z.ZodType;
+  body?: z.ZodType; // read on every method but GET: on a GET route it fails the boot
 };
 ```
+
+Without `body`, no request body is read.
 
 ### GraphQL Configuration
 
 ```typescript
 type OperationGraphQLConfig = {
-  enabled?: boolean; // default: true
-  name?: string; // override the GraphQL field name
+  name?: string; // the GraphQL field's name, the operation's key by default
 };
 ```
+
+Declaring `graphql` serves a mutation operation as a GraphQL field; on a query operation it fails the boot. `graphql.enabled` was removed: leave `graphql` out instead.
+
+### tRPC Configuration
+
+`trpc: {}` serves the operation as a tRPC procedure while `TRPC_ENABLED` is on. It takes no option. See [tRPC](./TRPC.md).
 
 ### Cache Configuration
 

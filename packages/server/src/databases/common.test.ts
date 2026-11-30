@@ -199,6 +199,24 @@ describe("buildWhereClauseFp", () => {
       expect(sql).toBe('WHERE t1."id" IN ($1, $2, $3)');
     });
 
+    it.each(["pg", "mysql", "mssql", "sqlite"] as const)(
+      "renders an empty IN list as a condition no row meets on %s",
+      (dbType) => {
+        const sql = buildWhereClauseFp(dbType)(
+          stubEntities(),
+          [],
+          {},
+          field({ where: { id: { in: [] } } }),
+          "t1",
+          null,
+          null,
+          0,
+          {},
+        );
+        expect(sql).toBe("WHERE 1 = 0");
+      },
+    );
+
     it("renders is_null true → IS NULL", () => {
       const sql = buildWhereClauseFp("pg")(
         stubEntities(),

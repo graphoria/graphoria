@@ -35,10 +35,27 @@ type InferRestParam<T> = T extends z.ZodType<infer O> ? O : undefined;
 
 type RestMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
+type OperationKind = "query" | "mutation";
+
 /** Type-only carrier: what a typed client needs to know about an operation. Never set at runtime. */
-export type OperationTypes<TMethod extends RestMethod, TInput, TOutput> = {
-  readonly __operationTypes?: { method: TMethod; input: TInput; output: TOutput };
+export type OperationTypes<TType extends OperationKind, TInput, TOutput, TTrpc extends boolean> = {
+  readonly __operationTypes?: { type: TType; input: TInput; output: TOutput; trpc: TTrpc };
 };
+
+/** The `trpc` an operation declares, `{}`, or none. */
+type TrpcConfig = Record<string, never> | undefined;
+
+/** Whether an operation declares `trpc`. */
+type DeclaresTrpc<TTrpc extends TrpcConfig> = [TTrpc] extends [undefined] ? false : true;
+
+/** An operation's kind: its `type`, else what its `rest.method` implies (absent or GET: a query). */
+type KindOf<TType extends OperationKind | undefined, TMethod extends RestMethod> = [TType] extends [
+  OperationKind,
+]
+  ? TType
+  : TMethod extends "GET"
+    ? "query"
+    : "mutation";
 
 /** What a caller sends: the `input` schema before parsing, or nothing without one. */
 type CallerInput<TInputSchema> = TInputSchema extends z.ZodType ? z.input<TInputSchema> : void;
@@ -114,10 +131,16 @@ type HandlerOperationConfig<
   TQueryParams extends z.ZodType | undefined,
   TBody extends z.ZodType | undefined,
   TMethod extends RestMethod,
+  TType extends OperationKind | undefined,
+  TTrpc extends TrpcConfig,
 > = Omit<
   HandlerOperation<InferInput<TInputSchema>, InferOutput<TOutputSchema>, TInitData, TRepository>,
-  "handler" | "input" | "output" | "hooks" | "rest"
+  "handler" | "input" | "output" | "hooks" | "rest" | "type" | "trpc"
 > & {
+  /** What the operation does. Left out, `rest.method` decides */
+  type?: TType;
+  /** Serves the operation as a tRPC procedure */
+  trpc?: TTrpc;
   /** Input schema (Zod) */
   input?: TInputSchema;
   /** Output schema (Zod) */
@@ -150,10 +173,16 @@ type QueryOperationConfig<
   TQuery extends string | AnyQueryDocument,
   TMethod extends RestMethod,
   TAfter,
+  TType extends OperationKind | undefined,
+  TTrpc extends TrpcConfig,
 > = Omit<
   QueryOperation<InferInput<TInputSchema>, InferOutput<TOutputSchema>, TInitData>,
-  "input" | "output" | "hooks" | "rest" | "query"
+  "input" | "output" | "hooks" | "rest" | "query" | "type" | "trpc"
 > & {
+  /** What the operation does. Left out, `rest.method` decides */
+  type?: TType;
+  /** Serves the operation as a tRPC procedure */
+  trpc?: TTrpc;
   /** GraphQL query to execute (a string or a gql.tada `graphql()` document) */
   query: TQuery;
   /** Input schema (Zod) */
@@ -185,6 +214,8 @@ export function operation<
   TQuery extends string | AnyQueryDocument = string,
   TMethod extends RestMethod = "GET",
   TAfter = QueryResultOf<TQuery>,
+  TType extends OperationKind | undefined = undefined,
+  TTrpc extends TrpcConfig = undefined,
 >(
   config: QueryOperationConfig<
     TInputSchema,
@@ -195,7 +226,9 @@ export function operation<
     TBody,
     TQuery,
     TMethod,
-    TAfter
+    TAfter,
+    TType,
+    TTrpc
   >,
   // NoInfer: under `satisfies ConfigurationFn` the contextual return type would
   // otherwise be an inference site for TAfter and turn every output into `any`.
@@ -204,7 +237,12 @@ export function operation<
   QueryOutput<TOutputSchema, NoInfer<TAfter>>,
   TInitData
 > &
-  OperationTypes<TMethod, CallerInput<TInputSchema>, QueryOutput<TOutputSchema, NoInfer<TAfter>>>;
+  OperationTypes<
+    KindOf<TType, TMethod>,
+    CallerInput<TInputSchema>,
+    QueryOutput<TOutputSchema, NoInfer<TAfter>>,
+    DeclaresTrpc<TTrpc>
+  >;
 
 // Overload 2: Handler-based operation without custom repository type (no generic provided)
 export function operation<
@@ -215,6 +253,8 @@ export function operation<
   TQueryParams extends z.ZodType | undefined = undefined,
   TBody extends z.ZodType | undefined = undefined,
   TMethod extends RestMethod = "GET",
+  TType extends OperationKind | undefined = undefined,
+  TTrpc extends TrpcConfig = undefined,
 >(
   config: HandlerOperationConfig<
     unknown,
@@ -224,10 +264,17 @@ export function operation<
     TPathParams,
     TQueryParams,
     TBody,
-    TMethod
+    TMethod,
+    TType,
+    TTrpc
   >,
 ): HandlerOperation<InferInput<TInputSchema>, InferOutput<TOutputSchema>, TInitData, unknown> &
-  OperationTypes<TMethod, CallerInput<TInputSchema>, InferOutput<TOutputSchema>>;
+  OperationTypes<
+    KindOf<TType, TMethod>,
+    CallerInput<TInputSchema>,
+    InferOutput<TOutputSchema>,
+    DeclaresTrpc<TTrpc>
+  >;
 
 // Implementation
 export function operation(config: unknown): unknown {
@@ -277,6 +324,8 @@ operation.typed = <TRepository>() => {
     TQueryParams extends z.ZodType | undefined = undefined,
     TBody extends z.ZodType | undefined = undefined,
     TMethod extends RestMethod = "GET",
+    TType extends OperationKind | undefined = undefined,
+    TTrpc extends TrpcConfig = undefined,
   >(
     config: HandlerOperationConfig<
       TRepository,
@@ -286,7 +335,9 @@ operation.typed = <TRepository>() => {
       TPathParams,
       TQueryParams,
       TBody,
-      TMethod
+      TMethod,
+      TType,
+      TTrpc
     >,
   ): HandlerOperation<
     InferInput<TInputSchema>,
@@ -294,7 +345,12 @@ operation.typed = <TRepository>() => {
     TInitData,
     TRepository
   > &
-    OperationTypes<TMethod, CallerInput<TInputSchema>, InferOutput<TOutputSchema>> => {
+    OperationTypes<
+      KindOf<TType, TMethod>,
+      CallerInput<TInputSchema>,
+      InferOutput<TOutputSchema>,
+      DeclaresTrpc<TTrpc>
+    > => {
     return config as HandlerOperation<
       InferInput<TInputSchema>,
       InferOutput<TOutputSchema>,

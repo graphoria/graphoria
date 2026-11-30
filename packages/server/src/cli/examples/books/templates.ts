@@ -24,6 +24,7 @@ import {
   indexHtml,
   packageJson,
   seedSchema,
+  trpcSurface,
   tsconfigFrontend,
 } from "../core";
 
@@ -317,21 +318,22 @@ const ADD_BOOK_HANDLER_QUEUED = `      handler: async ({ repository, queues }, i
 const ADD_BOOK_OPERATION = (
   values: ProjectValues,
 ) => `${addBookComment(values)}    addBook: operation.typed<Repository>()({
+      type: "mutation",
       input: addBookInput,
       output: book,
+      graphql: {},
       rest: {
         path: "/add-book",
-        method: "POST",
         body: addBookInput,
       },
-${values.rabbitmq ? ADD_BOOK_HANDLER_QUEUED : ADD_BOOK_HANDLER}    }),
+${trpcSurface(values)}${values.rabbitmq ? ADD_BOOK_HANDLER_QUEUED : ADD_BOOK_HANDLER}    }),
 `;
 
 const booksCaller = ({ auth, frontend }: ProjectValues) => {
   if (auth) {
     return `
     // A reader gets the published books and an editor every book: the cache
-    // keeps one entry per caller, keyed by the token's sub and role.`;
+    // keeps one entry per caller, keyed by the token's claims.`;
   }
   return frontend ? "" : " Call it with the admin secret.";
 };
@@ -350,7 +352,7 @@ const BOOKS_OPERATION = (
     books: operation({
       query: ${booksQuery(values)},
       rest: { path: "/books", method: "GET" },
-      cache: { ttl: 10_000, max: 100 },
+${trpcSurface(values)}      cache: { ttl: 10_000, max: 100 },
     }),
 `;
 
@@ -369,10 +371,12 @@ const PUBLISH_BOOK_OPERATION = (
 ) => `    // POST /rest/publish-book: an editor publishes a draft, which readers then
     // see. Answers the published row, or null when no book has that id.
     publishBook: operation.typed<Repository>()({
+      type: "mutation",
       input: publishBookInput,
       output: book.nullable(),
-      rest: { path: "/publish-book", method: "POST", body: publishBookInput },
-${values.rabbitmq ? PUBLISH_BOOK_HANDLER_QUEUED : PUBLISH_BOOK_HANDLER}    }),
+      graphql: {},
+      rest: { path: "/publish-book", body: publishBookInput },
+${trpcSurface(values)}${values.rabbitmq ? PUBLISH_BOOK_HANDLER_QUEUED : PUBLISH_BOOK_HANDLER}    }),
 `;
 
 const operationsConfig = (values: ProjectValues) => `  operations: {

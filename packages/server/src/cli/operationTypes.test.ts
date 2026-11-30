@@ -3,6 +3,8 @@ import { format } from "oxfmt";
 
 import { EMPTY_OPERATION_TYPES, renderOperationTypes, typeOfSchema } from "./operationTypes";
 
+process.env.ADMIN_SECRET ??= "test-admin-secret";
+
 describe("typeOfSchema", () => {
   it.each([
     [{ type: "string", nullable: false }, "string"],
@@ -67,5 +69,29 @@ describe("renderOperationTypes", () => {
     expect((await format("graphoria-env.d.ts", EMPTY_OPERATION_TYPES)).code).toBe(
       EMPTY_OPERATION_TYPES,
     );
+  });
+});
+
+describe("operationOutputs", () => {
+  it("types the plain-string queries of the operations that declare trpc, and no other", async () => {
+    const { operationOutputs } = await import("./operationTypes");
+    const { getSchema } = await import("../configuration/getSchemas");
+    const { OperationsZod } = await import("../config");
+    const { StoreMSSQL } = await import("../__test/dataset/store");
+    const query = "query { dbo_addresses { address_id } }";
+
+    const role = getSchema({
+      tables: StoreMSSQL.tables,
+      storedProcedures: [],
+      queues: [],
+      operations: OperationsZod.parse({
+        procedure: { query, rest: { path: "/procedure" }, trpc: {} },
+        restOnly: { query, rest: { path: "/rest-only" } },
+      }),
+      remoteSchemas: [],
+      remoteREST: [],
+    });
+
+    expect(Object.keys(operationOutputs(role))).toEqual(["procedure"]);
   });
 });

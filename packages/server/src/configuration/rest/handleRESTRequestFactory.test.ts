@@ -4,6 +4,8 @@ import { z } from "zod";
 
 import type { BunRequest } from "bun";
 
+import { claimsDigestOf } from "../../utils/sessionVariables";
+
 // `singletons/env` parses process.env at module load. Ensure required vars exist
 // before any transitive import touches it.
 process.env.ADMIN_SECRET ??= "test-admin-secret";
@@ -46,7 +48,7 @@ const stubEntities = (
     cache?: Record<string, unknown>;
     hooks?: Hooks;
     timeout?: number;
-    rest?: { path: string; method?: string } & Record<string, unknown>;
+    rest?: ({ path: string; method?: string } & Record<string, unknown>) | undefined;
   },
 ) =>
   ({
@@ -316,6 +318,51 @@ describe("handleRESTRequestFactory auth routes", () => {
   });
 });
 
+describe("handleRESTRequestFactory query validation", () => {
+  const verdict = (...messages: string[]) => ({
+    ...stubGql(),
+    hasErrors: () => ({
+      hasErrors: messages.length > 0,
+      validationErrors: messages.map((message) => ({ message })),
+    }),
+  });
+  const operation = { query: "query { ping }" };
+
+  // No superadmin handler: the superadmin role's own pass, whose schema holds every table.
+  it("fails the superadmin role's pass on a query that does not validate, with its messages", () => {
+    expect(() =>
+      handleRESTRequestFactory(
+        stubEntities("broken", operation),
+        verdict('Cannot query field "nope" on type "Query".', "Second message."),
+      ),
+    ).toThrow(
+      'Endpoint broken has invalid query: Cannot query field "nope" on type "Query".; Second message.',
+    );
+  });
+
+  it("fails another role's pass when the superadmin role cannot validate the query either", () => {
+    expect(() =>
+      handleRESTRequestFactory(
+        stubEntities("broken", operation),
+        verdict("Role message."),
+        null,
+        verdict("Superadmin message."),
+      ),
+    ).toThrow("Endpoint broken has invalid query: Superadmin message.");
+  });
+
+  it("refuses the calls of a role whose schema cannot validate a query the superadmin role can", () => {
+    const factory = handleRESTRequestFactory(
+      stubEntities("hidden", operation),
+      verdict("Role message."),
+      null,
+      verdict(),
+    );
+
+    expect(factory.operationsEnhanced.hidden.hasError).toBe(true);
+  });
+});
+
 describe("handleRESTRequestFactory beforeRequest REST parameter sources", () => {
   it("passes pathParams, queryParams, and body separately to beforeRequest", async () => {
     let observed: Record<string, unknown> = {};
@@ -379,6 +426,85 @@ describe("handleRESTRequestFactory beforeRequest REST parameter sources", () => 
     expect(observed.pathParams).toBeUndefined();
     expect(observed.queryParams).toEqual({ q: "hello" });
     expect(observed.body).toBeUndefined();
+  });
+});
+
+describe("handleRESTRequestFactory request body", () => {
+  const body = z.object({ title: z.string(), copies: z.number().default(1) });
+
+  it.each(["POST", "PUT", "PATCH", "DELETE"])("parses a %s body with rest.body", async (method) => {
+    let received: unknown;
+    const factory = handleRESTRequestFactory(
+      stubEntities("op_body", {
+        handler: (_options: unknown, input: unknown) => {
+          received = input;
+          return { ok: true };
+        },
+        rest: { path: "/books", method, body },
+      }),
+      stubGql(),
+    );
+
+    await factory.handler(
+      new URL("http://x/books"),
+      "/books",
+      method,
+      fakeJsonReq(method, { title: "Dune" }),
+    );
+
+    expect(received).toEqual({ title: "Dune", copies: 1 });
+  });
+
+  it("fails a PUT whose body rest.body refuses, before the handler runs", async () => {
+    let called = false;
+    const factory = handleRESTRequestFactory(
+      stubEntities("op_body_refused", {
+        handler: () => {
+          called = true;
+          return { ok: true };
+        },
+        rest: { path: "/books", method: "PUT", body },
+      }),
+      stubGql(),
+    );
+
+    await expect(
+      factory.handler(
+        new URL("http://x/books"),
+        "/books",
+        "PUT",
+        fakeJsonReq("PUT", { title: 42 }),
+      ),
+    ).rejects.toThrow();
+    expect(called).toBe(false);
+  });
+
+  // Without a schema no body is read, so one that is not JSON does not fail the call.
+  it.each(["POST", "PUT"])("reads no %s body without rest.body", async (method) => {
+    let received: unknown;
+    const factory = handleRESTRequestFactory(
+      stubEntities("op_no_body", {
+        handler: (_options: unknown, input: unknown) => {
+          received = input;
+          return { ok: true };
+        },
+        rest: { path: "/books", method },
+      }),
+      stubGql(),
+    );
+    const req = {
+      method,
+      body: "not json",
+      json: async () => {
+        throw new SyntaxError("JSON Parse error: Unexpected identifier");
+      },
+      headers: new Headers(),
+    } as unknown as BunRequest;
+
+    const response = await factory.handler(new URL("http://x/books"), "/books", method, req);
+
+    expect(response.status).toBe(200);
+    expect(received).toEqual({});
   });
 });
 
@@ -562,6 +688,44 @@ describe("handleRESTRequestFactory afterRequest (query operations)", () => {
     expect(await getCache("op_query_coalesced_keys")!.keys()).toHaveLength(2);
   });
 
+  // A role filter may read any claim: one caller's two claim sets share no entry.
+  it("keeps one entry per claim set of a caller, whichever token carries it", async () => {
+    let operatorCalls = 0;
+    const factory = handleRESTRequestFactory(
+      stubEntities("op_query_cached_claims", {
+        query: "query { ping }",
+        rest: { path: "/q", method: "GET" },
+        cache: { ttl: 10_000, max: 10 },
+      }),
+      {
+        ...stubGqlWithData({ ping: true }),
+        operatorQuery: async () => {
+          operatorCalls++;
+          return { data: { ping: true } };
+        },
+      },
+    );
+    const tokenOf = (orgId: number, jti: string, iat: number) => ({
+      sub: "ana",
+      role: "member",
+      claims: { org_id: orgId },
+      jti,
+      iat,
+      exp: iat + 60,
+    });
+    const call = (session: ReturnType<typeof tokenOf>) =>
+      factory.handler(new URL("http://x/q"), "/q", "GET", fakeReq("GET"), session);
+
+    await call(tokenOf(1, "a", 1));
+    // Another token, the same claims.
+    await call(tokenOf(1, "b", 2));
+    // Another org.
+    await call(tokenOf(2, "c", 3));
+
+    expect(operatorCalls).toBe(2);
+    expect(await getCache("op_query_cached_claims")!.keys()).toHaveLength(2);
+  });
+
   it("shares a failing query across concurrent missers and retries later", async () => {
     let operatorCalls = 0;
 
@@ -638,7 +802,7 @@ describe("handleRESTRequestFactory afterRequest (query operations)", () => {
     ]);
   });
 
-  it("keys a session-scoped request with sub and role", async () => {
+  it("keys a session-scoped request with sub, role and its claims", async () => {
     const factory = handleRESTRequestFactory(
       stubEntities("op_key_session", {
         query: "query { ping }",
@@ -654,7 +818,9 @@ describe("handleRESTRequestFactory afterRequest (query operations)", () => {
     });
 
     expect(await getCache("op_key_session")!.keys()).toEqual([
-      '{"pathname":"/q","method":"GET","variables":{},"sub":"u1","role":"user"}',
+      `{"pathname":"/q","method":"GET","variables":{},"sub":"u1","role":"user","claims":${JSON.stringify(
+        claimsDigestOf({ sub: "u1", role: "user" }),
+      )}}`,
     ]);
   });
 
@@ -910,6 +1076,113 @@ describe("handleRESTRequestFactory query analysis", () => {
     expect(analyses).toHaveLength(2);
     expect(analyses[0]).toBe(built);
     expect(analyses[1]).toBe(built);
+  });
+});
+
+describe("handleRESTRequestFactory caller", () => {
+  const session = { sub: "ana", role: "member" };
+  // oxlint-disable-next-line typescript/no-explicit-any
+  type Caller = any;
+
+  it("hands a handler its role, its session and a gqlQuery that runs as them", async () => {
+    const calls: unknown[][] = [];
+    let caller: Caller;
+    const gql = {
+      ...stubGql(),
+      operatorQuery: async (...args: unknown[]) => {
+        calls.push(args);
+        return { data: { ok: true } };
+      },
+    };
+    const factory = handleRESTRequestFactory(
+      stubEntities("whoAmI", {
+        handler: async (options: { caller: Caller }) => {
+          caller = options.caller;
+          return caller.gqlQuery("query { ping }", { n: 1 });
+        },
+      }),
+      gql,
+      null,
+      null,
+      "member",
+    );
+    const req = fakeReq();
+
+    const response = await factory.handler(new URL("http://x/test"), "/test", "GET", req, session);
+
+    expect(await response.json()).toEqual({ data: { ok: true } });
+    expect([caller.role, caller.session]).toEqual(["member", session]);
+    expect(calls).toEqual([["query { ping }", { n: 1 }, req, session]]);
+  });
+
+  it("answers the errors of a document the role cannot read, running nothing", async () => {
+    let ran = false;
+    const error = { message: 'Cannot query field "secret" on type "Query".', locations: [] };
+    const gql = {
+      ...stubGql(),
+      hasErrors: () => ({ hasErrors: true, validationErrors: [error] }),
+      operatorQuery: async () => {
+        ran = true;
+        return { data: null };
+      },
+    };
+    const factory = handleRESTRequestFactory(
+      stubEntities("peek", {
+        handler: (options: { caller: Caller }) => options.caller.gqlQuery("query { secret }"),
+      }),
+      gql,
+    );
+
+    const response = await factory.handler(new URL("http://x/test"), "/test", "GET", fakeReq());
+
+    expect(await response.json()).toEqual({ data: null, errors: [error] });
+    expect(ran).toBe(false);
+  });
+
+  it("hands init no caller", async () => {
+    let initOptions: Record<string, unknown> = {};
+    const factory = handleRESTRequestFactory(
+      stubEntities("op", {
+        handler: () => true,
+        hooks: {
+          init: (options: Record<string, unknown>) => {
+            initOptions = options;
+            return 1;
+          },
+        },
+      }),
+      stubGql(),
+    );
+
+    await factory.handler(new URL("http://x/test"), "/test", "GET", fakeReq(), session);
+
+    expect(Object.keys(initOptions).sort()).toEqual([
+      "databases",
+      "gqlQuery",
+      "queues",
+      "repository",
+    ]);
+  });
+});
+
+describe("handleRESTRequestFactory operations without a REST route", () => {
+  const operation = { handler: () => ({ ok: true }), rest: undefined };
+
+  it("prepares the operation for the other surfaces, and serves it no route", async () => {
+    const factory = handleRESTRequestFactory(stubEntities("graphqlOnly", operation), stubGql());
+
+    expect(factory.operationsEnhanced.graphqlOnly.routeKey).toBe("graphqlOnly");
+    expect(factory.operationsEnhanced.graphqlOnly.testPath).toBeUndefined();
+    expect(
+      (await factory.handler(new URL("http://x/test"), "/test", "GET", fakeReq())).status,
+    ).toBe(404);
+  });
+
+  // The auth routes would replace it under that key too.
+  it("refuses one keyed like an auth route while auth is enabled", () => {
+    expect(() =>
+      handleRESTRequestFactory(stubEntities("me", operation), stubGql(), { enabled: true }),
+    ).toThrow('Operation "me" uses a key reserved for the auth routes');
   });
 });
 

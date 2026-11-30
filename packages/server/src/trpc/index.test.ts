@@ -18,15 +18,30 @@ const configure = (({ operation, z }) => ({
       input: z.object({ customerId: z.number(), limit: z.number().default(10) }),
       output: z.array(z.object({ id: z.number() })),
       rest: { path: "/orders" },
+      trpc: {},
     }),
-    ping: operation({ query: "query { ping }", rest: { path: "/ping" } }),
+    ping: operation({ query: "query { ping }", rest: { path: "/ping" }, trpc: {} }),
     createTask: operation({
       input: z.object({ title: z.string() }),
       output: z.object({ id: z.number() }),
       rest: { path: "/tasks", method: "POST" },
+      trpc: {},
       handler: async () => ({ id: 1 }),
     }),
-    bare: { query: "query { ping }", rest: { path: "/bare" } },
+    bare: { query: "query { ping }", rest: { path: "/bare" }, trpc: {} },
+    search: operation({
+      type: "query",
+      query: "query { ping }",
+      rest: { path: "/search", method: "POST" },
+      trpc: {},
+    }),
+    archive: operation({
+      type: "mutation",
+      rest: { path: "/archive" },
+      trpc: {},
+      handler: async () => true,
+    }),
+    restOnly: operation({ query: "query { ping }", rest: { path: "/rest-only" } }),
   },
 })) satisfies ConfigurationFn;
 
@@ -34,7 +49,7 @@ const erased = {
   name: "trpc-types",
   version: "1.0.0",
   operations: {
-    ping: operation({ query: "query { ping }", rest: { path: "/ping" } }),
+    ping: operation({ query: "query { ping }", rest: { path: "/ping" }, trpc: {} }),
   },
 } as ConfigurationInput;
 
@@ -57,6 +72,12 @@ const typeChecks = async () => {
   await client.listOrders.mutate({ customerId: 1 });
   // @ts-expect-error any other method is a mutation
   await client.createTask.query({ title: "write the docs" });
+  await client.search.query();
+  // @ts-expect-error a query by its type, whatever its method
+  await client.search.mutate();
+  await client.archive.mutate();
+  // @ts-expect-error a mutation by its type, without a method
+  await client.archive.query();
   // @ts-expect-error customerId is a number
   await client.listOrders.query({ customerId: "1" });
   // @ts-expect-error customerId is required
@@ -67,6 +88,8 @@ const typeChecks = async () => {
   await client.missing.query();
   // @ts-expect-error a bare object literal is served, but not typed
   await client.bare.query();
+  // @ts-expect-error an operation that declares no trpc is no procedure
+  await client.restOnly.query();
 
   const erasedClient = createTRPCClient<TRPCRouterOf<typeof erased>>({ links });
   // @ts-expect-error a cast to ConfigurationInput erases every procedure

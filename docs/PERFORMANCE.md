@@ -47,13 +47,17 @@ the child's foreign key column before looking anywhere else.
 
 ## Caching
 
-`cache: { ttl }` is a **REST-operation feature**. It lives on an operation in
-`graphoria.ts` and applies to that operation's REST route. There is no
-GraphQL-level response cache: a GraphQL query hits the database every time.
+`cache: { ttl }` is an **operation feature**. It lives on a query operation in
+`graphoria.ts` and applies to its REST route and its tRPC procedure, which keep
+separate entries in the same stores. There is no GraphQL-level response cache:
+a GraphQL query, an operation's GraphQL field included, hits the database every
+time.
 
 The cache key is built from the request path, method, variables, and the
-session's subject and role — so two users never share an entry, and neither do
-two roles.
+session's subject, role and a digest of its other claims — so two users never
+share an entry, neither do two roles, and neither do two tokens of one user
+whose claims differ: a role filter, or the operation's own `query`, may read
+any of them. A refreshed token with the same claims keeps its entries.
 
 An operation reads the stores of its [cache chain](./CONFIGURATION.md#caches) in order. With
 `memory` in front of Redis, repeats are served from the process — under 2 µs per hit in

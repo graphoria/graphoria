@@ -15,6 +15,10 @@ import { MEMORY_STORE } from "./config/types/cache";
 import { analyzeConfiguration, assertDistinctRoles, loadConfiguration } from "./configuration";
 import { buildExecute } from "./configuration/gql/buildExecute";
 import { websocketHandlerFactory } from "./configuration/gql/handleGraphQLSubscriptionFactory";
+import {
+  warnDroppedGraphQLMutations,
+  warnUnservedOperations,
+} from "./configuration/surfaceWarnings";
 import { consoleRoutesFactory } from "./console/api";
 import { createAuthTables, verifyAuthTablesExist } from "./databases";
 import { createCapabilityAuthorizer, scopedCredentialRole } from "./authentication/capabilities";
@@ -223,9 +227,11 @@ const bootAnalyzedConfiguration = async (
 
   assertDistinctRoles(env);
 
-  const projectConfiguration: Configuration = ConfigurationZod.parse(
-    await loadConfiguration(env.configuration),
-  );
+  const configurationInput = await loadConfiguration(env.configuration);
+  const projectConfiguration: Configuration = ConfigurationZod.parse(configurationInput);
+
+  if (env.graphqlEnabled) warnDroppedGraphQLMutations(configurationInput.operations);
+  warnUnservedOperations(projectConfiguration.operations, env);
 
   // The stores the env names need only the configuration, so a misnamed one
   // refuses boot before anything connects. The rate-limit store is resolved even
@@ -415,7 +421,7 @@ const createGraphQLServer = async (env: Env) => {
 
     await instantiateCronJobs(
       projectConfiguration.cron,
-      analyzedConfiguration.roles[env.superadmin.role].handlers.gql.handler,
+      analyzedConfiguration.roles[env.superadmin.role].handlers.gql.sessionlessQuery,
     );
 
     // After the role check, so a boot it refuses leaves no agent behind.

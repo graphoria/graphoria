@@ -17,7 +17,8 @@ const AUTH_ROUTE_KEYS: readonly AuthOperation[] = ["login", "logout", "refresh",
 export type OperationsEnhanced = {
   [K in keyof Operations]: Operations[K] & {
     queryStructure: AnalysisResult | null;
-    testPath: MatchFunction<Partial<Record<string, string | string[]>>>;
+    /** Only on an operation with a REST route */
+    testPath?: MatchFunction<Partial<Record<string, string | string[]>>>;
     hasError: boolean;
     routeKey: K;
     authOperation?: AuthOperation;
@@ -40,21 +41,31 @@ export const buildApiRoutes = (
     if (routeConfig.query) {
       // Operation queries come from the configuration, not from a caller, so the
       // depth and cost limits do not apply to them — they would turn an
-      // operator's own deep or wide query into a dead route.
+      // operator's own deep or wide query into a dead route — and their
+      // `"$session.<path>"` literals are the caller's claims.
       const validationErrors = gql.hasErrors(routeConfig.query, {
         enforceDepthLimit: false,
         enforceCostLimit: false,
+        operator: true,
       });
 
-      if (validationErrors.hasErrors && gqlSuperadminHandler) {
-        // Re-validate with superadmin handler if available
-        const superadminErrors = gqlSuperadminHandler.hasErrors(routeConfig.query, {
-          enforceDepthLimit: false,
-          enforceCostLimit: false,
-        });
+      if (validationErrors.hasErrors) {
+        // Without a superadmin handler this is the superadmin role's own pass: a
+        // query its schema cannot validate validates for no role.
+        const superadminErrors = gqlSuperadminHandler
+          ? gqlSuperadminHandler.hasErrors(routeConfig.query, {
+              enforceDepthLimit: false,
+              enforceCostLimit: false,
+              operator: true,
+            })
+          : validationErrors;
 
         if (superadminErrors.hasErrors) {
-          throw new Error(`Endpoint ${routeKey} has invalid query.`);
+          throw new Error(
+            `Endpoint ${routeKey} has invalid query: ${superadminErrors.validationErrors
+              .map((error) => error.message)
+              .join("; ")}`,
+          );
         }
       }
 
@@ -63,8 +74,6 @@ export const buildApiRoutes = (
       queryStructure = analyzeQuery(routeConfig.query, entities);
     }
 
-    const testPath = match(routeConfig.rest!.path);
-
     if (routeConfig.cache) {
       registerCache(routeKey, buildCacheStore(routeKey, routeConfig.cache));
     }
@@ -72,7 +81,7 @@ export const buildApiRoutes = (
     operationsEnhanced[routeKey] = {
       ...routeConfig,
       queryStructure,
-      testPath,
+      ...(routeConfig.rest && { testPath: match(routeConfig.rest.path) }),
       hasError,
       routeKey,
     };
@@ -89,7 +98,7 @@ export const buildApiRoutes = (
     }
 
     operationsEnhanced["login"] = {
-      graphql: { enabled: false },
+      type: "mutation",
       hasError: false,
       routeKey: "login",
       testPath: match("/auth/login"),
@@ -112,7 +121,7 @@ export const buildApiRoutes = (
     };
 
     operationsEnhanced["logout"] = {
-      graphql: { enabled: false },
+      type: "mutation",
       hasError: false,
       routeKey: "logout",
       testPath: match("/auth/logout"),
@@ -124,7 +133,7 @@ export const buildApiRoutes = (
     };
 
     operationsEnhanced["refresh"] = {
-      graphql: { enabled: false },
+      type: "mutation",
       hasError: false,
       routeKey: "refresh",
       testPath: match("/auth/refresh"),
@@ -140,7 +149,7 @@ export const buildApiRoutes = (
     };
 
     operationsEnhanced["me"] = {
-      graphql: { enabled: false },
+      type: "query",
       hasError: false,
       routeKey: "me",
       testPath: match("/auth/me"),
@@ -161,8 +170,9 @@ export const buildApiRoutes = (
       const shadowed = authRoutes.find(
         (authRoute) =>
           !route.authOperation &&
-          authRoute.rest!.method === route.rest!.method &&
-          authRoute.rest!.path === route.rest!.path,
+          route.rest !== undefined &&
+          authRoute.rest!.method === route.rest.method &&
+          authRoute.rest!.path === route.rest.path,
       );
       if (shadowed) {
         throw new Error(

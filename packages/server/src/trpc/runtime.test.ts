@@ -6,6 +6,8 @@ import { z } from "zod";
 import type { BunRequest } from "bun";
 import type { CreateTRPCHandlerOptions } from "./runtime";
 
+import { claimsDigestOf } from "../utils/sessionVariables";
+
 // `singletons/env` parses process.env at module load. Ensure required vars exist
 // before any transitive import touches it.
 process.env.ADMIN_SECRET ??= "test-admin-secret";
@@ -23,6 +25,8 @@ beforeAll(async () => {
 });
 
 type StubOperation = {
+  type?: "query" | "mutation";
+  trpc?: Record<string, never>;
   // oxlint-disable-next-line typescript/no-explicit-any
   handler?: (...args: any[]) => unknown;
   query?: string;
@@ -38,6 +42,7 @@ const stubGql = (data: unknown = null, hasErrors = false) => ({
   handler: async () => ({ data }),
   // oxlint-disable-next-line typescript/no-explicit-any
   operatorQuery: async (..._args: any[]) => ({ data }),
+  sessionlessQuery: async () => ({ data }),
   hasErrors: () => ({ hasErrors, errors: [] }),
 });
 
@@ -47,6 +52,7 @@ const roleOf = (
   operations: Record<string, StubOperation>,
   gql: ReturnType<typeof stubGql> = stubGql(),
   auth: unknown = null,
+  superadmin: ReturnType<typeof stubGql> | null = null,
 ) => ({
   handlers: {
     gql,
@@ -55,7 +61,13 @@ const roleOf = (
         operations: Object.fromEntries(
           Object.entries(operations).map(([name, operation]) => [
             name,
-            { ...operation, rest: { path: `/${name}`, method: "GET", ...operation.rest } },
+            {
+              // As OperationZod resolves it when no type is written.
+              type: (operation.rest?.method ?? "GET") === "GET" ? "query" : "mutation",
+              trpc: {},
+              ...operation,
+              rest: { path: `/${name}`, method: "GET", ...operation.rest },
+            },
           ]),
         ),
         remoteRESTApis: [],
@@ -68,6 +80,7 @@ const roleOf = (
       },
       gql,
       auth,
+      superadmin,
     ),
   },
 });
@@ -135,6 +148,17 @@ describe("createTRPCHandler procedures", () => {
     });
 
     const response = await mutate(handler, "create", { id: 7 });
+
+    expect(response.status).toBe(200);
+    expect(await dataOf(response)).toEqual({ id: 7 });
+  });
+
+  it("answers by the operation's type, whatever its method", async () => {
+    const handler = handlerFor({
+      user: roleOf({ search: { ...echo, type: "query", rest: { method: "POST" } } }),
+    });
+
+    const response = await query(handler, "search", { id: 7 });
 
     expect(response.status).toBe(200);
     expect(await dataOf(response)).toEqual({ id: 7 });
@@ -225,6 +249,13 @@ describe("createTRPCHandler procedures", () => {
     }
   });
 
+  it("serves only the operations that declare trpc", async () => {
+    const handler = handlerFor({ user: roleOf({ echo, restOnly: { ...echo, trpc: undefined } }) });
+
+    expect((await query(handler, "echo", { id: 7 })).status).toBe(200);
+    expect((await failureOf(await query(handler, "restOnly", { id: 7 }))).code).toBe("NOT_FOUND");
+  });
+
   it("fails the boot on an operation named with a word tRPC reserves", () => {
     expect(() => handlerFor({ user: roleOf({ then: { handler: () => "ok" } }) })).toThrow(
       "Reserved words used in `router({})` call: then",
@@ -284,7 +315,8 @@ describe("createTRPCHandler roles", () => {
 
   it("answers UNAUTHORIZED for an operation the role's schema rejects", async () => {
     const handler = handlerFor({
-      user: roleOf({ ping: { query: "query { ping }" } }, stubGql(null, true)),
+      // The superadmin role's schema validates what this role's rejects.
+      user: roleOf({ ping: { query: "query { ping }" } }, stubGql(null, true), null, stubGql()),
     });
 
     expect(await failureOf(await query(handler, "ping"))).toEqual({
@@ -322,7 +354,7 @@ describe("createTRPCHandler pipeline", () => {
 
   it("hands a handler the options a REST call hands it, then runs afterRequest", async () => {
     const gql = stubGql();
-    let options: { gqlQuery?: unknown } = {};
+    let options: { gqlQuery?: unknown; caller?: { session: unknown } } = {};
     const handler = handlerFor({
       user: roleOf(
         {
@@ -342,8 +374,15 @@ describe("createTRPCHandler pipeline", () => {
     });
 
     expect(await dataOf(await query(handler, "echo", { id: 7 }))).toEqual({ id: 7, shaped: true });
-    expect(options.gqlQuery).toBe(gql.operatorQuery);
-    expect(Object.keys(options).sort()).toEqual(["databases", "gqlQuery", "queues", "repository"]);
+    expect(options.gqlQuery).toBe(gql.sessionlessQuery);
+    expect(options.caller!.session).toEqual(USER.session);
+    expect(Object.keys(options).sort()).toEqual([
+      "caller",
+      "databases",
+      "gqlQuery",
+      "queues",
+      "repository",
+    ]);
   });
 
   it("runs a query operation as its caller and answers the payload, unwrapped", async () => {
@@ -492,6 +531,21 @@ describe("createTRPCHandler boot warning", () => {
     }
   });
 
+  it("says the endpoint serves nothing when no operation declares trpc", () => {
+    const warn = spyOn(logger("trpc"), "warn").mockImplementation((() => {}) as never);
+    try {
+      handlerFor({ user: roleOf({ echo: { ...echo, trpc: undefined } }) });
+
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(
+        { endpoint: "/trpc" },
+        "no operation declares trpc: the tRPC endpoint serves nothing",
+      );
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it("stays quiet when every operation with REST parameters has an input", () => {
     const warn = spyOn(logger("trpc"), "warn").mockImplementation((() => {}) as never);
     try {
@@ -551,7 +605,13 @@ describe("createTRPCHandler cache", () => {
     const store = getCache("trpc_cached")!;
     const [key] = await store.keys();
     expect(key).toBe(
-      JSON.stringify({ trpc: "trpc_cached", variables: { id: 7 }, sub: "alice", role: "user" }),
+      JSON.stringify({
+        trpc: "trpc_cached",
+        variables: { id: 7 },
+        sub: "alice",
+        role: "user",
+        claims: claimsDigestOf(USER.session),
+      }),
     );
     expect(await store.get(key)).toBe(JSON.stringify({ ping: true, n: 1 }));
   });
@@ -576,6 +636,33 @@ describe("createTRPCHandler cache", () => {
 
     expect(gql.calls).toBe(3);
     expect(await getCache("trpc_cached_callers")!.keys()).toHaveLength(3);
+  });
+
+  // A role filter may read any claim: one caller's two claim sets share no entry.
+  it("keeps one entry per claim set of a caller, whichever token carries it", async () => {
+    const { getCache } = await import("../singletons/cache");
+    const gql = countingGql();
+    const operations = { trpc_cached_claims: { query: "query { ping }", cache: CACHE } };
+    const tokenOf = (orgId: number, jti: string, iat: number) => ({
+      role: "user",
+      session: { role: "user", sub: "alice", claims: { org_id: orgId }, jti, iat, exp: iat + 60 },
+    });
+    let caller = tokenOf(1, "a", 1);
+    const handler = handlerFor(
+      { user: roleOf(operations, gql) },
+      { resolveCaller: async () => caller },
+    );
+
+    await query(handler, "trpc_cached_claims");
+    // Another token, the same claims.
+    caller = tokenOf(1, "b", 2);
+    await query(handler, "trpc_cached_claims");
+    // Another org.
+    caller = tokenOf(2, "c", 3);
+    await query(handler, "trpc_cached_claims");
+
+    expect(gql.calls).toBe(2);
+    expect(await getCache("trpc_cached_claims")!.keys()).toHaveLength(2);
   });
 
   it("answers an afterRequest that returns nothing, and stores nothing", async () => {
@@ -630,6 +717,7 @@ describe("createTRPCHandler cache", () => {
         variables: { id: 8 },
         sub: "alice",
         role: "user",
+        claims: claimsDigestOf(USER.session),
       }),
     ]);
 

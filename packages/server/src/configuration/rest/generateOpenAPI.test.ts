@@ -6,6 +6,7 @@ import { buildSchema } from "graphql";
 import { z } from "zod";
 
 import type { RemoteRESTResolved } from "../../remoteREST/types";
+import type { HandleGraphQLRequest } from "../gql/handleGraphQLRequestFactory";
 import type { Env } from "../../types/env";
 
 import { fragmentFanOut } from "../../__test/fragmentFanOut";
@@ -26,17 +27,27 @@ const options = {
   admin: { header: "x-admin-secret" },
 } as Env;
 
-const dataSchemaFor = (query: string) => {
-  const role = getSchema({
-    tables: StoreMSSQL.tables,
-    storedProcedures: [],
-    queues: [],
-    operations: OperationsZod.parse({
-      probe: { query, rest: { path: "/probe", method: "GET" } },
-    }),
-    remoteSchemas: [],
-    remoteREST: [],
-  });
+// A role's pass keeps an operation whose query it cannot validate when the
+// superadmin role's validates it; the superadmin role's own pass fails the boot.
+const lenientSuperadmin = {
+  hasErrors: () => ({ hasErrors: false, validationErrors: [] }),
+} as unknown as HandleGraphQLRequest;
+
+const dataSchemaFor = (query: string, superadmin: HandleGraphQLRequest | null = null) => {
+  const role = getSchema(
+    {
+      tables: StoreMSSQL.tables,
+      storedProcedures: [],
+      queues: [],
+      operations: OperationsZod.parse({
+        probe: { query, rest: { path: "/probe", method: "GET" } },
+      }),
+      remoteSchemas: [],
+      remoteREST: [],
+    },
+    null,
+    superadmin,
+  );
 
   const spec = generateOpenAPI({ role, options });
 
@@ -45,7 +56,8 @@ const dataSchemaFor = (query: string) => {
     .properties.data;
 };
 
-const specFor = (query: string) => dataSchemaFor(query).properties;
+const specFor = (query: string, superadmin?: HandleGraphQLRequest) =>
+  dataSchemaFor(query, superadmin).properties;
 
 describe("generateOpenAPI", () => {
   it("names the admin-secret header the server reads", () => {
@@ -305,7 +317,8 @@ describe("generateOpenAPI", () => {
 
   it("describes no meta field of a query that fails validation", () => {
     expect(
-      specFor(`
+      specFor(
+        `
         query {
           __type(name: "dbo_products") {
             ...A
@@ -321,7 +334,9 @@ describe("generateOpenAPI", () => {
             ...A
           }
         }
-      `),
+      `,
+        lenientSuperadmin,
+      ),
     ).toEqual({});
   });
 
@@ -399,10 +414,13 @@ describe("generateOpenAPI", () => {
 
     it("leaves a query that fails validation unexpanded", () => {
       expect(() =>
-        specFor(`
+        specFor(
+          `
           query { dbo_products { ...A } }
           fragment A on dbo_products { dbo_product_categories { dbo_products { ...A } } }
-        `),
+        `,
+          lenientSuperadmin,
+        ),
       ).not.toThrow();
     });
   });
@@ -443,6 +461,49 @@ describe("generateOpenAPI", () => {
     expect(handlerSchema.anyOf.map((branch: any) => branch.type)).toEqual(["object", "null"]);
     expect(Object.keys(querySchema.properties)).toEqual(["data"]);
     expect(querySchema.properties.data.properties.dbo_addresses.type).toBe("array");
+  });
+
+  it.each(["post", "put", "patch", "delete"] as const)("documents a %s route's body", (method) => {
+    const role = getSchema({
+      tables: StoreMSSQL.tables,
+      storedProcedures: [],
+      queues: [],
+      operations: OperationsZod.parse({
+        editBook: {
+          output: z.boolean(),
+          handler: () => true,
+          rest: {
+            path: "/books",
+            method: method.toUpperCase(),
+            body: z.object({ title: z.string() }),
+          },
+        },
+      }),
+      remoteSchemas: [],
+      remoteREST: [],
+    });
+
+    // oxlint-disable-next-line typescript/no-explicit-any
+    const operation = (generateOpenAPI({ role, options }).paths as any)["/books"][method];
+
+    expect(
+      Object.keys(operation.requestBody.content["application/json"].schema.properties),
+    ).toEqual(["title"]);
+  });
+
+  it("documents no path for an operation without a REST route", () => {
+    const role = getSchema({
+      tables: StoreMSSQL.tables,
+      storedProcedures: [],
+      queues: [],
+      operations: OperationsZod.parse({
+        graphqlOnly: { type: "mutation", output: z.boolean(), graphql: {}, handler: () => true },
+      }),
+      remoteSchemas: [],
+      remoteREST: [],
+    });
+
+    expect(JSON.stringify(generateOpenAPI({ role, options }).paths)).not.toContain("graphqlOnly");
   });
 
   it("adds the paths of the role's remote REST APIs", () => {
@@ -762,6 +823,7 @@ describe("data schema of what the server answers", () => {
         makeTags: {
           handler: async () => ({ tags: ["a"], counts: [1] }),
           output: z.object({ tags: z.array(z.string()), counts: z.array(z.number().int()) }),
+          graphql: {},
           rest: { path: "/make-tags", method: "POST" },
         },
         ...probe("mutation { makeTags { tags counts } }", "POST"),

@@ -2,7 +2,7 @@
 
 > **See also:** [Operations](./OPERATIONS.md) | [Permissions](./PERMISSIONS.md) | [Resource Limits](./LIMITS.md)
 
-Graphoria can serve every [operation](./OPERATIONS.md) as a [tRPC](https://trpc.io) procedure under `/trpc/*`. A TypeScript client then calls `client.<operation>.query()` or `.mutate()` with the input and output types inferred from `graphoria.ts`; an operation whose `query` is a plain string takes its output type from the `graphoria-env.d.ts` that [`graphoria codegen`](./CODEGEN.md) writes.
+Graphoria serves each [operation](./OPERATIONS.md) that declares `trpc: {}` as a [tRPC](https://trpc.io) procedure under `/trpc/*`. A TypeScript client then calls `client.<operation>.query()` or `.mutate()` with the input and output types inferred from `graphoria.ts`; an operation whose `query` is a plain string takes its output type from the `graphoria-env.d.ts` that [`graphoria codegen`](./CODEGEN.md) writes.
 
 The surface is **opt-in** and covers **operations only**. Tables, stored procedures, queues, remote schemas and remote REST stay on GraphQL and REST: their types exist only after introspection, and [gql.tada](https://gql-tada.0no.co) already types that access.
 
@@ -24,6 +24,8 @@ TRPC_ENABLED=true bun run start
 | `TRPC_ENABLED`        | `boolean` | `false` | Mount the tRPC surface                                       |
 | `TRPC_ENDPOINT`       | `string`  | `/trpc` | Path the procedures are served under, itself under `PREFIX`  |
 | `TRPC_MAX_BATCH_SIZE` | `number`  | `10`    | Calls one batched request may carry. A larger batch is `400` |
+
+An operation is a procedure when it declares `trpc: {}`, with a `rest` route or without one. With the surface on and no operation declaring it, boot logs a `warn`: the endpoint serves nothing.
 
 ## Calling from a client
 
@@ -59,14 +61,27 @@ The caller is resolved as on `/graphql` and `/rest/*`: `Authorization: Bearer <t
 
 ## Queries and mutations
 
-`rest.method` decides, the same rule that decides whether an operation is a GraphQL mutation:
+The operation's `type` decides, as it does on every surface (see [Surfaces](./OPERATIONS.md#surfaces)). Left out, it comes from `rest.method`: none or `GET` is a query, any other method a mutation.
 
-| `rest.method`                    | Procedure | Called with                   | HTTP                      |
-| -------------------------------- | --------- | ----------------------------- | ------------------------- |
-| `GET` (the default)              | query     | `client.<name>.query(input)`  | `GET`, input in the URL   |
-| `POST`, `PUT`, `PATCH`, `DELETE` | mutation  | `client.<name>.mutate(input)` | `POST`, input in the body |
+| `type`       | Procedure | Called with                   | HTTP                      |
+| ------------ | --------- | ----------------------------- | ------------------------- |
+| `"query"`    | query     | `client.<name>.query(input)`  | `GET`, input in the URL   |
+| `"mutation"` | mutation  | `client.<name>.mutate(input)` | `POST`, input in the body |
 
-An operation needs a `rest` route to be a procedure, as it needs one to be served at all. Every operation with one is a procedure, including one with `graphql.enabled: false`.
+```typescript
+operations: {
+  // A query procedure with no REST route.
+  listTasks: operation({ query: "query { main_tasks { id title } }", trpc: {} }),
+  // A mutation, served over REST too, on POST /rest/tasks.
+  createTask: operation({
+    type: "mutation",
+    input: z.object({ title: z.string() }),
+    rest: { path: "/tasks", body: z.object({ title: z.string() }) },
+    trpc: {},
+    handler: async ({ repository }, { title }) => repository.main.tasks.add(title),
+  }),
+},
+```
 
 ## Types
 
@@ -86,7 +101,7 @@ Three rules keep the types intact:
 - **Build operations with `operation()` or `operation.typed()`.** A bare object literal is still served, but the client type lacks it.
 - **Declare arguments under `input`.** `rest.pathParams`, `rest.queryParams` and `rest.body` are REST's and are not read here. An operation that declares one of them and no `input` is a procedure without arguments; boot logs a `warn` naming those operations.
 
-The router type lists every operation in the configuration. It cannot know the caller's role, nor what the server left out, so a few calls compile and still answer `NOT_FOUND`: see [Errors](#errors).
+The router type lists the operations that declare `trpc`. It cannot know the caller's role, so a call to an operation the role is not granted compiles and still answers `NOT_FOUND`: see [Errors](#errors).
 
 ## How a call runs
 
@@ -95,7 +110,7 @@ A call runs the pipeline its REST route runs: `init`, `beforeRequest`, the handl
 - **One input.** The procedure parses `input`, and that is the handler's input or the query's variables.
 - **`beforeRequest` gets no REST source.** Its `pathParams`, `queryParams` and `body` are always `undefined`. A hook that serves both surfaces reads `input`.
 - **The payload is unwrapped.** A query operation answers its data, after `afterRequest`, not REST's `{ data }` envelope: tRPC wraps it in its own.
-- **Cache entries are separate.** A cached query operation keeps its tRPC answers in the operation's own store, keyed by the operation, the input and the caller's `sub` and role. A REST call and a tRPC call never share an entry, and `cache.invalidate(name, pattern?)` clears both.
+- **Cache entries are separate.** A cached query operation keeps its tRPC answers in the operation's own store, keyed by the operation, the input and the caller's `sub`, role and a digest of its other claims. A REST call and a tRPC call never share an entry, and `cache.invalidate(name, pattern?)` clears both.
 
 ## Errors
 
@@ -112,7 +127,7 @@ Errors arrive as a `TRPCClientError`; `error.data.code` names the cause.
 
 A role's router holds only the operations the role is granted, as its GraphQL schema does. An ungranted operation therefore answers exactly as a name that does not exist, whatever the method or the input, so a caller cannot list what it is not granted.
 
-Two more kinds of operation are in the client type and answer `NOT_FOUND` for everyone: one without `rest`, and one named `login`, `logout`, `refresh` or `me` while auth is on (the auth route takes the name, as on REST).
+An operation named `login`, `logout`, `refresh` or `me` fails the boot while auth is on: the auth routes take those names.
 
 To answer a specific error, throw a `TRPCError` from a hook or a handler: it reaches the client with its code and message. Any other throw is masked, because tRPC would otherwise send its message to the client.
 
@@ -134,7 +149,7 @@ throw new TRPCError({ code: "CONFLICT", message: "That title is taken" });
 
 - Tables, stored procedures, queues, remote schemas and remote REST proxies.
 - The auth routes (`login`, `logout`, `refresh`, `me`): they stay on REST and GraphQL.
-- Operations without a `rest` route.
+- Operations that declare no `trpc`.
 
 ## Observability and audit
 

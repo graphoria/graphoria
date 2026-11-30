@@ -1,5 +1,8 @@
+import { Kind, parse } from "graphql";
 import { z } from "zod";
 
+import type { OperationDefinitionNode } from "graphql";
+import type { SessionContext } from "../../utils/sessionVariables";
 import type { QueueManager } from "./queue";
 
 /**
@@ -35,7 +38,8 @@ export type QueryResultOf<TQuery> = TQuery extends string
  */
 export const OperationRestConfigZod = z.strictObject({
   path: z.string(),
-  method: z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]).default("GET"),
+  /** Defaults to GET for a query operation, POST for a mutation one */
+  method: z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]).optional(),
   pathParams: z.custom<z.ZodType>().optional(),
   queryParams: z.custom<z.ZodType>().optional(),
   body: z.custom<z.ZodType>().optional(),
@@ -45,7 +49,14 @@ export const OperationRestConfigZod = z.strictObject({
  * Zod schema for GraphQL configuration
  */
 export const OperationGraphQLConfigZod = z.strictObject({
-  enabled: z.boolean().optional().default(true),
+  /** Removed: declaring `graphql` serves the operation */
+  enabled: z
+    .never({
+      message:
+        "graphql.enabled was removed: declare graphql: {} to serve the operation over GraphQL, or leave graphql out",
+    })
+    .optional(),
+  /** The GraphQL field's name, the operation's key by default */
   name: z.string().optional(),
 });
 
@@ -87,10 +98,38 @@ export type OperationCacheConfig = z.input<typeof OperationCacheConfigZod>;
 // Runtime Operation Validation Schema
 // ============================================================================
 
+type OperationKind = "query" | "mutation";
+
+type RestMethod = NonNullable<OperationRestConfig["method"]>;
+
+// An operation's kind: its `type`, else what its `rest.method` implies (absent or
+// GET: a query), else a query.
+const kindOf = ({ type, rest }: { type?: OperationKind; rest?: OperationRestConfig }) =>
+  type ?? (rest && (rest.method ?? "GET") !== "GET" ? "mutation" : "query");
+
+// A route's method: the one written, else its operation's kind's.
+const methodOf = (rest: OperationRestConfig, kind: OperationKind): RestMethod =>
+  rest.method ?? (kind === "query" ? "GET" : "POST");
+
+// The kind of a query's first operation; undefined when it does not parse, which
+// the boot's validation reports.
+const documentKindOf = (query: string) => {
+  try {
+    return parse(query).definitions.find(
+      (definition): definition is OperationDefinitionNode =>
+        definition.kind === Kind.OPERATION_DEFINITION,
+    )?.operation;
+  } catch {
+    return undefined;
+  }
+};
+
 export const OperationZod = z
   .strictObject({
     /** Description for documentation */
     description: z.string().optional(),
+    /** What the operation does: read (`query`) or write (`mutation`). Left out, `rest.method` decides */
+    type: z.enum(["query", "mutation"]).optional(),
     query: z.string().optional(),
     // oxlint-disable-next-line typescript/no-explicit-any
     handler: z.custom<OperationHandler<any, any, any>>().optional(),
@@ -116,8 +155,10 @@ export const OperationZod = z
       .optional(),
     /** REST exposure configuration */
     rest: OperationRestConfigZod.optional(),
-    /** GraphQL exposure configuration (enabled by default) */
-    graphql: OperationGraphQLConfigZod.optional().default({ enabled: true }),
+    /** Serves the operation as a GraphQL mutation field */
+    graphql: OperationGraphQLConfigZod.optional(),
+    /** Serves the operation as a tRPC procedure */
+    trpc: z.strictObject({}).optional(),
     /** Cache configuration */
     cache: OperationCacheConfigZod.optional(),
     /** Statement timeout in milliseconds. Overrides QUERY_TIMEOUT_MS for this operation. */
@@ -137,6 +178,73 @@ export const OperationZod = z
     message:
       "Operation 'cache' applies to query operations only: a handler's response is never cached",
     path: ["cache"],
+  })
+  .refine(
+    (operation) =>
+      operation.graphql !== undefined ||
+      operation.rest !== undefined ||
+      operation.trpc !== undefined,
+    { message: "Operation declares no surface: add graphql, rest or trpc" },
+  )
+  // A handler's kind cannot be read from what it runs, and no route's method implies one.
+  .refine(
+    (operation) =>
+      operation.handler === undefined ||
+      operation.rest !== undefined ||
+      operation.type !== undefined,
+    {
+      message:
+        'Operation has a handler and no rest route: declare its type ("query" or "mutation")',
+      path: ["type"],
+    },
+  )
+  .refine((operation) => operation.graphql === undefined || kindOf(operation) === "mutation", {
+    message: "Operation is a query: graphql serves mutation operations only",
+    path: ["graphql"],
+  })
+  .refine((operation) => operation.type !== "mutation" || operation.rest?.method !== "GET", {
+    message: "Operation is a mutation: rest.method cannot be GET",
+    path: ["rest", "method"],
+  })
+  .refine(
+    (operation) =>
+      operation.type !== "query" ||
+      !["PUT", "PATCH", "DELETE"].includes(operation.rest?.method ?? "GET"),
+    { message: "Operation is a query: rest.method must be GET or POST", path: ["rest", "method"] },
+  )
+  .refine(
+    (operation) =>
+      operation.query === undefined ||
+      kindOf(operation) === "mutation" ||
+      documentKindOf(operation.query) !== "mutation",
+    { message: 'Operation runs a GraphQL mutation: declare type: "mutation"', path: ["type"] },
+  )
+  .superRefine((operation, ctx) => {
+    if (operation.cache === undefined || operation.handler !== undefined) return;
+    if (kindOf(operation) === "query") return;
+
+    ctx.addIssue({
+      code: "custom",
+      path: ["cache"],
+      message: operation.type
+        ? "Operation is a mutation: cache applies to queries only"
+        : `Operation is a mutation: cache applies to queries only; declare type: "query" to cache a query served over ${operation.rest?.method}`,
+    });
+  })
+  .refine(
+    (operation) =>
+      operation.rest?.body === undefined || methodOf(operation.rest, kindOf(operation)) !== "GET",
+    {
+      message:
+        "Operation 'rest.body' on a GET route reads no body: declare a method other than GET, or remove rest.body",
+      path: ["rest", "body"],
+    },
+  )
+  // Resolved once, here: every reader takes the kind and the route's method as given.
+  .transform(({ rest, ...operation }) => {
+    const type = kindOf({ type: operation.type, rest });
+
+    return { ...operation, type, ...(rest && { rest: { ...rest, method: methodOf(rest, type) } }) };
   });
 
 export type Operation = z.input<typeof OperationZod>;
@@ -207,6 +315,31 @@ export type OperationOptions<TRepository = unknown> = {
 };
 
 /**
+ * Who called an operation's handler. `session` is `undefined` when no caller is
+ * behind the call: a cron job's, or a `gqlQuery`'s, document that reaches the
+ * operation's GraphQL field.
+ */
+export type OperationCaller = {
+  /** The role whose schema serves the call */
+  role: string;
+  session: SessionContext | undefined;
+  /**
+   * Runs a document as the caller: validated against the role's schema, with
+   * its row filters, and reading its `"$session.<path>"` literals as the
+   * caller's claims. One that does not validate answers `{ data: null, errors }`.
+   */
+  gqlQuery: <TReturn = unknown>(
+    query: string,
+    params?: Record<string, unknown>,
+  ) => Promise<GqlQueryResult<TReturn | null>>;
+};
+
+/** What a handler receives: the options its hooks receive, and its caller. */
+export type OperationHandlerOptions<TRepository = unknown> = OperationOptions<TRepository> & {
+  caller: OperationCaller;
+};
+
+/**
  * Init hook - runs once at startup, can return cached data
  */
 export type OperationInitHook<TInitData = unknown> = (
@@ -241,7 +374,7 @@ export type OperationAfterRequestHook<TOutput = unknown> = (
  * Custom handler function for operations with custom logic
  */
 export type OperationHandler<TInput = DefaultInput, TOutput = unknown, TRepository = unknown> = (
-  options: OperationOptions<TRepository>,
+  options: OperationHandlerOptions<TRepository>,
   input: TInput,
 ) => TOutput | Promise<TOutput>;
 

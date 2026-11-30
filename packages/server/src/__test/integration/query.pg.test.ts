@@ -75,6 +75,21 @@ describe.skipIf(!integrationEnabled)("query · pg", () => {
       expect(ids(data.text)).toEqual([1, 4]);
     });
 
+    // `IN ()` is a syntax error on PostgreSQL, MySQL and SQL Server.
+    it("matches no row on an empty in list, written or sent as a variable", async () => {
+      const data = await run<Record<string, { id: number }[]>>(
+        `
+        query ($none: [Int]) {
+          written: app_tasks(where: { priority: { in: [] } }) { id }
+          sent: app_tasks(where: { priority: { in: $none } }) { id }
+        }
+      `,
+        { none: [] },
+      );
+
+      expect(data).toEqual({ written: [], sent: [] });
+    });
+
     it("is_null, in both directions", async () => {
       const data = await run<Record<string, { id: number }[]>>(`
         query {

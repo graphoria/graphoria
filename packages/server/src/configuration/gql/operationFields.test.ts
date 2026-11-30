@@ -42,7 +42,7 @@ const configure = (({ operation, z }) => ({
         operations: "ALL" as const,
       },
       // Granted operations whose reads it is not granted.
-      guest: { operations: ["listItems", "countItems"] },
+      guest: { operations: ["listItems", "countItems", "whoAmI"] },
     },
   },
   operations: {
@@ -63,13 +63,47 @@ const configure = (({ operation, z }) => ({
         address: z.object({ city: z.string() }).optional(),
         items: z.array(z.object({ sku: z.string() })).optional(),
       }),
+      graphql: {},
       rest: { path: "/echo", method: "POST" },
       handler: async (_options, input) => input,
     }),
     toggle: operation({
       input: z.object({ on: z.boolean() }),
+      graphql: {},
       rest: { path: "/toggle", method: "POST" },
       handler: async (_options, { on }) => (on ? { changed: 1 } : false),
+    }),
+    whoAmI: operation({
+      type: "mutation",
+      output: z.object({
+        role: z.string(),
+        sub: z.string(),
+        ids: z.array(z.number()),
+        errors: z.array(z.string()),
+      }),
+      graphql: {},
+      handler: async ({ caller }) => {
+        const { data, errors } = await caller.gqlQuery<{ main_items: { id: number }[] }>(
+          "query { main_items(orderBy: [{ id: ASC }]) { id } }",
+        );
+        return {
+          role: caller.role,
+          sub: caller.session?.sub ?? "",
+          ids: data?.main_items.map(({ id }) => id) ?? [],
+          errors: (errors ?? []).map((error) => (error as { message: string }).message),
+        };
+      },
+    }),
+    graphqlOnly: operation({
+      type: "mutation",
+      output: z.object({ ok: z.boolean() }),
+      graphql: {},
+      handler: async () => ({ ok: true }),
+    }),
+    restOnly: operation({
+      type: "mutation",
+      rest: { path: "/rest-only" },
+      handler: async () => true,
     }),
     renamed: operation({
       graphql: { name: "renamedMutation" },
@@ -82,10 +116,12 @@ const configure = (({ operation, z }) => ({
         "query ($minId: Int!) { main_items(where: { id: { gte: $minId } }, orderBy: [{ id: ASC }]) { id } }",
       input: z.object({ minId: z.number().int() }),
       output: z.object({ main_items: z.array(z.object({ id: z.number().int() })) }),
+      graphql: {},
       rest: { path: "/items", method: "POST" },
     }),
     countItems: operation({
       output: z.object({ count: z.number().int() }),
+      graphql: {},
       rest: { path: "/count-items", method: "POST" },
       handler: async ({ gqlQuery }) => {
         const { data } = await gqlQuery<{ main_items: { id: number }[] }>(
@@ -97,6 +133,7 @@ const configure = (({ operation, z }) => ({
     itemCount: operation({
       query: "query { main_items { id } }",
       output: z.object({ count: z.number().int() }),
+      graphql: {},
       rest: { path: "/item-count", method: "POST" },
       hooks: {
         afterRequest: ({ output }) => ({
@@ -109,12 +146,14 @@ const configure = (({ operation, z }) => ({
         "query ($minId: Int!) { main_items(where: { id: { gte: $minId } }, orderBy: [{ id: ASC }]) { id } }",
       input: z.object({ from: z.number().int() }),
       output: z.object({ main_items: z.array(z.object({ id: z.number().int() })) }),
+      graphql: {},
       rest: { path: "/items-from", method: "POST" },
       hooks: { beforeRequest: ({ input }) => ({ minId: input.from }) },
     }),
     greet: operation({
       input: z.object({ name: z.string() }),
       output: z.object({ text: z.string() }),
+      graphql: {},
       rest: { path: "/greet", method: "POST" },
       hooks: {
         init: async () => ({ greeting: "Hello" }),
@@ -214,6 +253,24 @@ describe("an operation's input", () => {
   });
 });
 
+describe("an operation that declares no graphql", () => {
+  it("is no field of the schema", async () => {
+    const { errors } = (await asAna("mutation { restOnly }")) as { errors: { message: string }[] };
+
+    expect(errors.map(({ message }) => message)).toEqual([
+      'Cannot query field "restOnly" on type "Mutation".',
+    ]);
+  });
+});
+
+describe("an operation without a REST route", () => {
+  it("answers as a GraphQL field", async () => {
+    expect(await asAna("mutation { graphqlOnly { ok } }")).toEqual({
+      data: { graphqlOnly: { ok: true } },
+    });
+  });
+});
+
 describe("an operation renamed by graphql.name", () => {
   it("answers under its field name", async () => {
     expect(await asAna("mutation { renamedMutation { ok } }")).toEqual({
@@ -238,6 +295,27 @@ describe("an operation runs as its REST route does", () => {
   it("runs a handler's gqlQuery as the superadmin role", async () => {
     expect(await asGus("mutation { countItems { count } }")).toEqual({
       data: { countItems: { count: 3 } },
+    });
+  });
+});
+
+describe("an operation handler's caller", () => {
+  it("is the role and the session of the call, and reads with its row filter", async () => {
+    expect(await asAna("mutation { whoAmI { role sub ids errors } }")).toEqual({
+      data: { whoAmI: { role: "member", sub: "ana", ids: [1, 3], errors: [] } },
+    });
+  });
+
+  it("answers the errors of a document the role cannot read", async () => {
+    expect(await asGus("mutation { whoAmI { role sub ids errors } }")).toEqual({
+      data: {
+        whoAmI: {
+          role: "guest",
+          sub: "gus",
+          ids: [],
+          errors: ['Cannot query field "main_items" on type "Query".'],
+        },
+      },
     });
   });
 });

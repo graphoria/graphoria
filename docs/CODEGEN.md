@@ -40,7 +40,7 @@ declare global {
 export {};
 ```
 
-An operation gets an entry when it has a `query`, no `output`, no `afterRequest` hook (which reshapes the answer) and a `rest` route, and validates against the superadmin's schema; its type is the superadmin's, as the router type is role-agnostic. A field outside the selection's required set is `field?: T | null`. Commit the file: a fresh checkout then type-checks without a database. `graphoria.ts` imports it with `import type {} from "./graphoria-env";` (`init --trpc` writes both), and the types ride every `import type config` from there: see [Calling from a client](./TRPC.md#calling-from-a-client).
+An operation gets an entry when it declares `trpc`, has a `query`, no `output` and no `afterRequest` hook (which reshapes the answer), and validates against the superadmin's schema; its type is the superadmin's, as the router type is role-agnostic. A field outside the selection's required set is `field?: T | null`. Commit the file: a fresh checkout then type-checks without a database. `graphoria.ts` imports it with `import type {} from "./graphoria-env";` (`init --trpc` writes both), and the types ride every `import type config` from there: see [Calling from a client](./TRPC.md#calling-from-a-client).
 
 Codegen skips the file when `@trpc/server` does not resolve, and says so: only `@graphoria/server/trpc` reads it.
 

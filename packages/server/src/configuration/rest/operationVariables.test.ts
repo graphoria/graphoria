@@ -40,18 +40,19 @@ const configure = (({ operation, z }) => ({
     bump: operation({
       input: z.object({ n: z.number().int() }),
       output: z.object({ n: z.number().int() }),
+      graphql: {},
       rest: { path: "/bump", method: "POST" },
       handler: async (_options, input) => input,
     }),
     relayText: operation({
       query: "mutation ($id: Int!) { bump(input: { n: $id }) { n } }",
-      rest: { path: "/relay-text/:id", method: "GET", pathParams: z.object({ id: z.string() }) },
+      rest: { path: "/relay-text/:id", method: "POST", pathParams: z.object({ id: z.string() }) },
     }),
     relayNumber: operation({
       query: "mutation ($id: Int!) { bump(input: { n: $id }) { n } }",
       rest: {
         path: "/relay-number/:id",
-        method: "GET",
+        method: "POST",
         pathParams: z.object({ id: z.coerce.number() }),
       },
     }),
@@ -78,7 +79,8 @@ beforeAll(async () => {
   const route = handlers.serverHandlers.routes[`${handlers.prefixes.rest}/*`] as unknown as (
     req: Request,
   ) => Promise<Response>;
-  rest = (path) => route(new Request(`http://localhost${handlers.prefixes.rest}${path}`));
+  rest = (path) =>
+    route(new Request(`http://localhost${handlers.prefixes.rest}${path}`, { method: "POST" }));
 });
 
 afterAll(async () => {

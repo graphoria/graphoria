@@ -366,12 +366,9 @@ export const generateMutationType = (mergedEntities: MergedEntities, hasRoles: b
 
   const atLeastOneQueue = mergedEntities.queues.length > 0 && publishers.length > 0;
 
-  // Filter operations that have GraphQL enabled (default: true)
+  // The operations that declare graphql
   const operationsWithMutations = Object.entries(mergedEntities.operations)
-    .filter(
-      ([, operationConfig]) =>
-        operationConfig.graphql.enabled && (operationConfig.rest?.method || "GET") !== "GET",
-    )
+    .filter(([, operationConfig]) => operationConfig.graphql && operationConfig.type === "mutation")
     .map(([operationName, operationConfig]) => {
       const inputShape = convertFromZod(operationConfig.input);
       const { schema: outputShape, nullable: nullableOutput } = unwrapNullable(

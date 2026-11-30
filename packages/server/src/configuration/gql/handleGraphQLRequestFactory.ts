@@ -10,6 +10,7 @@ import {
   parse,
   specifiedRules,
   validate,
+  ValuesOfCorrectTypeRule,
 } from "graphql";
 import { LRUCache } from "lru-cache";
 
@@ -22,10 +23,11 @@ import type {
   SelectionAnalysis,
 } from "../../analyzeQuery/types";
 import type { SchemaEntities } from "../../configuration/getSchemas";
-import type { OperationOptions } from "../../config/types/operation";
+import type { OperationHandlerOptions } from "../../config/types/operation";
 import type { Auth } from "../../types/configuration";
 import type { SessionContext } from "../../utils/sessionVariables";
 import type { OperationsEnhanced } from "../rest";
+import type { CallerContext } from "../rest/handleRESTRequestFactory";
 
 import { analyzeQuery } from "../../analyzeQuery";
 import { checkQueryCost } from "../../analyzeQuery/costLimit";
@@ -35,6 +37,11 @@ import { introspectionLimitRule } from "../../analyzeQuery/introspectionLimit";
 import { reservedVariableNamesRule } from "../../analyzeQuery/reservedVariables";
 import { resolveOperationSelections, selectOperation } from "../../analyzeQuery/resolveSelections";
 import { resolveVariables } from "../../analyzeQuery/resolveVariables";
+import {
+  operatorValuesRule,
+  sessionClaimPositionsRule,
+  sessionLiteralOf,
+} from "../../analyzeQuery/sessionClaims";
 import { callStoredProcedure, executeQueryJSON, generateSQL } from "../../databases";
 import { proxyRemoteField } from "../../remoteSchemas/proxy";
 import { getAgent } from "../../singletons/ai";
@@ -56,7 +63,7 @@ import { startSpan, withActiveSpan } from "../../observability/tracing";
 export type OperationRoutes = {
   operationsEnhanced: OperationsEnhanced;
   operationRuntime: {
-    handlerOptions: () => OperationOptions;
+    handlerOptions: (caller: CallerContext) => OperationHandlerOptions;
     initDataOf: (route: OperationsEnhanced[string]) => Promise<unknown>;
   };
 };
@@ -162,7 +169,7 @@ export const handleGraphQLRequestFactory = (
         )) ?? input;
 
       const output = route.handler
-        ? await route.handler(routes.operationRuntime.handlerOptions(), variables)
+        ? await route.handler(routes.operationRuntime.handlerOptions({ session, req }), variables)
         : (
             await operatorQuery(
               route.queryStructure!,
@@ -267,6 +274,8 @@ export const handleGraphQLRequestFactory = (
   interface CachedQuery {
     document: DocumentNode;
     validationErrors?: readonly GraphQLError[];
+    /** An operator document's verdict, without the depth limit: apart from a caller's. */
+    operatorValidationErrors?: readonly GraphQLError[];
     analysis?: AnalysisResult;
     /**
      * SQL memoized for one operation and resolved-variable layout. The
@@ -306,6 +315,30 @@ export const handleGraphQLRequestFactory = (
     ),
     introspectionLimitRule,
     reservedVariableNamesRule,
+  ];
+
+  // A remote-schema field's arguments go upstream as text, so no claim is read in
+  // them. Read on the first operator document: no stub entities pay for it.
+  let remoteTypeNames: Set<string> | undefined;
+  const isRemoteField = (parentType: string, field: string) => {
+    remoteTypeNames ??= new Set(
+      entities.remoteSchemas.flatMap((remote) => Object.values(remote.prefixMap.toPrefixed)),
+    );
+    const isRoot =
+      parentType === entities.schema.getQueryType()?.name ||
+      parentType === entities.schema.getMutationType()?.name;
+    return (
+      remoteTypeNames.has(parentType) ||
+      (isRoot && entities.getResolverSource(field) === EntitySource.REMOTE_SCHEMA)
+    );
+  };
+
+  // An operator document reads its `"$session.<path>"` literals as claims.
+  const operatorValidationRules = [
+    ...validationRules.map((rule) =>
+      rule === ValuesOfCorrectTypeRule ? operatorValuesRule : rule,
+    ),
+    sessionClaimPositionsRule(isRemoteField),
   ];
 
   // undefined = unparseable query (never cached)
@@ -428,29 +461,41 @@ export const handleGraphQLRequestFactory = (
     // but enforced in different places — the depth rule inside the memoised
     // `validate`, the cost check after it. Overloading one flag would leave the
     // REST call sites reading as if they only exempted depth.
+    //
+    // `operator` validates an operator document, whose `"$session.<path>"`
+    // literals are claims: its depth-free verdict keeps a slot of its own, which
+    // no caller's text reads.
     hasErrors: (
       query: string,
       options?: {
         enforceDepthLimit?: boolean;
         enforceCostLimit?: boolean;
+        operator?: boolean;
         variables?: Record<string, unknown>;
       },
     ) => {
       const enforceDepthLimit = options?.enforceDepthLimit ?? true;
       const enforceCostLimit = options?.enforceCostLimit ?? true;
+      const slot = options?.operator
+        ? enforceDepthLimit
+          ? undefined
+          : "operatorValidationErrors"
+        : enforceDepthLimit
+          ? "validationErrors"
+          : undefined;
       let costRejected = false;
       const entry = getCacheEntry(query);
       // Unparseable queries aren't cached; let parse surface the syntax error
       const document = entry?.document ?? parse(query);
 
-      let validationErrors = enforceDepthLimit ? entry?.validationErrors : undefined;
+      let validationErrors = slot ? entry?.[slot] : undefined;
       if (!validationErrors) {
         const maxDepth = enforceDepthLimit ? env.maxQueryDepth : 0;
-        const rules =
-          maxDepth > 0 ? [...validationRules, depthLimitRule(maxDepth)] : validationRules;
+        const baseRules = options?.operator ? operatorValidationRules : validationRules;
+        const rules = maxDepth > 0 ? [...baseRules, depthLimitRule(maxDepth)] : baseRules;
 
         validationErrors = validate(entities.schema, document, rules);
-        if (entry && enforceDepthLimit) entry.validationErrors = validationErrors;
+        if (entry && slot) entry[slot] = validationErrors;
       }
 
       // Outside the block above, and never cached: the estimate depends on the
@@ -505,7 +550,15 @@ export const handleGraphQLRequestFactory = (
       // Server, QUERY_TIMEOUT_MS on MySQL, which has no pool-level route — so
       // an ordinary caller query is bounded without the factory resolving
       // anything.
-      options?: { enforcePageLimits?: boolean; timeoutMs?: number; operationName?: string },
+      //
+      // `readsClaims` reads an operator document's `"$session.<path>"` literals as
+      // the session's claims; `operatorQuery` sets it.
+      options?: {
+        enforcePageLimits?: boolean;
+        timeoutMs?: number;
+        operationName?: string;
+        readsClaims?: boolean;
+      },
       // oxlint-disable-next-line typescript/no-explicit-any
     ): Promise<{ data: any }> => {
       const log = logFor(session?.role);
@@ -584,6 +637,7 @@ export const handleGraphQLRequestFactory = (
             resolveOperationSelections(operation, queryAnalysis.fragments, variables, entities),
             variables,
             session,
+            options?.readsClaims,
           );
 
           const metaData = operation.meta ? await answerMetaFields(operation.meta, variables) : {};
@@ -823,7 +877,8 @@ export const handleGraphQLRequestFactory = (
   /**
    * `handler` for operator-authored queries — REST operations, cron jobs, and
    * the `gqlQuery` handed to operation hooks and handlers. Their text comes from
-   * configuration, never from a caller, so page limits do not apply.
+   * configuration, never from a caller, so page limits do not apply, and a
+   * `"$session.<path>"` literal reads the session's claim.
    */
   const operatorQuery = (
     query: Parameters<typeof gql.handler>[0],
@@ -831,9 +886,33 @@ export const handleGraphQLRequestFactory = (
     req?: Parameters<typeof gql.handler>[2],
     session?: Parameters<typeof gql.handler>[3],
     timeoutMs?: number,
-  ) => gql.handler(query, variables, req, session, { enforcePageLimits: false, timeoutMs });
+  ) =>
+    gql.handler(query, variables, req, session, {
+      enforcePageLimits: false,
+      timeoutMs,
+      readsClaims: true,
+    });
 
-  return { ...gql, operatorQuery };
+  /**
+   * The `gqlQuery` handed to handlers, `init` and cron jobs: an operator query
+   * that never has a session, so a claim it names could never be read.
+   */
+  const sessionlessQuery = async (
+    query: string,
+    variables?: Record<string, unknown>,
+    req?: BunRequest,
+  ) => {
+    const literal = sessionLiteralOf(query);
+    if (literal) {
+      throw new Error(
+        `gqlQuery runs without a session, so it cannot read ${literal}: read the caller's claims with caller.gqlQuery`,
+      );
+    }
+
+    return operatorQuery(query, variables, req);
+  };
+
+  return { ...gql, operatorQuery, sessionlessQuery };
 };
 
 export type HandleGraphQLRequest = ReturnType<typeof handleGraphQLRequestFactory>;

@@ -149,10 +149,13 @@ describe("storesInUse", () => {
     ).toEqual(["shared"]);
   });
 
-  it("skips a cached operation that has no REST route, which gets no store", () => {
-    const operations = { list: { query: "{ ping }", cache: { ttl: 1_000 } } };
+  // tRPC caches it too, in the same chain.
+  it("lists the stores of a cached operation without a REST route", () => {
+    const operations = {
+      list: { query: "{ ping }", trpc: {}, cache: { ttl: 1_000, stores: ["tokens"] } },
+    };
 
-    expect(storesInUse(configuration(operations), undefined, undefined)).toEqual([]);
+    expect(storesInUse(configuration(operations), undefined, undefined)).toEqual(["tokens"]);
   });
 
   it("lists an operation's own stores", () => {

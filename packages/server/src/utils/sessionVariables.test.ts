@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 import type { SessionContext } from "./sessionVariables";
 
-import { hasSessionVariables, replaceSessionVariables } from "./sessionVariables";
+import { claimsDigestOf, hasSessionVariables, replaceSessionVariables } from "./sessionVariables";
 
 describe("Session Variable Replacement", () => {
   describe("replaceSessionVariables", () => {
@@ -387,5 +387,28 @@ describe("Session Variable Replacement", () => {
         status: { eq: "approved" },
       });
     });
+  });
+});
+
+describe("claimsDigestOf", () => {
+  const session = { sub: "ana", role: "member", claims: { org_id: 1, teams: ["red"] } };
+
+  test("is one digest for two tokens of one claim set, in any key order", () => {
+    expect(claimsDigestOf({ ...session, jti: "a", iat: 1, nbf: 1, exp: 61 })).toBe(
+      claimsDigestOf({
+        claims: { teams: ["red"], org_id: 1 },
+        role: "member",
+        sub: "ana",
+        jti: "b",
+        iat: 2,
+        exp: 62,
+      }),
+    );
+  });
+
+  test("differs when a claim does", () => {
+    expect(claimsDigestOf(session)).not.toBe(
+      claimsDigestOf({ ...session, claims: { org_id: 2, teams: ["red"] } }),
+    );
   });
 });

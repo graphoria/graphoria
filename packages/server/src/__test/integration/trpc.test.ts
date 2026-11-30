@@ -34,16 +34,19 @@ const operations = {
     input: z.object({ minId: z.number().default(1) }),
     output: z.object({ tags: z.array(z.object({ id: z.number() })) }),
     rest: { path: "/tags" },
+    trpc: {},
   }),
   addTag: operation({
     input: z.object({ name: z.string() }),
     output: z.object({ name: z.string() }),
     rest: { path: "/tags", method: "POST" },
+    trpc: {},
     handler: async (_options, { name }) => ({ name }),
   }),
   adminOnly: operation({
     output: z.string(),
     rest: { path: "/admin-only" },
+    trpc: {},
     handler: async () => "for the superadmin role",
   }),
 };

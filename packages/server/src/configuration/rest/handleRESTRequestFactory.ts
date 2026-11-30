@@ -3,6 +3,11 @@ import { match } from "path-to-regexp";
 import type { BunRequest } from "bun";
 import type { MatchFunction } from "path-to-regexp";
 import type { SchemaEntities } from "../../configuration/getSchemas";
+import type {
+  OperationCaller,
+  OperationHandlerOptions,
+  OperationOptions,
+} from "../../config/types/operation";
 import type { RemoteRESTResolved, RemoteRESTRoute } from "../../remoteREST/types";
 import type { Auth } from "../../types/configuration";
 import type { SessionContext } from "../../utils/sessionVariables";
@@ -17,6 +22,7 @@ import type { CacheStore } from "../../singletons/cache";
 import { databasesConnections, repositoryMap } from "../../singletons/databases";
 import { queueManager } from "../../singletons/queues";
 import { S200, S200Serialized, S304, S401, S404 } from "../../utils/responses";
+import { claimsDigestOf } from "../../utils/sessionVariables";
 import { buildApiRoutes } from "../rest";
 import { parseStringParams } from "./parseStringParams";
 import { logger } from "../../logging";
@@ -30,11 +36,16 @@ type RemoteRouteEntry = {
 
 // The ETag of a serialized body, derived from the exact stored text.
 const etagFor = (text: string): string => `"${Bun.hash(text).toString(36)}"`;
+
+/** The request behind a handler's call, on whichever surface. */
+export type CallerContext = { session: SessionContext | undefined; req: BunRequest | undefined };
+
 export const handleRESTRequestFactory = (
   entities: SchemaEntities,
   gql: HandleGraphQLRequest,
   auth: Auth | null = null,
   gqlSuperadminHandler: HandleGraphQLRequest | null = null,
+  role = "",
 ) => {
   const { operationsEnhanced } = buildApiRoutes(entities, gql, auth, gqlSuperadminHandler);
 
@@ -49,7 +60,10 @@ export const handleRESTRequestFactory = (
   const staticCacheKeys = new Map<(typeof routes)[number], string>();
   const dynamicRoutes: (typeof routes)[number][] = [];
   for (const route of routes) {
-    const path = route.rest!.path;
+    // An operation without a REST route is served on its other surfaces only.
+    if (!route.rest) continue;
+
+    const path = route.rest.path;
     if (/^[/a-zA-Z0-9_-]+$/.test(path)) {
       const key = `${route.rest!.method}:${path}`;
       if (!staticRoutes.has(key)) {
@@ -79,13 +93,42 @@ export const handleRESTRequestFactory = (
 
   const routesInitDataPromises: Record<string, unknown> = {};
 
-  // Built per call: the singletons are read when a hook or a handler runs.
-  const handlerOptions = () => ({
-    gqlQuery: gqlSuperadminHandler?.operatorQuery ?? gql.operatorQuery,
-    databases: databasesConnections,
-    queues: queueManager,
-    repository: repositoryMap,
+  const callerOf = ({ session, req }: CallerContext): OperationCaller => ({
+    role,
+    session,
+    gqlQuery: async (query, params = {}) => {
+      // An operator document's rules, with no depth or cost limit, against this role's schema.
+      const { hasErrors, validationErrors } = gql.hasErrors(query, {
+        enforceDepthLimit: false,
+        enforceCostLimit: false,
+        operator: true,
+        variables: params,
+      });
+      if (hasErrors) {
+        return {
+          data: null,
+          errors: validationErrors.map(({ message, locations }) => ({ message, locations })),
+        };
+      }
+
+      return gql.operatorQuery(query, params, req, session);
+    },
   });
+
+  // Built per call: the singletons are read when a hook or a handler runs. A
+  // handler gets its caller too; `init`, which runs once per role, gets none.
+  function handlerOptions(): OperationOptions;
+  function handlerOptions(caller: CallerContext): OperationHandlerOptions;
+  function handlerOptions(caller?: CallerContext): OperationOptions | OperationHandlerOptions {
+    const options = {
+      gqlQuery: gqlSuperadminHandler?.sessionlessQuery ?? gql.sessionlessQuery,
+      databases: databasesConnections,
+      queues: queueManager,
+      repository: repositoryMap,
+    };
+
+    return caller ? { ...options, caller: callerOf(caller) } : options;
+  }
 
   // For another surface: the memo the REST handler below fills inline, where a
   // call would cost every request an extra await. `init` runs on a route's first
@@ -142,7 +185,7 @@ export const handleRESTRequestFactory = (
       const route =
         staticRoute ??
         dynamicRoutes.find((a) => {
-          const pathFound = a.testPath(pathname);
+          const pathFound = a.testPath!(pathname);
 
           if (pathFound && a.rest!.method === method) {
             pathParameters = pathFound.params as Record<string, string>;
@@ -194,10 +237,12 @@ export const handleRESTRequestFactory = (
 
       let bodyVariables: Record<string, unknown> | undefined;
 
-      if (req.method === "POST") {
+      // Read on every method but GET, only where a schema parses it: boot
+      // refuses `rest.body` on a GET route.
+      if (route.rest!.body) {
         const body = req.body ? await req.json() : {};
 
-        bodyVariables = route.rest!.body?.parse(body) as Record<string, unknown> | undefined;
+        bodyVariables = route.rest!.body.parse(body) as Record<string, unknown>;
       }
 
       // Prepare all variables for the request
@@ -353,7 +398,7 @@ export const handleRESTRequestFactory = (
       // Check if this route uses a custom handler
       if (route.handler) {
         try {
-          const result = await route.handler(handlerOptions(), variables);
+          const result = await route.handler(handlerOptions({ session, req }), variables);
 
           // Apply afterRequest hook if present
           const finalResult = route.hooks?.afterRequest
@@ -404,6 +449,8 @@ export const handleRESTRequestFactory = (
                 )},"variables":${JSON.stringify(variables)}`;
                 if (session?.sub !== undefined) key += `,"sub":${JSON.stringify(session.sub)}`;
                 if (session?.role !== undefined) key += `,"role":${JSON.stringify(session.role)}`;
+                // A role filter may read any claim, not only the sub and the role.
+                if (session) key += `,"claims":${JSON.stringify(claimsDigestOf(session))}`;
                 return key + "}";
               })();
 
