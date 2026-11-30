@@ -25,8 +25,9 @@ change with it.
 | Query cost        | `MAX_QUERY_COST`                              | `0`            | **off** | none — one global budget                                      |
 
 **Operator-authored queries are exempt from depth, page size and cost.** Operations, over REST, tRPC
-or GraphQL, cron jobs and the query function handed to operation hooks take their text from the
-configuration, never from a caller, so a limit there could only reject the operator's own intent.
+or GraphQL, cron jobs, the query function handed to operation hooks and a handler's
+`caller.gqlQuery` take their text from the configuration, never from a caller, so a limit there
+could only reject the operator's own intent.
 The statement timeout is not exempted — it protects the database from a slow query whoever wrote it.
 
 ## Two of the five ship off

@@ -2,7 +2,7 @@
 
 > **See also:** [Configuration](./CONFIGURATION.md) | [Permissions](./PERMISSIONS.md)
 
-Operations are the way you extend Graphoria with custom endpoints. They sit on top of the auto-generated CRUD API: you write a Zod-validated input schema, choose between a declarative GraphQL query or a custom TypeScript handler, and Graphoria registers the endpoint as an OpenAPI-described REST route and, unless that route is a `GET`, as a GraphQL mutation.
+Operations are the way you extend Graphoria with custom endpoints. They sit on top of the auto-generated CRUD API: you write a Zod-validated input schema, choose between a declarative GraphQL query or a custom TypeScript handler, and Graphoria serves the operation on each surface it declares: an OpenAPI-described REST route (`rest`), a GraphQL mutation (`graphql`) and a tRPC procedure (`trpc`).
 
 This guide walks through the lifecycle of an operation from declaration to invocation, with examples for the common patterns.
 
@@ -13,7 +13,7 @@ Every operation is one of two types — they share the same surrounding shape bu
 - **Query operations** declare a GraphQL `query` string. Graphoria runs it (with input validation, RBAC, hooks, and, over REST and tRPC, caching) on each call.
 - **Handler operations** declare an async `handler` function. You write the logic in TypeScript and have full access to the database, the queue manager (to publish), and your typed repositories.
 
-Both types accept the same surrounding fields: `description`, `input`, `output`, `hooks`, `rest`, `graphql`; query operations also accept `cache` (a handler's response is never cached, so `cache` on one fails at boot). The difference is whether you supply `query` or `handler`. `input` must be a Zod object schema (`z.object(...)`, refined or not); any other schema fails at startup. With auth on, `login`, `logout`, `refresh` and `me` are the auth routes' keys, so an operation keyed like one fails the boot, and so does an operation on an auth route's method and path (`POST /auth/login`, `POST /auth/logout`, `POST /auth/refresh`, `GET /auth/me`).
+Both types accept the same surrounding fields: `type`, `description`, `input`, `output`, `hooks`, `rest`, `graphql`, `trpc`, at least one of the last three (see [Surfaces](#surfaces)); query operations also accept `cache` (a handler's response is never cached, so `cache` on one fails at boot). The difference is whether you supply `query` or `handler`. `input` must be a Zod object schema (`z.object(...)`, refined or not); any other schema fails at startup. With auth on, `login`, `logout`, `refresh` and `me` are the auth routes' keys, so an operation keyed like one fails the boot, and so does an operation on an auth route's method and path (`POST /auth/login`, `POST /auth/logout`, `POST /auth/refresh`, `GET /auth/me`).
 
 ## Query operations
 
@@ -61,6 +61,7 @@ export default (({ z, operation }) => ({
         pathParams: z.object({ customerId: z.string().uuid() }),
         queryParams: z.object({ limit: z.coerce.number().int().min(1).max(100).default(20) }),
       },
+      trpc: {},
       cache: { ttl: 30000, max: 1000 },
     }),
   },
@@ -70,7 +71,8 @@ export default (({ z, operation }) => ({
 When this operation is registered:
 
 - A REST route `GET /rest/customers/:customerId/orders` is exposed. `rest.pathParams` and `rest.queryParams` parse the path parameter and the `?limit=` query string into the query's variables.
-- No GraphQL field: a `GET` operation is REST-only (see [REST and GraphQL exposure](#rest-and-graphql-exposure)).
+- With `TRPC_ENABLED`, a tRPC query procedure, `getOrdersByCustomer`, takes the same `input`.
+- No GraphQL field: it declares no `graphql`, which serves mutations only (see [Surfaces](#surfaces)).
 - The result is cached for 30 seconds, with up to 1000 distinct cache entries (LRU eviction; in-process store, see [Caching](#caching)).
 - The `output` schema is reflected into the OpenAPI spec at `/openapi.json` so SDK generators and API clients see the response shape.
 
@@ -93,6 +95,7 @@ operations: {
     output: z.object({
       total: z.number(),
     }),
+    graphql: {},
     handler: async ({ gqlQuery, queues }, input) => {
       const { data } = await gqlQuery<{ products: { id: string; price: number }[] }>(
         `
@@ -135,9 +138,13 @@ The handler signature is:
 
 ```typescript
 type OperationHandler<TInput, TOutput, TRepository> = (
-  options: OperationOptions<TRepository>,
+  options: OperationHandlerOptions<TRepository>,
   input: TInput,
 ) => TOutput | Promise<TOutput>;
+
+type OperationHandlerOptions<TRepository> = OperationOptions<TRepository> & {
+  caller: OperationCaller;
+};
 
 type OperationOptions<TRepository> = {
   gqlQuery: <TReturn>(
@@ -148,9 +155,34 @@ type OperationOptions<TRepository> = {
   queues: QueueManager; // sendMessage(publisher, message, key?) — see Queues
   repository: TRepository;
 };
+
+type OperationCaller = {
+  role: string; // the role whose schema serves the call
+  session: SessionContext | undefined; // the token's claims, or the admin secret's
+  gqlQuery: <TReturn>(
+    query: string,
+    params?: Record<string, unknown>,
+  ) => Promise<{ data: TReturn | null; errors?: unknown[] }>;
+};
 ```
 
-`gqlQuery` runs queries through the same handler that serves `/graphql`, as the superadmin role, whichever surface called the operation (REST, tRPC or GraphQL), and in cron jobs: it bypasses RBAC, row filters included. A handler is not told who called it, so serve per-caller data with a query operation, whose `query` runs as the caller.
+`gqlQuery` runs queries through the same handler that serves `/graphql`, as the superadmin role, whichever surface called the operation (REST, tRPC or GraphQL), and in cron jobs: it bypasses RBAC, row filters included. It runs without a session, so a document holding `"$session.<claim>"` throws, naming it.
+
+`caller` is who called the handler: `caller.role` is the role whose schema serves the call, and `caller.session` the session REST, tRPC or GraphQL resolved, `undefined` when no caller is behind the call (a cron job's document, or a `gqlQuery` one, that reaches the operation's GraphQL field). `caller.gqlQuery` runs a document as the caller: it validates the document against the caller's role's schema, without the depth and cost limits, answers `{ data: null, errors }` for one that does not validate, the errors as `/graphql` lists them, and otherwise runs it with the caller's row filters and [claims](#claims-in-an-operations-query). Hooks, cron jobs and queue callbacks get no `caller`.
+
+```typescript
+addBook: operation({
+  type: "mutation",
+  input: z.object({ title: z.string() }),
+  graphql: {},
+  handler: async ({ caller, repository }, input) => {
+    const { data } = await caller.gqlQuery<{ main_shelves: { id: number }[] }>(
+      "query { main_shelves { id } }", // as the caller: their row filter applies
+    );
+    return repository.main.books.add({ ...input, shelfId: data?.main_shelves[0]?.id });
+  },
+}),
+```
 
 ### Typed repositories
 
@@ -197,33 +229,39 @@ export default (({ operation, z }) => ({
 
 The handler sees `repository` typed as `{ main: Repo }` — access each database's repository by name (`repository.main`), so refactors stay type-safe.
 
-## REST and GraphQL exposure
+## Surfaces
 
-An operation with a `rest` route is served there. Unless that route is a `GET`, the operation is also a GraphQL mutation, `<name>(input: <name>Input!)`, its argument typed by `input` (`<name>` is `graphql.name` when set). A `GET` operation is REST-only, and so is one without `rest`, whose method defaults to `GET`: it has no route at all, so give every operation a `rest` route. Tweak with `graphql` and `rest`:
+An operation is served where it declares a surface, and an operation that declares none fails the boot:
+
+- `rest: { path }`: a REST route under `/rest`, described in `/openapi.json`.
+- `graphql: {}`: a GraphQL mutation, `<name>(input: <name>Input!)`, its argument typed by `input` (`<name>` is `graphql.name` when set). Only a mutation declares `graphql`: on a query operation it fails the boot.
+- `trpc: {}`: with `TRPC_ENABLED`, a tRPC procedure under `/trpc/*`, a query or a mutation as the operation is. See [tRPC](./TRPC.md).
+
+`type`, `"query"` or `"mutation"`, says what the operation does, and every surface reads it. Left out, it comes from `rest.method`: none or `GET` is a query, any other method a mutation, so an operation written for 0.7 keeps its kind. Without `rest`, a `query` operation is a query, and a handler declares its `type`, which no method implies. `rest.method` left out follows the type, `GET` for a query and `POST` for a mutation; a query may also be `POST`, and a mutation `PUT`, `PATCH` or `DELETE`. The boot refuses what cannot hold: a mutation on `GET`, a query on `PUT`, `PATCH` or `DELETE`, a query operation whose `query` is a GraphQL mutation (declare `type: "mutation"`), and `cache` on a mutation (a cached query served over `POST` declares `type: "query"`).
 
 ```typescript
 operation({
   /* … */
-  graphql: { enabled: true, name: "quoteBasketMutation" },
+  type: "mutation",
+  graphql: { name: "quoteBasketMutation" },
   rest: {
-    path: "/quotes",
-    method: "POST",
+    path: "/quotes", // POST, a mutation's method
     pathParams: z.object({/* schema for path params */}),
     queryParams: z.object({ source: z.string() }),
     body: z.object({/* schema for the JSON body */}),
   },
+  trpc: {},
 });
 ```
 
-- `graphql.enabled: false` keeps the operation REST-only — useful for endpoints that need REST semantics (file uploads, webhooks) but don't belong in the GraphQL schema.
-- `rest.method` defaults to `GET`. Operations that mutate state should use `POST`/`PUT`/`PATCH` so the OpenAPI spec is honest about their effects.
-- `rest.pathParams` / `queryParams` / `body` are where a REST call takes its input: each source is parsed by its schema, and a source without one is ignored. `input` types the GraphQL mutation's argument, a nested object or a list of them as an input type of its own (`<name>Input<key>`), and parses what a GraphQL call sends: defaults are applied and refinements enforced, and a value it rejects answers `Invalid input for "<name>": <path>: <message>` (`input` as the path of a refinement of the whole object). REST does not read it.
+- An operation without `rest` has no REST route and no `/openapi.json` path: one that declares only `graphql`, or only `trpc`, is served there alone. One with only `rest` stays off GraphQL and tRPC, as endpoints that need REST semantics (file uploads, webhooks) may. When every surface an operation declares is turned off (`REST_ENABLED`, `GRAPHQL_ENABLED` or `TRPC_ENABLED` set to `false`), the boot warns, naming it: no endpoint serves it.
+- `rest.pathParams` / `queryParams` / `body` are where a REST call takes its input: each source is parsed by its schema, and a source without one is ignored. Every method but `GET` reads the body, and only when `rest.body` parses it: without `rest.body` no body is read, and `rest.body` on a `GET` route fails the boot. `input` types the GraphQL mutation's argument, a nested object or a list of them as an input type of its own (`<name>Input<key>`), and parses what a GraphQL call sends: defaults are applied and refinements enforced, and a value it rejects answers `Invalid input for "<name>": <path>: <message>` (`input` as the path of a refinement of the whole object). REST does not read it.
 - Over GraphQL, a field declared `.optional()` takes no value, not `null`, though the SDL types it nullable: `input` refuses `null` there, as REST and tRPC do, so declare the field `.nullish()` to accept it. A field without fixed properties (`z.record(...)`, `z.object({})`, a union of objects) stays `String`, which its schema refuses, so no GraphQL call can send it: call such an operation over REST or tRPC.
 - `output` types the mutation's result: an object schema gives `<name>Output!`, a nullable object (`.nullable()`) a nullable `<name>Output`, and any other output, or none, `Boolean!`. A `Boolean!` field answers the operation's result when it is a boolean and `true` otherwise, so a query operation's data comes back only through an object `output`. A nullable field inside `output` or `input` is a nullable field of its own type. A handler's REST answer is the JSON of what it returns, `null` included; a handler that returns nothing answers an empty body. `/openapi.json` describes that answer with the `output` schema as is, without the `data` envelope a query operation's answer has.
-- Over GraphQL, the operation gets the values the caller sent, as graphql-js reads them from the request's document and variables: a string such as `"$5 off"` or `"$session.sub"` arrives as typed. A query operation runs its `query` with those values, or what its `beforeRequest` returns, as its variables, as the caller, as on REST: the caller's row filters apply, and a role granted the operation but not what its `query` reads gets `You are not authorized`.
+- Over GraphQL, the operation gets the values the caller sent, as graphql-js reads them from the request's document and variables: a string such as `"$5 off"` or `"$session.sub"` in a caller's document arrives as typed. A query operation runs its `query` with those values, or what its `beforeRequest` returns, as its variables, as the caller, as on REST: the caller's row filters apply, and a role granted the operation but not what its `query` reads gets `You are not authorized`.
 - Path and query values arrive as strings: declare a number `z.coerce.number()`. A parameter declared `z.boolean()` is converted before validation, accepting `true`/`1`/`yes`/`on`/`y`/`enabled` and `false`/`0`/`no`/`off`/`n`/`disabled` (case-insensitive); any other value fails validation. Declaring it `z.boolean()` rather than `z.stringbool()` is also what makes the OpenAPI spec describe it as a boolean, so the docs render a true/false picker instead of a free-text box.
 
-With `TRPC_ENABLED`, every operation with a `rest` route is also a tRPC procedure under `/trpc/*`: a query when `rest.method` is `GET`, a mutation otherwise. A procedure takes its arguments from `input` alone and never reads `rest.pathParams`, `queryParams` or `body`, so give `input` to an operation a tRPC client calls with arguments. See [tRPC](./TRPC.md).
+A tRPC procedure takes its arguments from `input` alone and never reads `rest.pathParams`, `queryParams` or `body`, so give `input` to an operation a tRPC client calls with arguments. See [tRPC](./TRPC.md).
 
 ### Upgrading from 0.7
 
@@ -399,6 +437,24 @@ permissions: {
 
 A role missing the operation name from its `operations` list will not see the operation in the GraphQL schema or the REST route table — the REST endpoint returns 404 to that role rather than leaking its existence.
 
+### Claims in an operation's query
+
+`"$session.<claim>"` in an operation's own `query` reads the caller's claim, as a role filter does (see [Session variables](./PERMISSIONS.md)), and so does one in a `caller.gqlQuery` document. It is read in a scalar argument of a field, a list's element and an input object's field included, and bound as a parameter of the claim's own type: a number for an `Int` column. Give a claim the column's type, as a role filter needs too: a number claim compared with a text column fails the call on PostgreSQL and SQL Server, while MySQL converts the text to a number.
+
+```typescript
+orgBooks: operation({
+  query: `query { main_books(where: { org_id: { eq: "$session.claims.org_id" } }) { id title } }`,
+  rest: { path: "/org-books" },
+}),
+```
+
+- A list claim binds one value per element as the operand of `in` or `between`, and an empty one under `in` matches no row; a list or an object claim anywhere else fails the call.
+- A field whose arguments GraphQL reads (an operation, a stored procedure, a queue publisher) gets the claim coerced by the argument's type, and a claim that type refuses fails the call.
+- Where no claim is read, the boot fails, naming the position: an enum position (an `orderBy` direction), a directive's argument, a variable's default value and a remote-schema field's argument, which goes upstream as text.
+- A caller without the claim fails the call with `Session variable $session.<claim> not found`: an anonymous caller, a caller whose token lacks that claim, a call that has no caller. REST answers it `400` (`401` on a cached query), tRPC `500` with the error logged, GraphQL with the error.
+- The `gqlQuery` handed to handlers, `init` and `onTick`, and a cron job's own `query`, run without a session: a `"$session."` string in their documents throws when called, or fails the boot for a cron job. Read the caller's claims with `caller.gqlQuery`.
+- A caller's own document, sent to `/graphql`, MCP or the agent, keeps the text as typed.
+
 ## Calling operations
 
 GraphQL:
@@ -411,7 +467,7 @@ mutation {
 }
 ```
 
-The call takes the operation's `input`, parsed by its schema; a value it rejects answers `Invalid input for "quoteBasket": …`. `getOrdersByCustomer` is a `GET` operation, so it has no GraphQL field: call it over REST or tRPC.
+The call takes the operation's `input`, parsed by its schema; a value it rejects answers `Invalid input for "quoteBasket": …`. `getOrdersByCustomer` declares no `graphql`, so it has no GraphQL field: call it over REST or tRPC.
 
 REST:
 

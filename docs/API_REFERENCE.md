@@ -215,15 +215,17 @@ Import: `import { operation, cron, queue, z, virtualColumnExpression, ... } from
 Define a typed operation (query-based or handler-based). See [CONFIGURATION.md](./CONFIGURATION.md#operations).
 
 ```typescript
-// Query-based
+// Query-based: a query by type, served over REST
 operation({ query: "...", rest: { path: "/..." } })
 
-// Handler-based
-operation({ handler: async (options, input) => { ... }, input: z.object({...}) })
+// Handler-based: a mutation, served over GraphQL and tRPC
+operation({ type: "mutation", handler: async (options, input) => { ... }, input: z.object({...}), graphql: {}, trpc: {} })
 
 // With typed repository (generic is the DB-keyed map; access repository[dbName])
-operation.typed<{ main: MyRepo }>()({ handler: async (options, input) => { ... }, input: z.object({...}) })
+operation.typed<{ main: MyRepo }>()({ type: "mutation", handler: async (options, input) => { ... }, input: z.object({...}), rest: { path: "/..." } })
 ```
+
+An operation is served on the surfaces it declares, `rest`, `graphql` and `trpc`, and declares at least one. `type` is `"query"` or `"mutation"`, from `rest.method` when left out; a handler without `rest` declares it. See [Surfaces](./OPERATIONS.md#surfaces).
 
 #### `cron(config)`
 
@@ -264,14 +266,16 @@ Re-exported Zod library for convenience.
 | `ConfigurationInput`          | Full configuration shape                                                                                          |
 | `OperationFn`                 | Type for the `operation()` helper (`typeof operation`: 2 overloads + `.typed`)                                    |
 | `TypedOperation`              | Union of `QueryOperation` and `HandlerOperation`                                                                  |
-| `OperationHandler`            | `(options, input) => output` handler function type                                                                |
-| `OperationOptions`            | `{ gqlQuery, databases, queues, repository }` passed to handlers                                                  |
+| `OperationHandler`            | `(options, input) => output` handler function type, `options` an `OperationHandlerOptions`                        |
+| `OperationOptions`            | `{ gqlQuery, databases, queues, repository }` passed to hooks                                                     |
+| `OperationHandlerOptions`     | `OperationOptions` and `caller`, passed to handlers                                                               |
+| `OperationCaller`             | `{ role, session, gqlQuery }`: who called a handler, and a `gqlQuery` that runs as it                             |
 | `DefaultInput`                | `Record<string, unknown>` — default input type when no schema provided                                            |
-| `BaseOperation`               | Shared fields: description, input, output, hooks, rest, graphql, cache                                            |
+| `BaseOperation`               | Shared fields: type, description, input, output, hooks, rest, graphql, trpc, cache                                |
 | `QueryOperation`              | Operation with `query` field                                                                                      |
 | `HandlerOperation`            | Operation with `handler` field                                                                                    |
 | `OperationRestConfig`         | REST exposure config: path, method, pathParams, queryParams, body                                                 |
-| `OperationGraphQLConfig`      | GraphQL exposure config: enabled, name                                                                            |
+| `OperationGraphQLConfig`      | GraphQL exposure config: name                                                                                     |
 | `OperationCacheConfig`        | LRU cache config: max, ttl, maxSize, etc.                                                                         |
 | `OperationInitHook`           | `(options) => initData` hook type                                                                                 |
 | `OperationBeforeRequestHook`  | `(context, initData) => variables` hook type                                                                      |
@@ -336,12 +340,12 @@ Re-exported Zod library for convenience.
 type InferOperationInput<T>    // Extract TInput from a TypedOperation
 type InferOperationOutput<T>   // Extract TOutput from a TypedOperation
 type InferOperationInitData<T> // Extract TInitData from a TypedOperation
-type OperationTypes<TMethod, TInput, TOutput> // What a typed client reads from an operation
+type OperationTypes<TType, TInput, TOutput, TTrpc> // What a typed client reads from an operation
 ```
 
 `InferOperationOutput` stays `unknown` for a plain-string operation: the generated types reach the tRPC router only.
 
-`OperationTypes` is the type-only `__operationTypes` property on what `operation()` and `operation.typed()` return: the operation's `rest.method`, the input a caller sends and the output it gets. Nothing sets it at runtime, and setting it in a configuration fails validation. `TRPCRouterOf` (below) reads it.
+`OperationTypes` is the type-only `__operationTypes` property on what `operation()` and `operation.typed()` return: the operation's kind (its `type`, else what its `rest.method` implies, else `query`), the input a caller sends, the output it gets, and whether it declares `trpc`. Nothing sets it at runtime, and setting it in a configuration fails validation. `TRPCRouterOf` (below) reads it.
 
 #### Cron Types
 
@@ -379,7 +383,7 @@ type TRPCRouterOf<TConfig> // The tRPC router type of a configuration function o
 interface GraphoriaGeneratedOperationOutputs // Global: the output types graphoria codegen writes, by operation name
 ```
 
-`createTRPCClient<TRPCRouterOf<typeof config>>(…)` types a client from `graphoria.ts`: one procedure per operation made with `operation()` or `operation.typed()`, a query when its `rest.method` is `GET` and a mutation otherwise. A plain-string operation's output comes from `graphoria codegen` (see [Codegen](./CODEGEN.md)). Keep the configuration's literal types with `satisfies ConfigurationFn`.
+`createTRPCClient<TRPCRouterOf<typeof config>>(…)` types a client from `graphoria.ts`: one procedure per operation made with `operation()` or `operation.typed()` that declares `trpc`, a query or a mutation by its `type` (left out, `rest.method` decides: none or `GET` is a query). A plain-string operation's output comes from `graphoria codegen` (see [Codegen](./CODEGEN.md)). Keep the configuration's literal types with `satisfies ConfigurationFn`.
 
 ---
 

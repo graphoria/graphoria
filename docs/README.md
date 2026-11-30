@@ -26,7 +26,7 @@ Reference guides for configuring and running Graphoria. New here? Start with the
 | Guide                                   | Description                                                        |
 | --------------------------------------- | ------------------------------------------------------------------ |
 | [Operations](./OPERATIONS.md)           | Custom query and handler operations, hooks, caching                |
-| [tRPC](./TRPC.md)                       | Operations as typed tRPC procedures, typed from `graphoria.ts`     |
+| [tRPC](./TRPC.md)                       | Operations that declare `trpc`, as typed tRPC procedures           |
 | [GraphQL Directives](./DIRECTIVES.md)   | Built-in data-transformation and `@when` control-flow directives   |
 | [Virtual Columns](./VIRTUAL_COLUMNS.md) | Computed columns powered by SQL expressions or functions           |
 | [Performance](./PERFORMANCE.md)         | Query strategy, caching behaviour, measured numbers and the gate   |

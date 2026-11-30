@@ -140,7 +140,7 @@ type CronTickCallback<TVariables = Record<string, unknown>> = (
 ) => Promise<void> | void;
 ```
 
-`options` is the same handle that operation handlers receive — `gqlQuery` runs an arbitrary GraphQL query as the superadmin (which means it bypasses RBAC), `queues` is the queue manager (publish with `queues.sendMessage("<queue>_<publisher>", message)`), `databases` exposes raw database clients, and `repository` is the typed repository factory you defined in `databases[].repository`.
+`options` is the same handle that operation hooks receive (a handler also gets its `caller`, which a tick does not have) — `gqlQuery` runs an arbitrary GraphQL query as the superadmin (which means it bypasses RBAC), without a session, so a document holding `"$session.<claim>"` throws, `queues` is the queue manager (publish with `queues.sendMessage("<queue>_<publisher>", message)`), `databases` exposes raw database clients, and `repository` is the typed repository factory you defined in `databases[].repository`.
 
 `context` carries the runtime metadata of the tick:
 
@@ -169,13 +169,15 @@ When `query` is set without `onTick`, Graphoria executes the query as the supera
 }
 ```
 
-The query runs as an operator query, as an operation's own `query` does: the depth, page and cost limits do not apply, so a list read without `limit` returns every row. An operation it calls runs as its GraphQL field does, its hooks and `input` parsing included. Errors are logged unless `catchErrors: false`.
+The query runs as an operator query, as an operation's own `query` does: the depth, page and cost limits do not apply, so a list read without `limit` returns every row. An operation it calls, one that declares `graphql: {}`, runs as its GraphQL field does, its hooks and `input` parsing included, and its handler's `caller.session` is `undefined`. A tick has no session, so a job whose `query` holds a `"$session.<claim>"` string fails the boot, naming the job. Errors are logged unless `catchErrors: false`.
 
 To pass dynamic input, use `onTick` and call `gqlQuery` yourself with the variables map.
 
 ### Upgrading from 0.7
 
 A cron job's `query`, and the `gqlQuery` that `onTick` gets, now run as operator queries, as the docs said: the page limits no longer apply, so a list read without `limit` returns every row, not the first `DEFAULT_PAGE_SIZE` (100), and a `limit` above `MAX_PAGE_SIZE` no longer fails. Set `limit` where a job reads a large table.
+
+A cron job whose `query` holds a `"$session.<claim>"` string now fails the boot, naming the job, and a `"$session."` string in a document passed to `onTick`'s `gqlQuery` throws: 0.7 bound it as text.
 
 ## Patterns and pitfalls
 

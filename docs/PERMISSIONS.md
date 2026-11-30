@@ -158,6 +158,8 @@ Token claims can be used as dynamic filter values: the standard ones as `$sessio
 3. `$session.*` values are replaced with actual claim values
 4. The resolved filter is injected into the SQL `WHERE` clause
 
+An [operation's own `query`](./OPERATIONS.md#claims-in-an-operations-query) reads `"$session.*"` the same way, as the caller's claims, bound by their own type. A caller's own document, sent to `/graphql`, keeps the text as typed.
+
 ### Example
 
 **JWT Payload:**
