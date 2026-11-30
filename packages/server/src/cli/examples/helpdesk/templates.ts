@@ -430,16 +430,20 @@ const operationsConfig = (values: ProjectValues) => {
     }),
     // POST /rest/assign-ticket: an agent hands a ticket to a colleague.
     assignTicket: operation.typed<Repository>()({
+      type: "mutation",
       input: assignTicketInput,
       output: ticket.nullable(),
-      rest: { path: "/assign-ticket", method: "POST", body: assignTicketInput },
+      graphql: {},
+      rest: { path: "/assign-ticket", body: assignTicketInput },
       handler: ({ repository }, { id, assignee }) => repository.main.tickets.assign(id, assignee),
     }),
     // POST /rest/resolve-ticket: an agent closes a ticket.
     resolveTicket: operation.typed<Repository>()({
+      type: "mutation",
       input: resolveTicketInput,
       output: ticket.nullable(),
-      rest: { path: "/resolve-ticket", method: "POST", body: resolveTicketInput },
+      graphql: {},
+      rest: { path: "/resolve-ticket", body: resolveTicketInput },
 ${
   values.rabbitmq
     ? `      handler: async ({ repository, queues }, { id }) => {
@@ -453,9 +457,11 @@ ${
 }    }),
     // POST /rest/add-comment: an agent replies on a ticket.
     addComment: operation.typed<Repository>()({
+      type: "mutation",
       input: addCommentInput,
       output: comment,
-      rest: { path: "/add-comment", method: "POST", body: addCommentInput },
+      graphql: {},
+      rest: { path: "/add-comment", body: addCommentInput },
       handler: ({ repository }, input) => repository.main.comments.add(input),
     }),
   },

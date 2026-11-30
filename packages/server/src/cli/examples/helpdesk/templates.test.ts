@@ -103,6 +103,15 @@ describe("helpdesk operations", () => {
       'operations: ["tickets", "assignTicket", "resolveTicket", "addComment"]',
     );
   });
+
+  it("serves the three agent mutations over GraphQL too", () => {
+    const config = renderProject({ ...BASE, auth: true }, VERSIONS)["graphoria.ts"]!;
+    const count = (text: string) => config.split(text).length - 1;
+
+    expect(count('      type: "mutation",\n')).toBe(3);
+    expect(count("      graphql: {},\n")).toBe(3);
+    expect(config).not.toContain('method: "POST"');
+  });
 });
 
 describe("helpdesk events and jobs", () => {
