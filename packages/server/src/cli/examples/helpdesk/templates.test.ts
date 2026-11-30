@@ -172,6 +172,31 @@ describe("helpdesk frontend", () => {
     expect(app).toContain("_tickets");
   });
 
+  it("leaves ticket refreshes to the table subscription", () => {
+    for (const trpc of [false, true]) {
+      const app = renderProject({ ...BASE, frontend: true, auth: true, trpc }, VERSIONS)[
+        "web/App.tsx"
+      ]!;
+      const action = (start: string, end: string) =>
+        app.slice(app.indexOf(start), app.indexOf(end, app.indexOf(start)));
+
+      // The poller hashes the subscription's selection, so these are the
+      // columns whose change makes it push a fresh list.
+      const subscription = action("subscription TicketEvents", "`);");
+      expect(subscription).toContain("assignee");
+      expect(subscription).toContain("status");
+      expect(subscription).toContain("resolved_at");
+
+      // A fetch in the action would run the list query a second time.
+      expect(action("const assign =", "const resolve =")).not.toContain("reexecute");
+      expect(action("const resolve =", "const comment =")).not.toContain("reexecute");
+      // Comments are not part of the ticket subscription's selection.
+      expect(action("const comment =", "const tickets =")).toContain(
+        'reexecute({ requestPolicy: "network-only" })',
+      );
+    }
+  });
+
   it("hides agent actions without auth", () => {
     const app = renderProject({ ...BASE, frontend: true, auth: false }, VERSIONS)["web/App.tsx"]!;
     expect(app).toContain('role === "agent"');

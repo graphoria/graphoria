@@ -945,29 +945,30 @@ ${auth ? `  const { logout } = useAuth<Role>();\n` : ""}  const [{ data, fetchin
     });
 
   const assign = async (id: number) => {
-    const response = await post("/rest/assign-ticket", { id, assignee });
-    if (response.ok) reexecute({ requestPolicy: "network-only" });
+    // The list refreshes when the table subscription sees the new assignee.
+    await post("/rest/assign-ticket", { id, assignee });
   };
 
 ${
   values.trpc
     ? `  const resolve = async (id: number) => {
+    // The list refreshes when the table subscription sees the new status.
     try {
       await trpc.resolveTicket.mutate({ id });
     } catch {
       return;
     }
-    reexecute({ requestPolicy: "network-only" });
   };`
     : `  const resolve = async (id: number) => {
-    const response = await post("/rest/resolve-ticket", { id });
-    if (response.ok) reexecute({ requestPolicy: "network-only" });
+    // The list refreshes when the table subscription sees the new status.
+    await post("/rest/resolve-ticket", { id });
   };`
 }
 
   const comment = async (ticketId: number) => {
     const response = await post("/rest/add-comment", { ticketId, author, body });
     if (!response.ok) return;
+    // The subscription watches tickets, not their comments.
     reexecute({ requestPolicy: "network-only" });
     setBody("");
   };
