@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import type { InitIO } from "./init";
 import type { InitArgs } from "./initArgs";
-import type { InitAnswers } from "./initTemplates";
+import type { InitAnswers } from "./examples/core";
 import type { Choice } from "./prompt";
 
 import {
@@ -24,7 +24,8 @@ import {
   sampleQuery,
   upCommand,
 } from "./init";
-import { DEFAULT_PORTS } from "./initTemplates";
+import { DEFAULT_EXAMPLE, EXAMPLE_IDS, INIT_EXAMPLES, seedAuthCommand } from "./initExamples";
+import { DEFAULT_PORTS } from "./examples/core";
 import { COLOR_PAINT, PLAIN_PAINT } from "./paint";
 
 const ARGS: InitArgs = { yes: false, install: true, up: false };
@@ -67,11 +68,19 @@ const prompter = (
   return { fallbacks, multi, multiGroups, multiOptions, said, selected, io };
 };
 
+describe("catalog", () => {
+  it("lists books and helpdesk, with books first and default", () => {
+    expect(EXAMPLE_IDS).toEqual(["books", "helpdesk"]);
+    expect(DEFAULT_EXAMPLE).toBe("books");
+  });
+});
+
 describe("collectAnswers", () => {
   it("takes every default on EOF", async () => {
     const io = prompter([]);
     const answers = await collectAnswers(ARGS, io.io);
 
+    expect(answers.example).toBe("books");
     expect(answers.database).toBe("pg");
     expect(answers.dbName).toBe("app");
     expect(answers.dbPassword).toMatch(/^[A-Za-z0-9]{16}$/);
@@ -91,7 +100,7 @@ describe("collectAnswers", () => {
     expect(answers.tracing).toBe(false);
     expect(answers.virtualColumns).toBe(false);
     expect(io.fallbacks).toEqual(["app", answers.dbPassword, "5432"]);
-    expect(io.selected).toEqual(["Database engine"]);
+    expect(io.selected).toEqual(["Example", "Database engine"]);
     expect(io.multi).toEqual(["Select extras"]);
     expect(io.said).toEqual([]);
   });
@@ -106,11 +115,12 @@ describe("collectAnswers", () => {
 
   it("takes the engine from the menu and the rest from the answers", async () => {
     const io = prompter([" shop ", "S3cret.pass", "13306"], {
-      select: [1],
+      select: [0, 1],
       multiSelect: [[2, 4]],
     });
 
     expect(await collectAnswers(ARGS, io.io)).toEqual({
+      example: "books",
       database: "mysql",
       dbName: "shop",
       dbPassword: "S3cret.pass",
@@ -166,7 +176,7 @@ describe("collectAnswers", () => {
   });
 
   it("defaults the port to the engine chosen in the menu", async () => {
-    const io = prompter(["shop", "pw"], { select: [1] });
+    const io = prompter(["shop", "pw"], { select: [0, 1] });
 
     expect((await collectAnswers(ARGS, io.io)).dbPort).toBe(3306);
   });
@@ -178,7 +188,51 @@ describe("collectAnswers", () => {
     expect(answers.database).toBe("mssql");
     expect(answers.dbPort).toBe(1433);
     expect(io.fallbacks).toEqual(["app", answers.dbPassword, "1433"]);
-    expect(io.selected).toEqual([]);
+    expect(io.selected).toEqual(["Example"]);
+  });
+
+  it("skips the example question when --example chose it", async () => {
+    const io = prompter([]);
+    const answers = await collectAnswers({ ...ARGS, example: "books" }, io.io);
+
+    expect(answers.example).toBe("books");
+    expect(io.selected).toEqual(["Database engine"]);
+  });
+
+  it("refuses an --example the catalog does not have", async () => {
+    await expect(collectAnswers({ ...ARGS, example: "books" }, prompter().io, [])).rejects.toThrow(
+      "--example books is not in the catalog",
+    );
+  });
+
+  it("offers only the extras the example supports, with its own defaults", async () => {
+    const example = {
+      ...INIT_EXAMPLES[0],
+      extras: { frontend: { hint: "test frontend", default: true } },
+    };
+    const io = prompter();
+    const answers = await collectAnswers(ARGS, io.io, [example]);
+
+    expect(io.multiOptions[0]).toEqual(["React frontend"]);
+    expect(answers.frontend).toBe(true);
+    expect(answers.auth).toBe(false);
+    expect(answers.rabbitmq).toBe(false);
+  });
+
+  it.each([
+    ["rabbitmq", "rabbitmq"],
+    ["dataTools", "data-tools"],
+    ["rateLimit", "rate-limit"],
+    ["virtualColumns", "virtual-columns"],
+  ] as const)("rejects explicit --%s when the example lacks that extra", async (extra, flag) => {
+    const example = {
+      ...INIT_EXAMPLES[0],
+      extras: { frontend: { hint: "test frontend", default: true } },
+    };
+
+    await expect(
+      collectAnswers({ ...ARGS, [extra]: true }, prompter().io, [example]),
+    ).rejects.toThrow(`books example does not support --${flag}`);
   });
 
   it("skips the name and port questions when --db-name and --db-port answered them", async () => {
@@ -240,7 +294,7 @@ describe("collectAnswers", () => {
       want: { dbPort: 15432 },
     },
   ])("asks again after $what, saying why", async ({ engine, answers, want }) => {
-    const io = prompter([...answers], { select: [engine] });
+    const io = prompter([...answers], { select: [0, engine] });
 
     expect(await collectAnswers(ARGS, io.io)).toMatchObject(want);
     expect(io.fallbacks).toHaveLength(4);
@@ -248,7 +302,7 @@ describe("collectAnswers", () => {
   });
 
   it("takes the default after EOF on a re-ask", async () => {
-    const io = prompter(["My-DB", null], { select: [0] });
+    const io = prompter(["My-DB", null], { select: [0, 0] });
 
     expect((await collectAnswers(ARGS, io.io)).dbName).toBe("app");
   });
@@ -473,6 +527,7 @@ describe("collectAnswers", () => {
     const answers = await collectAnswers({ ...ARGS, database: "sqlite" }, io.io);
 
     expect(answers).toEqual({
+      example: "books",
       database: "sqlite",
       dbName: "app",
       dbPassword: "",
@@ -661,6 +716,7 @@ describe("pickPorts", () => {
 
 describe("portNotes", () => {
   const answers: InitAnswers = {
+    example: "books",
     database: "pg",
     dbName: "app",
     dbPassword: "S3cret.pass",
@@ -738,17 +794,20 @@ describe("sampleQuery", () => {
     ["mssql", "{ dbo_authors { name dbo_books { title } } }"],
     ["sqlite", "{ main_authors { name main_books { title } } }"],
   ] as const)("uses the %s schema's field names", (database, query) => {
-    expect(sampleQuery({ database, dbName: "shop", virtualColumns: false })).toBe(query);
+    expect(sampleQuery({ example: "books", database, dbName: "shop", virtualColumns: false })).toBe(
+      query,
+    );
   });
 
   it("selects each book's computed age with --virtual-columns", () => {
-    expect(sampleQuery({ database: "pg", dbName: "shop", virtualColumns: true })).toBe(
-      "{ public_authors { name public_books { title age } } }",
-    );
+    expect(
+      sampleQuery({ example: "books", database: "pg", dbName: "shop", virtualColumns: true }),
+    ).toBe("{ public_authors { name public_books { title age } } }");
   });
 });
 
 const ANSWERS: InitAnswers = {
+  example: "books",
   database: "pg",
   dbName: "app",
   dbPassword: "S3cret.pass",
@@ -793,46 +852,46 @@ describe("recreateCommand", () => {
         true,
       ),
     ).toBe(
-      "bunx graphoria init --yes --database pg --db-name app --db-port 5432 --frontend --trpc --auth --rate-limit --rabbitmq --cron --virtual-columns --redis --data-tools --ai --mcp --metrics --tracing",
+      "bunx graphoria init --yes --example books --database pg --db-name app --db-port 5432 --frontend --trpc --auth --rate-limit --rabbitmq --cron --virtual-columns --redis --data-tools --ai --mcp --metrics --tracing",
     );
   });
 
   it("leaves out the port SQLite does not have", () => {
     expect(recreateCommand({ ...ANSWERS, database: "sqlite", dbPort: 0 }, true)).toBe(
-      "bunx graphoria init --yes --database sqlite --db-name app --no-frontend --no-auth --no-rabbitmq",
+      "bunx graphoria init --yes --example books --database sqlite --db-name app --no-frontend --no-auth --no-rabbitmq",
     );
   });
 
   it("adds --no-install when the install was skipped", () => {
     expect(recreateCommand(ANSWERS, false)).toBe(
-      "bunx graphoria init --yes --database pg --db-name app --db-port 5432 --no-frontend --no-auth --no-rabbitmq --no-install",
+      "bunx graphoria init --yes --example books --database pg --db-name app --db-port 5432 --no-frontend --no-auth --no-rabbitmq --no-install",
     );
   });
 
   it("adds --up when init ran the project", () => {
     expect(recreateCommand(ANSWERS, true, true)).toBe(
-      "bunx graphoria init --yes --database pg --db-name app --db-port 5432 --no-frontend --no-auth --no-rabbitmq --up",
+      "bunx graphoria init --yes --example books --database pg --db-name app --db-port 5432 --no-frontend --no-auth --no-rabbitmq --up",
     );
     expect(nextSteps(ANSWERS, true, undefined, PLAIN_PAINT, true)).toContain(
-      "bunx graphoria init --yes --database pg --db-name app --db-port 5432 --no-frontend --no-auth --no-rabbitmq --up",
+      "bunx graphoria init --yes --example books --database pg --db-name app --db-port 5432 --no-frontend --no-auth --no-rabbitmq --up",
     );
   });
 
   it("leaves out a database port init picked, so a copy gets a free one", () => {
     expect(recreateCommand({ ...ANSWERS, dbPort: 5433, dbPortGiven: false }, true)).toBe(
-      "bunx graphoria init --yes --database pg --db-name app --no-frontend --no-auth --no-rabbitmq",
+      "bunx graphoria init --yes --example books --database pg --db-name app --no-frontend --no-auth --no-rabbitmq",
     );
   });
 
   it("turns each default left unticked into its --no flag, since --yes ticks it", () => {
     expect(recreateCommand({ ...ANSWERS, auth: true }, true)).toBe(
-      "bunx graphoria init --yes --database pg --db-name app --db-port 5432 --no-frontend --auth --no-rabbitmq",
+      "bunx graphoria init --yes --example books --database pg --db-name app --db-port 5432 --no-frontend --auth --no-rabbitmq",
     );
     expect(recreateCommand({ ...ANSWERS, frontend: true }, true)).toBe(
-      "bunx graphoria init --yes --database pg --db-name app --db-port 5432 --frontend --no-auth --no-rabbitmq",
+      "bunx graphoria init --yes --example books --database pg --db-name app --db-port 5432 --frontend --no-auth --no-rabbitmq",
     );
     expect(recreateCommand({ ...ANSWERS, rabbitmq: true }, true)).toBe(
-      "bunx graphoria init --yes --database pg --db-name app --db-port 5432 --no-frontend --no-auth --rabbitmq",
+      "bunx graphoria init --yes --example books --database pg --db-name app --db-port 5432 --no-frontend --no-auth --rabbitmq",
     );
   });
 
@@ -855,10 +914,37 @@ describe("upCommand", () => {
   });
 });
 
+describe("seedAuthCommand", () => {
+  it("gives every demo account its own password and seed-auth line", () => {
+    const ada = seedAuthCommand(
+      {
+        username: "ada",
+        role: "requester",
+        claims: { org: "acme" },
+        password: "pw-one",
+      },
+      PLAIN_PAINT,
+    );
+    const grace = seedAuthCommand(
+      {
+        username: "grace",
+        role: "agent",
+        claims: { org: "acme" },
+        password: "pw-two",
+      },
+      PLAIN_PAINT,
+    );
+
+    expect(ada).toContain("--user ada --password pw-one --role requester");
+    expect(ada).toContain(`--claims '{"org":"acme"}'`);
+    expect(grace).toContain("--user grace --password pw-two --role agent");
+  });
+});
+
 describe("nextSteps", () => {
   it("closes with the command that recreates the answers", () => {
     expect(nextSteps(ANSWERS, true)).toContain(
-      "Recreate this setup in a new directory without prompts (the secrets are regenerated):\n  bunx graphoria init --yes --database pg --db-name app --db-port 5432",
+      "Recreate this setup in a new directory without prompts (the secrets are regenerated):\n  bunx graphoria init --yes --example books --database pg --db-name app --db-port 5432",
     );
   });
 
@@ -873,7 +959,10 @@ describe("nextSteps", () => {
     );
   });
 
-  const USERS = { reader: "ReaderPass123", editor: "EditorPass456" };
+  const USERS = [
+    { username: "reader", role: "reader", password: "ReaderPass123" },
+    { username: "editor", role: "editor", password: "EditorPass456" },
+  ];
 
   it("prints a seed-auth command per role, with its password, only with auth", () => {
     const steps = nextSteps({ ...ANSWERS, auth: true }, true, USERS);
@@ -915,6 +1004,20 @@ describe("nextSteps", () => {
     expect(nextSteps({ ...ANSWERS, auth: true, frontend: true }, true, USERS)).toContain(
       "Authorization: Bearer <access_token>, or sign in at http://localhost:3000.",
     );
+  });
+
+  const HELP_USERS = [
+    { username: "ada", role: "requester", claims: { org: "acme" }, password: "AdaPass123" },
+    { username: "grace", role: "agent", claims: { org: "acme" }, password: "GracePass123" },
+    { username: "linus", role: "requester", claims: { org: "globex" }, password: "LinusPass123" },
+  ];
+
+  it("says who sees what, with three demo accounts and their claims", () => {
+    const guide = nextSteps({ ...ANSWERS, example: "helpdesk", auth: true }, true, HELP_USERS);
+    expect(guide).toMatch(/three demo users/i);
+    expect(guide).toContain(`--claims '{"org":"acme"}'`);
+    expect(guide).toContain(`--claims '{"org":"globex"}'`);
+    expect(guide).toContain("not tenant-scoped");
   });
 
   it("says who may call the queue, the agent and the cached route with auth", () => {
@@ -1080,7 +1183,7 @@ describe("nextSteps", () => {
     expect(
       nextSteps({ ...ANSWERS, trpc: true, auth: true, frontend: true }, true, USERS),
     ).toContain(
-      "through TRPCRouterOf from @graphoria/server/trpc, as web/trpc.ts does for the app's Publish button.\n",
+      "through TRPCRouterOf from @graphoria/server/trpc, as web/trpc.ts does for the app.\n",
     );
     expect(nextSteps({ ...ANSWERS, trpc: true, frontend: true }, true)).not.toContain(
       "web/trpc.ts",
@@ -1263,8 +1366,8 @@ describe("nextSteps", () => {
       .at(-1)!;
 
     expect(recreate).toContain("--auth");
-    expect(recreate).not.toContain(USERS.reader);
-    expect(recreate).not.toContain(USERS.editor);
+    expect(recreate).not.toContain("ReaderPass123");
+    expect(recreate).not.toContain("EditorPass456");
   });
 
   it("prints the same steps without auth, whatever users are passed", () => {

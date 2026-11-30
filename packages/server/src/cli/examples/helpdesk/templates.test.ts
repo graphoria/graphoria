@@ -1,0 +1,292 @@
+import { describe, expect, it } from "bun:test";
+
+import type { DatabaseType } from "../../../config";
+
+import { DEFAULT_PORTS, FRONTEND_FILES, PROJECT_FILES, type ProjectValues } from "../core";
+import { typeCheckScaffold } from "../../__test/tscHarness";
+import { renderProject, sampleQuery } from "./templates";
+
+const DATABASE_TYPES: readonly DatabaseType[] = ["pg", "mysql", "mssql", "sqlite"];
+
+const BASE: ProjectValues = {
+  example: "helpdesk",
+  database: "pg",
+  name: "helpdesk",
+  dbName: "app",
+  dbPassword: "S3cret.pass",
+  dbPort: 15432,
+  dbPortGiven: false,
+  rabbitmq: false,
+  ai: false,
+  mcp: false,
+  auth: false,
+  redis: false,
+  dataTools: false,
+  frontend: false,
+  trpc: false,
+  cron: false,
+  rateLimit: false,
+  metrics: false,
+  tracing: false,
+  virtualColumns: false,
+  ports: DEFAULT_PORTS,
+  rabbitmqPassword: "rabbit-pass",
+  adminSecret: "admin-secret-value",
+  jwtSecret: "jwt-secret-value",
+  metricsSecret: "metrics-secret-value",
+};
+
+const VERSIONS = { graphoria: "0.6.0", bun: "1.4.2" };
+
+describe("helpdesk renderProject paths", () => {
+  it("lists the helpdesk files in PROJECT_FILES", () => {
+    const files = renderProject(BASE, VERSIONS);
+    expect(Object.keys(files)).toEqual([...PROJECT_FILES]);
+  });
+});
+
+describe("helpdesk roles", () => {
+  it("gives requester and agent their row filters", () => {
+    const config = renderProject({ ...BASE, auth: true }, VERSIONS)["graphoria.ts"]!;
+    expect(config).toContain('filter: { requester: { eq: "$session.sub" } }');
+    expect(config).toContain('filter: { name: { eq: "$session.claims.org" } }');
+    expect(config).toContain('filter: { organization: { eq: "$session.claims.org" } }');
+    expect(config).toContain("_tickets: { requester:");
+    expect(config).toContain("_tickets: { organization:");
+  });
+
+  it("grants the agent queue only when RabbitMQ is on", () => {
+    const without = renderProject({ ...BASE, auth: true, rabbitmq: false }, VERSIONS)[
+      "graphoria.ts"
+    ]!;
+    const withQueue = renderProject({ ...BASE, auth: true, rabbitmq: true }, VERSIONS)[
+      "graphoria.ts"
+    ]!;
+    expect(without).not.toContain("queues:");
+    expect(withQueue).toContain('queues: { events: { subscribers: ["notifyResolved"] } }');
+  });
+
+  it("hands the anonymous role every table without auth", () => {
+    const config = renderProject({ ...BASE, auth: false }, VERSIONS)["graphoria.ts"]!;
+    expect(config).toContain("enabled: false");
+    expect(config).toMatch(
+      /anonymous: \{[^}]*tables: \["[^"]+_organizations", "[^"]+_tickets", "[^"]+_comments"\]/,
+    );
+  });
+
+  it("caps the anonymous tier with --rate-limit", () => {
+    const config = renderProject({ ...BASE, auth: false, rateLimit: true }, VERSIONS)[
+      "graphoria.ts"
+    ]!;
+    expect(config).toContain("rateLimit: { max: 60 }");
+  });
+});
+
+describe("helpdesk operations", () => {
+  it("adds the ticket through the repository, in each engine's dialect", () => {
+    for (const database of DATABASE_TYPES) {
+      const repo = renderProject({ ...BASE, database }, VERSIONS)["repository.ts"]!;
+      expect(repo).toContain("resolve");
+      expect(repo).toContain("assign");
+      expect(repo).toContain("comments");
+    }
+  });
+
+  it("answers the cached tickets route and the three agent mutations", () => {
+    const config = renderProject({ ...BASE, auth: true }, VERSIONS)["graphoria.ts"]!;
+    expect(config).toContain('path: "/tickets"');
+    expect(config).toContain("ttl: 10_000");
+    expect(config).toContain('path: "/assign-ticket"');
+    expect(config).toContain('path: "/resolve-ticket"');
+    expect(config).toContain('path: "/add-comment"');
+    expect(config).toContain(
+      'operations: ["tickets", "assignTicket", "resolveTicket", "addComment"]',
+    );
+  });
+});
+
+describe("helpdesk events and jobs", () => {
+  it("declares the queue, its subscribers and the invalidation handler", () => {
+    const config = renderProject({ ...BASE, rabbitmq: true }, VERSIONS)["graphoria.ts"]!;
+    expect(config).toContain('topic: "tickets"');
+    expect(config).toContain("ticketResolved");
+    expect(config).toContain("notifyResolved");
+    expect(config).toContain('cache.invalidate("tickets")');
+  });
+
+  it("adds the Redis tier", () => {
+    const config = renderProject({ ...BASE, redis: true }, VERSIONS)["graphoria.ts"]!;
+    expect(config).toContain('default: ["memory", "redis"]');
+  });
+
+  it("schedules the SLA report", () => {
+    const config = renderProject({ ...BASE, cron: true }, VERSIONS)["graphoria.ts"]!;
+    expect(config).toContain("slaReport");
+    expect(config).toContain('"*/1 * * * *"');
+  });
+
+  it("computes ageHours in each engine's SQL", () => {
+    for (const database of DATABASE_TYPES) {
+      const config = renderProject({ ...BASE, database, virtualColumns: true }, VERSIONS)[
+        "graphoria.ts"
+      ]!;
+      expect(config).toContain("ageHours");
+    }
+  });
+
+  it("truncates ageHours the same way in every engine", () => {
+    const pg = renderProject({ ...BASE, database: "pg", virtualColumns: true }, VERSIONS)[
+      "graphoria.ts"
+    ]!;
+    const mssql = renderProject({ ...BASE, database: "mssql", virtualColumns: true }, VERSIONS)[
+      "graphoria.ts"
+    ]!;
+    expect(pg).toContain("FLOOR(EXTRACT(EPOCH");
+    expect(mssql).toContain("DATEDIFF(MINUTE");
+  });
+
+  it("publishes the resolved event from the handler with --rabbitmq", () => {
+    const config = renderProject({ ...BASE, rabbitmq: true }, VERSIONS)["graphoria.ts"]!;
+    expect(config).toContain('queues.sendMessage("events_ticketResolved"');
+  });
+
+  it("selects ageHours and truncates the subject in the sample query", () => {
+    const query = sampleQuery({ database: "pg", dbName: "app", virtualColumns: true });
+    expect(query).toContain("@truncate(length: 36)");
+    expect(query).toContain("ageHours");
+  });
+});
+
+describe("helpdesk frontend", () => {
+  it("adds the frontend files and the websocket client", () => {
+    const files = renderProject({ ...BASE, frontend: true }, VERSIONS);
+    expect(Object.keys(files)).toEqual(expect.arrayContaining([...FRONTEND_FILES]));
+    expect(files["package.json"]).toContain('"graphql-ws"');
+    expect(files["web/frontend.tsx"]).toContain("subscriptionExchange");
+  });
+
+  it("queries only the caller's tickets and subscribes to changes", () => {
+    const app = renderProject({ ...BASE, frontend: true, auth: true }, VERSIONS)["web/App.tsx"]!;
+    expect(app).toContain("@truncate(length: 36)");
+    expect(app).toContain("useSubscription");
+    expect(app).toContain("_tickets");
+  });
+
+  it("leaves ticket refreshes to the table subscription", () => {
+    for (const trpc of [false, true]) {
+      const app = renderProject({ ...BASE, frontend: true, auth: true, trpc }, VERSIONS)[
+        "web/App.tsx"
+      ]!;
+      const action = (start: string, end: string) =>
+        app.slice(app.indexOf(start), app.indexOf(end, app.indexOf(start)));
+
+      // The poller hashes the subscription's selection, so these are the
+      // columns whose change makes it push a fresh list.
+      const subscription = action("subscription TicketEvents", "`);");
+      expect(subscription).toContain("assignee");
+      expect(subscription).toContain("status");
+      expect(subscription).toContain("resolved_at");
+
+      // A fetch in the action would run the list query a second time.
+      expect(action("const assign =", "const resolve =")).not.toContain("reexecute");
+      expect(action("const resolve =", "const comment =")).not.toContain("reexecute");
+      // Comments are not part of the ticket subscription's selection.
+      expect(action("const comment =", "const tickets =")).toContain(
+        'reexecute({ requestPolicy: "network-only" })',
+      );
+    }
+  });
+
+  it("hides agent actions without auth", () => {
+    const app = renderProject({ ...BASE, frontend: true, auth: false }, VERSIONS)["web/App.tsx"]!;
+    expect(app).toContain('role === "agent"');
+  });
+
+  it("sends the agent resolve through tRPC with --trpc", () => {
+    const app = renderProject({ ...BASE, frontend: true, auth: true, trpc: true }, VERSIONS)[
+      "web/App.tsx"
+    ]!;
+    expect(app).toContain('from "./trpc.ts"');
+    expect(app).toContain("trpc.resolveTicket.mutate");
+  });
+
+  it("hides agent actions from a requester", () => {
+    const app = renderProject({ ...BASE, frontend: true, auth: true }, VERSIONS)["web/App.tsx"]!;
+    expect(app).toContain('role === "agent"');
+  });
+});
+
+describe("helpdesk types", () => {
+  it("type-checks every engine's helpdesk scaffold", async () => {
+    for (const database of DATABASE_TYPES) {
+      const files = renderProject(
+        {
+          ...BASE,
+          database,
+          frontend: true,
+          auth: true,
+          trpc: true,
+          virtualColumns: true,
+          rabbitmq: true,
+          redis: true,
+          ai: true,
+          mcp: true,
+          cron: true,
+          rateLimit: true,
+          dataTools: true,
+          metrics: true,
+          tracing: true,
+        },
+        VERSIONS,
+      );
+      const backend = Object.fromEntries(
+        Object.entries(files).filter(
+          ([name]) => !["web/App.tsx", "web/frontend.tsx", "web/graphql.ts"].includes(name),
+        ),
+      );
+      expect(await typeCheckScaffold(backend)).toBe("");
+    }
+  }, 60_000);
+});
+
+describe("helpdesk seed", () => {
+  it("writes the three tables into every engine's seed", () => {
+    for (const database of DATABASE_TYPES) {
+      const seed = renderProject({ ...BASE, database }, VERSIONS)["seed.sql"];
+      expect(seed).toBeString();
+      expect(seed!).toContain("organizations");
+      expect(seed!).toContain("tickets");
+      expect(seed!).toContain("comments");
+    }
+  });
+
+  it("seeds two organizations, four tickets and three comments for each engine", () => {
+    for (const database of DATABASE_TYPES) {
+      const seed = renderProject({ ...BASE, database }, VERSIONS)["seed.sql"]!;
+      expect(seed).toContain("acme");
+      expect(seed).toContain("globex");
+      expect(seed).toContain("ada");
+      expect(seed).toContain("linus");
+      expect(seed.match(/INSERT INTO .*tickets/g)).toHaveLength(1);
+      expect(seed.match(/INSERT INTO .*comments/g)).toHaveLength(1);
+      expect(seed).toContain("Looking into the exporter.");
+    }
+  });
+
+  it("quotes the reserved plan column in the MSSQL seed", () => {
+    const seed = renderProject({ ...BASE, database: "mssql" }, VERSIONS)["seed.sql"]!;
+    expect(seed).toContain("[plan]");
+  });
+
+  it("guards the MSSQL seed", () => {
+    expect(renderProject({ ...BASE, database: "mssql" }, VERSIONS)["seed.sql"]).toContain(
+      "IF OBJECT_ID",
+    );
+  });
+
+  it("wraps the SQLite seed in a transaction", () => {
+    const seed = renderProject({ ...BASE, database: "sqlite" }, VERSIONS)["seed.sql"]!;
+    expect(seed).toContain("BEGIN;");
+    expect(seed).toContain("COMMIT;");
+  });
+});

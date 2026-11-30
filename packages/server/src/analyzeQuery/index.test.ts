@@ -620,6 +620,28 @@ describe("Common", () => {
   });
 });
 
+describe("Role filters", () => {
+  it("applies a role filter to a nested relationship field", () => {
+    const name = "dbo_product_categories";
+    const table = StoreMSSQL.queriesMap[name]!;
+    const entities = {
+      ...StoreMSSQL,
+      queriesMap: {
+        ...StoreMSSQL.queriesMap,
+        [name]: { ...table, rolePermission: { filter: { category_id: { eq: 3 } } } },
+      },
+    };
+    const [operation] = analyzeQuery(
+      "{ dbo_products { dbo_product_categories { dbo_categories { name } } } }",
+      entities,
+    ).operations;
+    const product = operation!.fields.find((field) => field.name === "dbo_products")!;
+    expect(product.selections!.find((field) => field.name === name)!.arguments).toEqual({
+      where: { category_id: { eq: 3 } },
+    });
+  });
+});
+
 describe("Meta fields", () => {
   it("keeps root meta fields out of the fields and narrows the operation to them", () => {
     const [operation] = analyzeQuery(
