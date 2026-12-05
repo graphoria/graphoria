@@ -168,7 +168,7 @@ type OperationCaller = {
 
 `gqlQuery` runs queries through the same handler that serves `/graphql`, as the superadmin role, whichever surface called the operation (REST, tRPC or GraphQL), and in cron jobs: it bypasses RBAC, row filters included. It runs without a session, so a document holding `"$session.<claim>"` throws, naming it.
 
-`caller` is who called the handler: `caller.role` is the role whose schema serves the call, and `caller.session` the session REST, tRPC or GraphQL resolved, `undefined` when no caller is behind the call (a cron job's document, or a `gqlQuery` one, that reaches the operation's GraphQL field). `caller.gqlQuery` runs a document as the caller: it validates the document against the caller's role's schema, without the depth and cost limits, answers `{ data: null, errors }` for one that does not validate, the errors as `/graphql` lists them, and otherwise runs it with the caller's row filters and [claims](#claims-in-an-operations-query). Hooks, cron jobs and queue callbacks get no `caller`.
+`caller` is who called the handler: `caller.role` is the role whose schema serves the call, and `caller.session` the session REST, tRPC or GraphQL resolved, `undefined` when no caller is behind the call (a cron job's document, or a `gqlQuery` one, that reaches the operation's GraphQL field). `caller.gqlQuery` runs a document as the caller: it validates the document against the caller's role's schema, without the depth and cost limits, answers `{ data: null, errors }` for one that does not parse or validate, the errors as `/graphql` lists them, and otherwise runs it with the caller's row filters and [claims](#claims-in-an-operations-query). Hooks, cron jobs and queue callbacks get no `caller`.
 
 ```typescript
 addBook: operation({

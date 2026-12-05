@@ -18,6 +18,8 @@ process.env.LOG_LEVEL ??= "silent";
 
 let dir: string;
 let engine: Awaited<ReturnType<typeof import("../index").createGraphQLEngine>>;
+// What `parseErrors`'s handler got from caller.gqlQuery, per document.
+const parseAnswers: unknown[] = [];
 
 const configure = (({ operation, z }) => {
   const items = z.object({ main_items: z.array(z.object({ id: z.number() })) });
@@ -85,6 +87,14 @@ const configure = (({ operation, z }) => {
         handler: async ({ caller }) => {
           const { data } = await caller.gqlQuery<{ main_items: unknown[] }>(ownedBySession);
           return { count: data?.main_items.length ?? 0 };
+        },
+      }),
+      parseErrors: operation({
+        type: "mutation",
+        graphql: {},
+        handler: async ({ caller }) => {
+          for (const text of ["query {", "", "   "]) parseAnswers.push(await caller.gqlQuery(text));
+          return true;
         },
       }),
       fromInit: operation({
@@ -210,6 +220,33 @@ describe("the gqlQuery handed to handlers and init", () => {
     expect(await as(ana, "mutation { viaCaller { count } }")).toEqual({
       data: { viaCaller: { count: 2 } },
     });
+  });
+
+  it("answers a caller.gqlQuery document that does not parse with its syntax error", async () => {
+    expect(await as(ana, "mutation { parseErrors }")).toEqual({ data: { parseErrors: true } });
+    expect(parseAnswers).toEqual([
+      {
+        data: null,
+        errors: [
+          {
+            message: "Syntax Error: Expected Name, found <EOF>.",
+            locations: [{ line: 1, column: 8 }],
+          },
+        ],
+      },
+      {
+        data: null,
+        errors: [
+          { message: "Syntax Error: Unexpected <EOF>.", locations: [{ line: 1, column: 1 }] },
+        ],
+      },
+      {
+        data: null,
+        errors: [
+          { message: "Syntax Error: Unexpected <EOF>.", locations: [{ line: 1, column: 4 }] },
+        ],
+      },
+    ]);
   });
 
   it("runs a document without one as it did, unvalidated", async () => {

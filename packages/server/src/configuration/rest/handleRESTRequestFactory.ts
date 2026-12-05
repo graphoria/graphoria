@@ -1,3 +1,4 @@
+import { GraphQLError } from "graphql";
 import { match } from "path-to-regexp";
 
 import type { BunRequest } from "bun";
@@ -97,17 +98,27 @@ export const handleRESTRequestFactory = (
     role,
     session,
     gqlQuery: async (query, params = {}) => {
-      // An operator document's rules, with no depth or cost limit, against this role's schema.
-      const { hasErrors, validationErrors } = gql.hasErrors(query, {
-        enforceDepthLimit: false,
-        enforceCostLimit: false,
-        operator: true,
-        variables: params,
-      });
-      if (hasErrors) {
+      let verdict: ReturnType<HandleGraphQLRequest["hasErrors"]>;
+      try {
+        // An operator document's rules, with no depth or cost limit, against this role's schema.
+        verdict = gql.hasErrors(query, {
+          enforceDepthLimit: false,
+          enforceCostLimit: false,
+          operator: true,
+          variables: params,
+        });
+      } catch (error) {
+        // graphql-js's syntax error, the one GraphQLError hasErrors throws.
+        if (!(error instanceof GraphQLError)) throw error;
+        verdict = { hasErrors: true, validationErrors: [error] };
+      }
+      if (verdict.hasErrors) {
         return {
           data: null,
-          errors: validationErrors.map(({ message, locations }) => ({ message, locations })),
+          errors: verdict.validationErrors.map(({ message, locations }) => ({
+            message,
+            locations,
+          })),
         };
       }
 
