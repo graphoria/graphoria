@@ -104,9 +104,12 @@ describe("the boot warning for 0.7's GraphQL mutations", () => {
 
 describe("the boot warning for an operation no endpoint serves", () => {
   const MESSAGE = "every surface these operations declare is off: no endpoint serves them";
+  const handler = async () => true;
   const operations = {
     viaTrpc: { query: "query { main_items { id } }", trpc: {} },
     viaRest: { query: "query { main_items { id } }", rest: { path: "/via-rest" } },
+    viaGraphql: { type: "mutation", handler, graphql: {} },
+    viaRestAndGraphql: { type: "mutation", handler, rest: { path: "/via-both" }, graphql: {} },
   } as const;
 
   const warningsOf = async (options: Partial<Env>) => {
@@ -126,6 +129,22 @@ describe("the boot warning for an operation no endpoint serves", () => {
     expect(await warningsOf({ trpc: { ...env.trpc, enabled: false } })).toEqual([
       [{ operations: ["viaTrpc"] }, MESSAGE],
     ]);
+  });
+
+  it("names an operation only REST serves while REST is off, not one GraphQL serves too", async () => {
+    const { env } = await import("../singletons/env");
+
+    expect(await warningsOf({ restEnabled: false, trpc: { ...env.trpc, enabled: true } })).toEqual([
+      [{ operations: ["viaRest"] }, MESSAGE],
+    ]);
+  });
+
+  it("names an operation only GraphQL serves while GraphQL is off", async () => {
+    const { env } = await import("../singletons/env");
+
+    expect(
+      await warningsOf({ graphqlEnabled: false, trpc: { ...env.trpc, enabled: true } }),
+    ).toEqual([[{ operations: ["viaGraphql"] }, MESSAGE]]);
   });
 
   it("stays quiet while a surface of each is on", async () => {

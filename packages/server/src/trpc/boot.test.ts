@@ -1,5 +1,5 @@
 import { Database as SQLiteDatabase } from "bun:sqlite";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, it, spyOn } from "bun:test";
 import { createTRPCClient, httpBatchLink, TRPCClientError } from "@trpc/client";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -247,11 +247,21 @@ describe("tRPC surface, REST_ENABLED off", () => {
 describe("tRPC surface, TRPC_ENABLED off", () => {
   afterAll(teardown);
 
-  it("mounts no route", async () => {
-    const handlers = await boot(false);
+  it("mounts no route, and names the operation only tRPC serves", async () => {
+    const MESSAGE = "every surface these operations declare is off: no endpoint serves them";
+    const { logger } = await import("../logging");
+    const warn = spyOn(logger("graphoria"), "warn").mockImplementation((() => {}) as never);
+    try {
+      const handlers = await boot(false);
 
-    expect(
-      Object.keys(handlers.serverHandlers.routes).filter((path) => path.includes("trpc")),
-    ).toEqual([]);
+      expect(
+        Object.keys(handlers.serverHandlers.routes).filter((path) => path.includes("trpc")),
+      ).toEqual([]);
+      expect(warn.mock.calls.filter(([, message]) => message === MESSAGE)).toEqual([
+        [{ operations: ["countItems"] }, MESSAGE],
+      ]);
+    } finally {
+      warn.mockRestore();
+    }
   });
 });
