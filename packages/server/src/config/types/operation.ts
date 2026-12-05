@@ -1,4 +1,4 @@
-import { Kind, parse } from "graphql";
+import { BREAK, Kind, parse, visit } from "graphql";
 import { z } from "zod";
 
 import type { OperationDefinitionNode } from "graphql";
@@ -124,6 +124,28 @@ const documentKindOf = (query: string) => {
   }
 };
 
+/** The claims each token carries afresh, whatever it says about its caller. */
+export const PER_TOKEN_CLAIMS: ReadonlySet<string> = new Set(["jti", "iat", "exp", "nbf"]);
+
+// The first "$session." string of a query that reads a per-token claim; undefined
+// when it does not parse, which the boot's validation reports.
+const perTokenLiteralOf = (query: string) => {
+  let literal: string | undefined;
+  try {
+    visit(parse(query), {
+      StringValue(node) {
+        const [prefix, claim = ""] = node.value.split(".");
+        if (prefix !== "$session" || !PER_TOKEN_CLAIMS.has(claim)) return undefined;
+        literal = node.value;
+        return BREAK;
+      },
+    });
+  } catch {
+    return undefined;
+  }
+  return literal;
+};
+
 export const OperationZod = z
   .strictObject({
     /** Description for documentation */
@@ -229,6 +251,17 @@ export const OperationZod = z
       message: operation.type
         ? "Operation is a mutation: cache applies to queries only"
         : `Operation is a mutation: cache applies to queries only; declare type: "query" to cache a query served over ${operation.rest?.method}`,
+    });
+  })
+  // Cache keys leave the per-token claims out, so one token's answer would serve the caller's others.
+  .superRefine((operation, ctx) => {
+    const literal = operation.cache && operation.query && perTokenLiteralOf(operation.query);
+    if (!literal) return;
+
+    ctx.addIssue({
+      code: "custom",
+      path: ["cache"],
+      message: `Operation reads ${literal}, which each token carries afresh: cache keys leave it out, so remove cache or the claim`,
     });
   })
   .refine(

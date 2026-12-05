@@ -3,6 +3,8 @@
  * Replaces $session.* placeholders with actual values from token claims
  */
 
+import { PER_TOKEN_CLAIMS } from "../config/types/operation";
+
 export type SessionContext = {
   role?: string;
   sub?: string;
@@ -115,9 +117,6 @@ export const hasSessionVariables = (filter: Record<string, unknown>): boolean =>
   return false;
 };
 
-// What each token carries afresh, whatever it says about its caller.
-const PER_TOKEN = new Set(["jti", "iat", "exp", "nbf"]);
-
 const canonical = (value: unknown): unknown => {
   if (Array.isArray(value)) return value.map(canonical);
   if (value === null || typeof value !== "object") return value;
@@ -136,6 +135,8 @@ const canonical = (value: unknown): unknown => {
 export const claimsDigestOf = (session: SessionContext): string =>
   Bun.hash(
     JSON.stringify(
-      canonical(Object.fromEntries(Object.entries(session).filter(([key]) => !PER_TOKEN.has(key)))),
+      canonical(
+        Object.fromEntries(Object.entries(session).filter(([key]) => !PER_TOKEN_CLAIMS.has(key))),
+      ),
     ),
   ).toString(36);

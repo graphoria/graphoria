@@ -258,7 +258,10 @@ asserted directly, from a primed cache.
 A tRPC call keeps its own entries in the operation's store, keyed by the operation, the variables
 and the caller's `sub`, role and a digest of its other claims (all but `jti`, `iat`, `exp` and
 `nbf`, which each token carries afresh); `trpc/runtime.test.ts` asserts that two callers who differ
-by `sub`, by role or by a claim share none.
+by `sub`, by role or by a claim share none. An operation that caches may not read those four
+claims: the boot refuses one whose `query` reads `"$session.jti"`, `"$session.iat"`,
+`"$session.exp"` or `"$session.nbf"`. A role filter that reads one of them is keyed without it too,
+so a cached operation shares one answer across a caller's tokens.
 
 ### C9 — A subscriber is pushed only rows it may read
 
@@ -266,7 +269,10 @@ A table subscription is a query that repeats, and the row filter reaches its pus
 way it reaches a response. Subscribers asking for the identical document share one poller, and that
 sharing is scoped to the caller: role, subject, a digest of the other claims, arguments and
 selections all take part in the group key, so two callers are served the same rows only when they
-asked the same question with the same claims.
+asked the same question with the same claims. The digest leaves out `jti`, `iat`, `exp` and `nbf`,
+which each token carries afresh: a role filter that reads one of them is keyed without it, so a
+table subscription's poller shares one result across a caller's tokens, and an operation that
+caches may not read one, which the boot refuses.
 
 | Test (`escape.test.ts`)                                                     |
 | --------------------------------------------------------------------------- |
@@ -490,7 +496,9 @@ with that deployment's `url` and `prefix` wherever its revocations must hold her
 ### Two deployments sharing one Redis can serve each other's rows
 
 The REST response cache key hashes the pathname, method, variables, `sub`, `role` and a digest of
-the caller's other claims. Nothing in it
+the caller's other claims, all but `jti`, `iat`, `exp` and `nbf`: an operation that caches may not
+read those, which the boot refuses, and a role filter that reads one shares one answer across a
+caller's tokens. Nothing in it
 names the deployment, the database or the configuration. Two Graphoria servers pointed at the same
 Redis, with an operation of the same name, will serve each other's cached rows to a caller whose
 claims match, and share their rate-limit buckets, unless their stores set different

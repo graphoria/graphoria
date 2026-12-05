@@ -204,6 +204,96 @@ describe("OperationZod type", () => {
   });
 });
 
+describe("OperationZod cache on a per-token claim", () => {
+  const cache = { ttl: 1_000 };
+  const reading = (where: string) => `query { users(where: ${where}) { id } }`;
+  const issuesOf = (operation: unknown) =>
+    (OperationZod.safeParse(operation).error?.issues ?? []).map(({ path, message }) => ({
+      path,
+      message,
+    }));
+  const refused = (literal: string) => ({
+    path: ["cache"],
+    message: `Operation reads ${literal}, which each token carries afresh: cache keys leave it out, so remove cache or the claim`,
+  });
+
+  it.each(["$session.exp", "$session.iat", "$session.jti", "$session.nbf"])(
+    "refuses a cached query that reads %s",
+    (literal) => {
+      expect(
+        issuesOf({
+          query: reading(`{ until: { lt: "${literal}" } }`),
+          rest: { path: "/q" },
+          cache,
+        }),
+      ).toEqual([refused(literal)]);
+    },
+  );
+
+  it("names the first such string, as written", () => {
+    const where = '{ until: { lt: "$session.exp.ms" }, since: { gt: "$session.iat" } }';
+
+    expect(issuesOf({ query: reading(where), rest: { path: "/q" }, cache })).toEqual([
+      refused("$session.exp.ms"),
+    ]);
+  });
+
+  it.each([
+    ["a list element", reading('{ until: { in: [1, "$session.nbf"] } }'), "$session.nbf"],
+    [
+      "an input object's field",
+      'query { users(filter: { at: "$session.iat" }) { id } }',
+      "$session.iat",
+    ],
+    [
+      "a directive's argument",
+      'query { users @include(if: "$session.jti") { id } }',
+      "$session.jti",
+    ],
+    [
+      "a fragment",
+      'query { users { ...Seen } } fragment Seen on User { seen(at: "$session.iat") }',
+      "$session.iat",
+    ],
+    [
+      "a variable's default value",
+      'query ($at: String = "$session.exp") { users { id } }',
+      "$session.exp",
+    ],
+  ])("counts a string in %s", (_position, query, literal) => {
+    expect(issuesOf({ query, rest: { path: "/q" }, cache })).toEqual([refused(literal)]);
+  });
+
+  it("caches a query that reads a custom claim of that name", () => {
+    expect(
+      OperationZod.safeParse({
+        query: reading('{ until: { lt: "$session.claims.exp" } }'),
+        rest: { path: "/q" },
+        cache,
+      }).success,
+    ).toBe(true);
+  });
+
+  it("takes a per-token claim in a query that does not cache", () => {
+    expect(
+      OperationZod.safeParse({
+        query: reading('{ until: { lt: "$session.exp" } }'),
+        rest: { path: "/q" },
+      }).success,
+    ).toBe(true);
+  });
+
+  it("leaves a query that does not parse to the boot's validation", () => {
+    expect(
+      OperationZod.safeParse({
+        query: 'query { users(where: { until: { lt: "$session.exp" }',
+        rest: { path: "/q" },
+        cache,
+      }).success,
+    ).toBe(true);
+  });
+});
+
 describe("OperationZod surfaces", () => {
   const handler = async () => true;
 

@@ -320,6 +320,8 @@ An operation that declares no `graphql`, `rest` or `trpc` now fails the boot: on
 
 A document passed to the `gqlQuery` that handlers, `init` and `onTick` get now rejects with graphql-js's syntax error when it does not parse, and a cron job whose `query` does not parse fails the boot, naming the job: 0.7 answered `{ data: {} }` for such a document, and booted such a job. Fix the document's syntax.
 
+A cached operation whose `query` holds `"$session.jti"`, `"$session.iat"`, `"$session.exp"` or `"$session.nbf"` now fails the boot, naming the string: cache keys leave those claims out, which each token carries afresh, so one token's answer would serve the caller's other tokens. 0.7 bound such a string as text. Remove `cache`, or the string.
+
 ## Hooks lifecycle
 
 Three optional hooks let you extend an operation without changing its core query/handler. They run on its REST route, its [tRPC](./TRPC.md) procedure and its GraphQL field, which caches nothing.
@@ -399,7 +401,7 @@ cache: {
 }
 ```
 
-Caches are operation-scoped. These fields shape the in-process `memory` store; whether the operation also reads a Redis store comes from [`caches`](./CONFIGURATION.md#caches) or its own `stores`. See [Cache Configuration](./CONFIGURATION.md#cache-configuration). The cache key is built from the path, the method, the resolved input and the caller's `sub`, role and a digest of its other claims — two requests share a cache entry only when all of these match. A [tRPC](./TRPC.md) call keeps its own entries in the same store, keyed by the operation, the resolved input and the same `sub`, role and claims digest, so the two surfaces never share an entry.
+Caches are operation-scoped. These fields shape the in-process `memory` store; whether the operation also reads a Redis store comes from [`caches`](./CONFIGURATION.md#caches) or its own `stores`. See [Cache Configuration](./CONFIGURATION.md#cache-configuration). The cache key is built from the path, the method, the resolved input and the caller's `sub`, role and a digest of its other claims — two requests share a cache entry only when all of these match. A [tRPC](./TRPC.md) call keeps its own entries in the same store, keyed by the operation, the resolved input and the same `sub`, role and claims digest, so the two surfaces never share an entry. The digest leaves out `jti`, `iat`, `exp` and `nbf`, which each token carries afresh, so the boot refuses an operation that caches and whose `query` reads `"$session.jti"`, `"$session.iat"`, `"$session.exp"` or `"$session.nbf"`.
 
 To invalidate a cache from outside the request flow, attach a queue subscriber and call `cache.invalidate(operationName, pattern?)` from its handler. See [Queues](./QUEUES.md) for examples. With `memory` in front of Redis, see [invalidation across processes](./CONFIGURATION.md#caches).
 
@@ -456,6 +458,7 @@ orgBooks: operation({
 - A caller without the claim fails the call with `Session variable $session.<claim> not found`: an anonymous caller, a caller whose token lacks that claim, a call that has no caller. REST answers it `400` (`401` on a cached query), tRPC `500` with the error logged, GraphQL with the error.
 - The `gqlQuery` handed to handlers, `init` and `onTick`, and a cron job's own `query`, run without a session: a `"$session."` string in their documents throws when called, or fails the boot for a cron job. Read the caller's claims with `caller.gqlQuery`.
 - A caller's own document, sent to `/graphql`, MCP or the agent, keeps the text as typed.
+- An operation that caches may not read `"$session.jti"`, `"$session.iat"`, `"$session.exp"` or `"$session.nbf"`: each token carries those claims afresh, and cache keys leave them out, so the boot refuses it.
 
 ## Calling operations
 
