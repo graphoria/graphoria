@@ -34,6 +34,27 @@ export const resolveDotPath = (obj: Record<string, unknown>, path: string): unkn
   return current;
 };
 
+const isPrimitive = (value: unknown) =>
+  value === null || ["string", "number", "boolean"].includes(typeof value);
+
+/**
+ * A list or an object claim is taken only as the whole operand of `in` or
+ * `between`, the list positions, and a list only of strings, numbers, booleans
+ * and nulls: anywhere else it would reach the SQL text.
+ */
+export const assertClaimOperand = (literal: string, claim: unknown, key: string | undefined) => {
+  const list = Array.isArray(claim) && claim.every(isPrimitive);
+  if (
+    claim !== null &&
+    typeof claim === "object" &&
+    !(list && (key === "in" || key === "between"))
+  ) {
+    throw new Error(
+      `Session variable ${literal} holds a list or an object: only in and between take a list`,
+    );
+  }
+};
+
 /**
  * Replace session variables in a filter object
  * Converts values like "$session.userId" to actual claim values
@@ -68,7 +89,7 @@ export const replaceSessionVariables = (
     return filter;
   }
 
-  const replace = (value: unknown): unknown => {
+  const replace = (value: unknown, key?: string): unknown => {
     if (typeof value === "string" && value.startsWith("$session.")) {
       const claimPath = value.substring(9);
       const sessionValue = resolveDotPath(session, claimPath);
@@ -78,15 +99,16 @@ export const replaceSessionVariables = (
           `Session variable ${value} not found in JWT claims. Available claims: ${Object.keys(session).join(", ")}`,
         );
       }
+      assertClaimOperand(value, sessionValue, key);
 
       return onResolved ? onResolved(sessionValue) : sessionValue;
     }
 
-    if (Array.isArray(value)) return value.map(replace);
+    if (Array.isArray(value)) return value.map((item) => replace(item));
 
     if (value !== null && typeof value === "object") {
       return Object.fromEntries(
-        Object.entries(value).map(([key, nested]) => [key, replace(nested)]),
+        Object.entries(value).map(([name, nested]) => [name, replace(nested, name)]),
       );
     }
 
@@ -108,7 +130,7 @@ export const hasSessionVariables = (filter: Record<string, unknown>): boolean =>
     if (typeof value === "string" && value.startsWith("$session.")) {
       return true;
     }
-    if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+    if (typeof value === "object" && value !== null) {
       if (hasSessionVariables(value as Record<string, unknown>)) {
         return true;
       }

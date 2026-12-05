@@ -246,6 +246,16 @@ describe("Session Variable Replacement", () => {
       expect(hasSessionVariables(filter)).toBe(false);
     });
 
+    test("should detect a session variable inside a list", () => {
+      expect(hasSessionVariables({ org_id: { in: [3, "$session.claims.org"] } })).toBe(true);
+    });
+
+    test("should detect a session variable inside a list of a relation's filter", () => {
+      expect(hasSessionVariables({ customers: { org_id: { in: ["$session.claims.org"] } } })).toBe(
+        true,
+      );
+    });
+
     test("should detect multiple session variables", () => {
       const filter = {
         userId: { eq: "$session.sub" },
@@ -254,6 +264,63 @@ describe("Session Variable Replacement", () => {
       };
 
       expect(hasSessionVariables(filter)).toBe(true);
+    });
+  });
+
+  describe("claims in a list, and list or object claims", () => {
+    const session: SessionContext = {
+      sub: "ana",
+      claims: { org: 1, orgs: [1, 2], meta: { gt: 0 }, objs: [{ a: 1 }] },
+    };
+
+    test("reads a claim that is an element of a list", () => {
+      expect(
+        replaceSessionVariables({ org_id: { in: ["$session.claims.org", 3] } }, session),
+      ).toEqual({ org_id: { in: [1, 3] } });
+    });
+
+    test("takes a list claim as the whole operand of in or between", () => {
+      expect(
+        replaceSessionVariables(
+          { a: { in: "$session.claims.orgs" }, b: { between: "$session.claims.orgs" } },
+          session,
+        ),
+      ).toEqual({ a: { in: [1, 2] }, b: { between: [1, 2] } });
+    });
+
+    test.each([
+      [
+        "an element of a list",
+        { org_id: { in: ["$session.claims.orgs"] } },
+        "$session.claims.orgs",
+      ],
+      ["the operand of eq", { org_id: { eq: "$session.claims.orgs" } }, "$session.claims.orgs"],
+      ["an object operand", { org_id: { eq: "$session.claims.meta" } }, "$session.claims.meta"],
+      [
+        "a list holding an object",
+        { org_id: { in: "$session.claims.objs" } },
+        "$session.claims.objs",
+      ],
+    ])("refuses a list or an object claim as %s", (_case, filter, literal) => {
+      expect(() => replaceSessionVariables(filter, session)).toThrow(
+        `Session variable ${literal} holds a list or an object: only in and between take a list`,
+      );
+    });
+
+    test("takes a list claim of strings, booleans and nulls", () => {
+      const flags: SessionContext = { claims: { flags: ["a", true, null] } };
+
+      expect(replaceSessionVariables({ flag: { in: "$session.claims.flags" } }, flags)).toEqual({
+        flag: { in: ["a", true, null] },
+      });
+    });
+
+    test("fails on a missing claim inside a list", () => {
+      expect(() =>
+        replaceSessionVariables({ org_id: { in: ["$session.claims.nope"] } }, session),
+      ).toThrow(
+        "Session variable $session.claims.nope not found in JWT claims. Available claims: sub, claims",
+      );
     });
   });
 

@@ -9,7 +9,11 @@ import type {
 } from "./types";
 
 import { EntitySource } from "../types/resolver";
-import { hasSessionVariables, replaceSessionVariables } from "../utils/sessionVariables";
+import {
+  assertClaimOperand,
+  hasSessionVariables,
+  replaceSessionVariables,
+} from "../utils/sessionVariables";
 import { claimOf, isSessionLiteral, withClaims } from "./sessionClaims";
 import { isHoistedName } from "./valueExtractors";
 
@@ -318,9 +322,6 @@ export type DocumentClaims = {
   hoisted: Map<string, { literal: string; claim: unknown }>;
 };
 
-const isPrimitive = (value: unknown) =>
-  value === null || ["string", "number", "boolean"].includes(typeof value);
-
 /**
  * Puts each claim in place of its literal's reference, bound as a parameter of
  * the claim's own type. A list binds one placeholder per element, as a role
@@ -337,16 +338,7 @@ const bindClaims = (
     if (!read) return value;
 
     const { literal, claim } = read;
-    const list = Array.isArray(claim) && claim.every(isPrimitive);
-    if (
-      claim !== null &&
-      typeof claim === "object" &&
-      !(list && (key === "in" || key === "between"))
-    ) {
-      throw new Error(
-        `Session variable ${literal} holds a list or an object: only in and between take a list`,
-      );
-    }
+    assertClaimOperand(literal, claim, key);
     return parameterize(sink, claim);
   }
 

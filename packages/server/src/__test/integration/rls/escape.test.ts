@@ -506,6 +506,18 @@ describe.skipIf(!integrationEnabled)("rls · escape attempts", () => {
         expect(ids.filter((id) => UMBRELLA_TASKS.includes(id))).toEqual([]);
       });
 
+      it("scopes rows by a claim inside an in list", async () => {
+        const token = await started.context.tokenFor("listed");
+        const response = await started.context.gql<Record<string, Rows>>(
+          `{ ${projects} { id organization_id } }`,
+          undefined,
+          { token },
+        );
+
+        expect(response.errors).toBeUndefined();
+        expect(idsOf(response.data?.[projects])).toEqual([1, 2]);
+      });
+
       // ── Cross-tenant, from the other side ─────────────────────────────────
 
       it("shows each tenant only its own rows for the same query", async () => {

@@ -183,7 +183,7 @@ filter: {
 WHERE userId = 'user-123' AND organizationId = 'org-456'
 ```
 
-Session variables support strings, numbers, booleans, and arrays.
+Session variables support strings, numbers, booleans, and arrays. A claim may be an element of an `in` or `between` list, each element bound as its own value: `{ org_id: { in: ["$session.claims.org", 3] } }`. A list claim is the whole operand of `in` or `between`, as in `{ departmentId: { in: "$session.claims.allowedDepartments" } }`, and holds strings, numbers, booleans or nulls. A list or an object claim anywhere else, an element of a list included, fails the call with `Session variable $session.<claim> holds a list or an object: only in and between take a list`.
 
 ## Ordering
 
