@@ -134,3 +134,26 @@ describe("a cron job that reads a $session literal", () => {
     );
   });
 });
+
+describe("a cron job whose query does not parse", () => {
+  const nightly = { name: "nightly", pattern: "0 0 1 1 *", query: "query {" };
+  const MESSAGE =
+    'Cron job "nightly" has a query that does not parse: Syntax Error: Expected Name, found <EOF>.';
+
+  it("fails the boot, naming the job", async () => {
+    await expect(boot([nightly])).rejects.toThrow(MESSAGE);
+  });
+
+  it("reports the syntax error of one that also holds a $session literal", async () => {
+    await expect(
+      boot([{ ...nightly, query: 'query { main_items(where: { id: { eq: "$session.sub" } })' }]),
+    ).rejects.toThrow(MESSAGE);
+  });
+
+  it("is refused by schedule()", async () => {
+    await boot([]);
+    const { getCronJobs } = await import("../singletons/cron");
+
+    expect(() => getCronJobs()!.schedule(nightly as never)).toThrow(MESSAGE);
+  });
+});

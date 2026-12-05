@@ -169,7 +169,7 @@ When `query` is set without `onTick`, Graphoria executes the query as the supera
 }
 ```
 
-The query runs as an operator query, as an operation's own `query` does: the depth, page and cost limits do not apply, so a list read without `limit` returns every row. An operation it calls, one that declares `graphql: {}`, runs as its GraphQL field does, its hooks and `input` parsing included, and its handler's `caller.session` is `undefined`. A tick has no session, so a job whose `query` holds a `"$session.<claim>"` string fails the boot, naming the job. Errors are logged unless `catchErrors: false`.
+The query runs as an operator query, as an operation's own `query` does: the depth, page and cost limits do not apply, so a list read without `limit` returns every row. An operation it calls, one that declares `graphql: {}`, runs as its GraphQL field does, its hooks and `input` parsing included, and its handler's `caller.session` is `undefined`. A tick has no session, so a job whose `query` holds a `"$session.<claim>"` string fails the boot, naming the job, and so does a job whose `query` does not parse, with graphql-js's syntax error. Errors are logged unless `catchErrors: false`.
 
 To pass dynamic input, use `onTick` and call `gqlQuery` yourself with the variables map.
 
@@ -178,6 +178,8 @@ To pass dynamic input, use `onTick` and call `gqlQuery` yourself with the variab
 A cron job's `query`, and the `gqlQuery` that `onTick` gets, now run as operator queries, as the docs said: the page limits no longer apply, so a list read without `limit` returns every row, not the first `DEFAULT_PAGE_SIZE` (100), and a `limit` above `MAX_PAGE_SIZE` no longer fails. Set `limit` where a job reads a large table.
 
 A cron job whose `query` holds a `"$session.<claim>"` string now fails the boot, naming the job, and a `"$session."` string in a document passed to `onTick`'s `gqlQuery` throws: 0.7 bound it as text.
+
+A cron job whose `query` does not parse now fails the boot, naming the job, and a document passed to `onTick`'s `gqlQuery` that does not parse rejects with graphql-js's syntax error: 0.7 booted such a job, and answered `{ data: {} }` on each of its ticks and for such a document.
 
 ## Patterns and pitfalls
 

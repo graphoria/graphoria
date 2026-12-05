@@ -158,7 +158,8 @@ const scans = new LRUCache<string, { literal: string | undefined }>({ max: 1000 
  * The first "$session." string anywhere in a document, once per text. For the
  * documents that always run without a session: a cron job's, and those of the
  * `gqlQuery` handed to handlers, `init` and `onTick`. A document that does not
- * parse holds none: running it reports why.
+ * parse holds none: `gqlQuery` rejects with its syntax error, and a cron job's
+ * `query` fails the boot.
  */
 export const sessionLiteralOf = (query: string): string | undefined => {
   const cached = scans.get(query);

@@ -166,7 +166,7 @@ type OperationCaller = {
 };
 ```
 
-`gqlQuery` runs queries through the same handler that serves `/graphql`, as the superadmin role, whichever surface called the operation (REST, tRPC or GraphQL), and in cron jobs: it bypasses RBAC, row filters included. It runs without a session, so a document holding `"$session.<claim>"` throws, naming it.
+`gqlQuery` runs queries through the same handler that serves `/graphql`, as the superadmin role, whichever surface called the operation (REST, tRPC or GraphQL), and in cron jobs: it bypasses RBAC, row filters included. It runs without a session, so a document holding `"$session.<claim>"` throws, naming it. A document that does not parse rejects with graphql-js's syntax error.
 
 `caller` is who called the handler: `caller.role` is the role whose schema serves the call, and `caller.session` the session REST, tRPC or GraphQL resolved, `undefined` when no caller is behind the call (a cron job's document, or a `gqlQuery` one, that reaches the operation's GraphQL field). `caller.gqlQuery` runs a document as the caller: it validates the document against the caller's role's schema, without the depth and cost limits, answers `{ data: null, errors }` for one that does not parse or validate, the errors as `/graphql` lists them, and otherwise runs it with the caller's row filters and [claims](#claims-in-an-operations-query). Hooks, cron jobs and queue callbacks get no `caller`.
 
@@ -317,6 +317,8 @@ addBook: operation({
 An operation that declares no `graphql`, `rest` or `trpc` now fails the boot: one without `rest` was served nowhere. An operation may now have no REST route and be served over GraphQL or tRPC alone. A handler without `rest` declares its `type`, which no route's method implies.
 
 `"$session.<claim>"` written in an operation's own `query` now reads the caller's claim, as a role filter does: 0.7 bound it as text, which matched only rows holding `$session.<claim>`. It is read in a scalar argument of a field, a list's element included, and bound by the claim's own type, so `eq: "$session.claims.org_id"` on an `Int` column now validates; a list claim binds one value per element as the operand of `in` or `between`. Where no claim can be read it fails: at boot in an enum position (an `orderBy` direction), a directive's argument, a variable's default value, a remote-schema field's argument or a cron job's query, and when called for a caller without that claim (`Session variable $session.<claim> not found`) or in a document passed to the `gqlQuery` that handlers, `init` and `onTick` get, which runs without a session.
+
+A document passed to the `gqlQuery` that handlers, `init` and `onTick` get now rejects with graphql-js's syntax error when it does not parse, and a cron job whose `query` does not parse fails the boot, naming the job: 0.7 answered `{ data: {} }` for such a document, and booted such a job. Fix the document's syntax.
 
 ## Hooks lifecycle
 

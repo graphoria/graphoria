@@ -20,6 +20,8 @@ let dir: string;
 let engine: Awaited<ReturnType<typeof import("../index").createGraphQLEngine>>;
 // What `parseErrors`'s handler got from caller.gqlQuery, per document.
 const parseAnswers: unknown[] = [];
+// What `gqlText`'s handler got from gqlQuery.
+const gqlTextAnswers: unknown[] = [];
 
 const configure = (({ operation, z }) => {
   const items = z.object({ main_items: z.array(z.object({ id: z.number() })) });
@@ -102,6 +104,15 @@ const configure = (({ operation, z }) => {
         graphql: {},
         hooks: { init: ({ gqlQuery }) => gqlQuery(ownedBySession) },
         handler: async () => true,
+      }),
+      gqlText: operation({
+        type: "mutation",
+        input: z.object({ text: z.string() }),
+        graphql: {},
+        handler: async ({ gqlQuery }, { text }) => {
+          gqlTextAnswers.push(await gqlQuery(text));
+          return true;
+        },
       }),
       textOnInt: operation({
         type: "mutation",
@@ -247,6 +258,29 @@ describe("the gqlQuery handed to handlers and init", () => {
         ],
       },
     ]);
+  });
+
+  it.each([
+    ["query {", "Syntax Error: Expected Name, found <EOF>.", 8],
+    ["", "Syntax Error: Unexpected <EOF>.", 1],
+    ["   ", "Syntax Error: Unexpected <EOF>.", 4],
+    ['query { a(b: "$session.sub")', "Syntax Error: Expected Name, found <EOF>.", 29],
+  ])(
+    "rejects a document that does not parse with its syntax error: %p",
+    async (text, message, column) => {
+      await expect(
+        as(ana, `mutation { gqlText(input: { text: ${JSON.stringify(text)} }) }`),
+      ).rejects.toMatchObject({ message, locations: [{ line: 1, column }] });
+    },
+  );
+
+  it("answers a document that holds no operation with no data", async () => {
+    gqlTextAnswers.length = 0;
+
+    expect(
+      await as(ana, 'mutation { gqlText(input: { text: "fragment Ids on main_items { id }" }) }'),
+    ).toEqual({ data: { gqlText: true } });
+    expect(gqlTextAnswers).toEqual([{ data: {} }]);
   });
 
   it("runs a document without one as it did, unvalidated", async () => {
