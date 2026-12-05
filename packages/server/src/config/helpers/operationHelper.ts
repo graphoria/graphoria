@@ -7,7 +7,9 @@ import type {
   DefaultInput,
   HandlerOperation,
   OperationHandler,
+  OperationKind,
   OperationOptions,
+  OperationTrpcConfigZod,
   QueryOperation,
   QueryResultOf,
   TypedOperation,
@@ -35,15 +37,13 @@ type InferRestParam<T> = T extends z.ZodType<infer O> ? O : undefined;
 
 type RestMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
-type OperationKind = "query" | "mutation";
-
 /** Type-only carrier: what a typed client needs to know about an operation. Never set at runtime. */
 export type OperationTypes<TType extends OperationKind, TInput, TOutput, TTrpc extends boolean> = {
   readonly __operationTypes?: { type: TType; input: TInput; output: TOutput; trpc: TTrpc };
 };
 
 /** The `trpc` an operation declares, `{}`, or none. */
-type TrpcConfig = Record<string, never> | undefined;
+type TrpcConfig = z.input<typeof OperationTrpcConfigZod> | undefined;
 
 /** Whether an operation declares `trpc`. */
 type DeclaresTrpc<TTrpc extends TrpcConfig> = [TTrpc] extends [undefined] ? false : true;
@@ -75,7 +75,7 @@ type RestConfigInput<
 > = {
   /** Route path (e.g. `/users/:id`) */
   path: string;
-  /** HTTP method (defaults to GET) */
+  /** HTTP method. Defaults to GET for a query operation, POST for a mutation one */
   method?: TMethod;
   /** Zod schema for path parameters */
   pathParams?: TPathParams;

@@ -110,7 +110,7 @@ A call runs the pipeline its REST route runs: `init`, `beforeRequest`, the handl
 - **One input.** The procedure parses `input`, and that is the handler's input or the query's variables.
 - **`beforeRequest` gets no REST source.** Its `pathParams`, `queryParams` and `body` are always `undefined`. A hook that serves both surfaces reads `input`.
 - **The payload is unwrapped.** A query operation answers its data, after `afterRequest`, not REST's `{ data }` envelope: tRPC wraps it in its own.
-- **Cache entries are separate.** A cached query operation keeps its tRPC answers in the operation's own store, keyed by the operation, the input and the caller's `sub`, role and a digest of its other claims. A REST call and a tRPC call never share an entry, and `cache.invalidate(name, pattern?)` clears both.
+- **Cache entries are separate.** A cached query operation keeps its tRPC answers in the operation's own store, keyed by the operation, the input and the caller's `sub`, role and a digest of its other claims: all but `jti`, `iat`, `exp` and `nbf`, which each token carries afresh, so the boot refuses a cached operation whose `query` reads one of them, and a role filter that reads one shares one answer across a caller's tokens. A REST call and a tRPC call never share an entry, and `cache.invalidate(name, pattern?)` clears both.
 
 ## Errors
 

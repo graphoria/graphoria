@@ -71,6 +71,14 @@ export const RLS_USERS = {
     allowedProjects: [1],
     role: "project_member",
   },
+  /** Acme, through a claim inside an `in` list rather than a list claim. */
+  listed: {
+    username: "listed@acme.test",
+    userId: 3,
+    organizationId: 1,
+    allowedProjects: [1],
+    role: "org_member",
+  },
   /** Acme admin: whole tenant, no row filter. */
   admin: {
     username: "admin@acme.test",
@@ -177,6 +185,18 @@ const permissionsFor = (engine: DatabaseType) => {
         [app("tasks")]: {
           columns: "ALL",
           filter: { project_id: { in: "$session.claims.allowedProjects" } },
+        },
+      },
+      storedProcedures: [],
+      operations: [],
+    },
+
+    // A claim inside an `in` list, read as one outside a list.
+    org_member: {
+      tables: {
+        [app("projects")]: {
+          columns: "ALL",
+          filter: { organization_id: { in: ["$session.claims.organizationId"] } },
         },
       },
       storedProcedures: [],

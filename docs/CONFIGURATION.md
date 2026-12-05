@@ -774,6 +774,7 @@ operations: {
 operation({
   query: `query($id: String!) { user(where: { id: { eq: $id } }) { id name } }`,
   input: z.object({ id: z.string() }),
+  rest: { path: "/users/:id" },
   hooks: {
     init: async (options) => {
       // Runs on each role's first request, on any surface. Return init data.

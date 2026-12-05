@@ -57,7 +57,11 @@ The cache key is built from the request path, method, variables, and the
 session's subject, role and a digest of its other claims — so two users never
 share an entry, neither do two roles, and neither do two tokens of one user
 whose claims differ: a role filter, or the operation's own `query`, may read
-any of them. A refreshed token with the same claims keeps its entries.
+any of them. A refreshed token with the same claims keeps its entries. The
+digest leaves out `jti`, `iat`, `exp` and `nbf`, which each token carries
+afresh: the boot refuses an operation that caches and whose `query` reads one
+of them, and a role filter that reads one is keyed without it, so one cached
+answer serves all of a caller's tokens.
 
 An operation reads the stores of its [cache chain](./CONFIGURATION.md#caches) in order. With
 `memory` in front of Redis, repeats are served from the process — under 2 µs per hit in

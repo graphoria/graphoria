@@ -1,4 +1,4 @@
-import { Kind, parse } from "graphql";
+import { BREAK, Kind, parse, visit } from "graphql";
 import { z } from "zod";
 
 import type { OperationDefinitionNode } from "graphql";
@@ -61,6 +61,11 @@ export const OperationGraphQLConfigZod = z.strictObject({
 });
 
 /**
+ * Zod schema for tRPC configuration
+ */
+export const OperationTrpcConfigZod = z.strictObject({});
+
+/**
  * Zod schema for cache configuration
  */
 export const OperationCacheConfigZod = z.strictObject({
@@ -98,16 +103,15 @@ export type OperationCacheConfig = z.input<typeof OperationCacheConfigZod>;
 // Runtime Operation Validation Schema
 // ============================================================================
 
-type OperationKind = "query" | "mutation";
+const OperationKindZod = z.enum(["query", "mutation"]);
+
+export type OperationKind = z.input<typeof OperationKindZod>;
 
 type RestMethod = NonNullable<OperationRestConfig["method"]>;
 
-// An operation's kind: its `type`, else what its `rest.method` implies (absent or
-// GET: a query), else a query.
 const kindOf = ({ type, rest }: { type?: OperationKind; rest?: OperationRestConfig }) =>
   type ?? (rest && (rest.method ?? "GET") !== "GET" ? "mutation" : "query");
 
-// A route's method: the one written, else its operation's kind's.
 const methodOf = (rest: OperationRestConfig, kind: OperationKind): RestMethod =>
   rest.method ?? (kind === "query" ? "GET" : "POST");
 
@@ -124,12 +128,34 @@ const documentKindOf = (query: string) => {
   }
 };
 
+/** The claims each token carries afresh, whatever it says about its caller. */
+export const PER_TOKEN_CLAIMS: ReadonlySet<string> = new Set(["jti", "iat", "exp", "nbf"]);
+
+// The first "$session." string of a query that reads a per-token claim; undefined
+// when it does not parse, which the boot's validation reports.
+const perTokenLiteralOf = (query: string) => {
+  let literal: string | undefined;
+  try {
+    visit(parse(query), {
+      StringValue(node) {
+        const [prefix, claim = ""] = node.value.split(".");
+        if (prefix !== "$session" || !PER_TOKEN_CLAIMS.has(claim)) return undefined;
+        literal = node.value;
+        return BREAK;
+      },
+    });
+  } catch {
+    return undefined;
+  }
+  return literal;
+};
+
 export const OperationZod = z
   .strictObject({
     /** Description for documentation */
     description: z.string().optional(),
     /** What the operation does: read (`query`) or write (`mutation`). Left out, `rest.method` decides */
-    type: z.enum(["query", "mutation"]).optional(),
+    type: OperationKindZod.optional(),
     query: z.string().optional(),
     // oxlint-disable-next-line typescript/no-explicit-any
     handler: z.custom<OperationHandler<any, any, any>>().optional(),
@@ -158,7 +184,7 @@ export const OperationZod = z
     /** Serves the operation as a GraphQL mutation field */
     graphql: OperationGraphQLConfigZod.optional(),
     /** Serves the operation as a tRPC procedure */
-    trpc: z.strictObject({}).optional(),
+    trpc: OperationTrpcConfigZod.optional(),
     /** Cache configuration */
     cache: OperationCacheConfigZod.optional(),
     /** Statement timeout in milliseconds. Overrides QUERY_TIMEOUT_MS for this operation. */
@@ -198,9 +224,23 @@ export const OperationZod = z
       path: ["type"],
     },
   )
-  .refine((operation) => operation.graphql === undefined || kindOf(operation) === "mutation", {
-    message: "Operation is a query: graphql serves mutation operations only",
-    path: ["graphql"],
+  .superRefine((operation, ctx) => {
+    if (operation.graphql === undefined || kindOf(operation) === "mutation") return;
+    // The type rules ask for the kind: a handler without a rest route, a mutation document.
+    if (operation.type === undefined && operation.handler !== undefined && !operation.rest) return;
+    if (operation.query !== undefined && documentKindOf(operation.query) === "mutation") return;
+
+    const hint =
+      operation.type !== undefined || operation.handler === undefined
+        ? ""
+        : operation.rest?.method === "GET"
+          ? '; declare type: "mutation" and a method other than GET to serve it over GraphQL'
+          : '; declare type: "mutation" to serve it over GraphQL';
+    ctx.addIssue({
+      code: "custom",
+      path: ["graphql"],
+      message: `Operation is a query: graphql serves mutation operations only${hint}`,
+    });
   })
   .refine((operation) => operation.type !== "mutation" || operation.rest?.method !== "GET", {
     message: "Operation is a mutation: rest.method cannot be GET",
@@ -212,13 +252,19 @@ export const OperationZod = z
       !["PUT", "PATCH", "DELETE"].includes(operation.rest?.method ?? "GET"),
     { message: "Operation is a query: rest.method must be GET or POST", path: ["rest", "method"] },
   )
-  .refine(
-    (operation) =>
-      operation.query === undefined ||
-      kindOf(operation) === "mutation" ||
-      documentKindOf(operation.query) !== "mutation",
-    { message: 'Operation runs a GraphQL mutation: declare type: "mutation"', path: ["type"] },
-  )
+  .superRefine((operation, ctx) => {
+    if (operation.query === undefined || kindOf(operation) === "mutation") return;
+    if (documentKindOf(operation.query) !== "mutation") return;
+
+    ctx.addIssue({
+      code: "custom",
+      path: ["type"],
+      message:
+        operation.rest?.method === "GET"
+          ? 'Operation runs a GraphQL mutation: declare type: "mutation" and a method other than GET'
+          : 'Operation runs a GraphQL mutation: declare type: "mutation"',
+    });
+  })
   .superRefine((operation, ctx) => {
     if (operation.cache === undefined || operation.handler !== undefined) return;
     if (kindOf(operation) === "query") return;
@@ -228,7 +274,20 @@ export const OperationZod = z
       path: ["cache"],
       message: operation.type
         ? "Operation is a mutation: cache applies to queries only"
-        : `Operation is a mutation: cache applies to queries only; declare type: "query" to cache a query served over ${operation.rest?.method}`,
+        : operation.rest?.method === "POST"
+          ? 'Operation is a mutation: cache applies to queries only; declare type: "query" to cache a query served over POST'
+          : "Operation is a mutation: cache applies to queries only; a query is served over GET or POST",
+    });
+  })
+  // Cache keys leave the per-token claims out, so one token's answer would serve the caller's others.
+  .superRefine((operation, ctx) => {
+    const literal = operation.cache && operation.query && perTokenLiteralOf(operation.query);
+    if (!literal) return;
+
+    ctx.addIssue({
+      code: "custom",
+      path: ["cache"],
+      message: `Operation reads ${literal}, which each token carries afresh: cache keys leave it out, so remove cache or the claim`,
     });
   })
   .refine(

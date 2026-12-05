@@ -1,3 +1,4 @@
+import { GraphQLError } from "graphql";
 import { match } from "path-to-regexp";
 
 import type { BunRequest } from "bun";
@@ -50,27 +51,28 @@ export const handleRESTRequestFactory = (
   const { operationsEnhanced } = buildApiRoutes(entities, gql, auth, gqlSuperadminHandler);
 
   const routes = Object.values(operationsEnhanced);
+  type RestRoute = (typeof routes)[number] & {
+    rest: NonNullable<(typeof routes)[number]["rest"]>;
+  };
 
   // Static paths answer with one map lookup; paths with params or regex syntax
   // keep the path-to-regexp scan. The charset stays conservative so a path
   // path-to-regexp would treat specially never reaches the map.
-  const staticRoutes = new Map<string, (typeof routes)[number]>();
+  const staticRoutes = new Map<string, RestRoute>();
   // The cache key of a static route's anonymous parameterless request never
   // changes, so build it once instead of per request.
-  const staticCacheKeys = new Map<(typeof routes)[number], string>();
-  const dynamicRoutes: (typeof routes)[number][] = [];
-  for (const route of routes) {
-    // An operation without a REST route is served on its other surfaces only.
-    if (!route.rest) continue;
-
+  const staticCacheKeys = new Map<RestRoute, string>();
+  const dynamicRoutes: RestRoute[] = [];
+  // An operation without a REST route is served on its other surfaces only.
+  for (const route of routes.filter((route): route is RestRoute => route.rest !== undefined)) {
     const path = route.rest.path;
     if (/^[/a-zA-Z0-9_-]+$/.test(path)) {
-      const key = `${route.rest!.method}:${path}`;
+      const key = `${route.rest.method}:${path}`;
       if (!staticRoutes.has(key)) {
         staticRoutes.set(key, route);
         staticCacheKeys.set(
           route,
-          JSON.stringify({ pathname: path, method: route.rest!.method, variables: {} }),
+          JSON.stringify({ pathname: path, method: route.rest.method, variables: {} }),
         );
       }
     } else {
@@ -97,17 +99,27 @@ export const handleRESTRequestFactory = (
     role,
     session,
     gqlQuery: async (query, params = {}) => {
-      // An operator document's rules, with no depth or cost limit, against this role's schema.
-      const { hasErrors, validationErrors } = gql.hasErrors(query, {
-        enforceDepthLimit: false,
-        enforceCostLimit: false,
-        operator: true,
-        variables: params,
-      });
-      if (hasErrors) {
+      let verdict: ReturnType<HandleGraphQLRequest["hasErrors"]>;
+      try {
+        // An operator document's rules, with no depth or cost limit, against this role's schema.
+        verdict = gql.hasErrors(query, {
+          enforceDepthLimit: false,
+          enforceCostLimit: false,
+          operator: true,
+          variables: params,
+        });
+      } catch (error) {
+        // graphql-js's syntax error, the one GraphQLError hasErrors throws.
+        if (!(error instanceof GraphQLError)) throw error;
+        verdict = { hasErrors: true, validationErrors: [error] };
+      }
+      if (verdict.hasErrors) {
         return {
           data: null,
-          errors: validationErrors.map(({ message, locations }) => ({ message, locations })),
+          errors: verdict.validationErrors.map(({ message, locations }) => ({
+            message,
+            locations,
+          })),
         };
       }
 
@@ -187,7 +199,7 @@ export const handleRESTRequestFactory = (
         dynamicRoutes.find((a) => {
           const pathFound = a.testPath!(pathname);
 
-          if (pathFound && a.rest!.method === method) {
+          if (pathFound && a.rest.method === method) {
             pathParameters = pathFound.params as Record<string, string>;
 
             return true;
@@ -226,11 +238,11 @@ export const handleRESTRequestFactory = (
       // while `allVariables` stays identical because spreading `undefined` is a
       // no-op. Path and query values are strings on the wire, so
       // `parseStringParams` converts the keys declared as `z.boolean()` first.
-      const pathVariables = parseStringParams(route.rest!.pathParams, pathParameters);
+      const pathVariables = parseStringParams(route.rest.pathParams, pathParameters);
 
-      const queryVariables = route.rest!.queryParams
+      const queryVariables = route.rest.queryParams
         ? parseStringParams(
-            route.rest!.queryParams,
+            route.rest.queryParams,
             Object.fromEntries(new URLSearchParams(url.search).entries()),
           )
         : undefined;
@@ -239,10 +251,10 @@ export const handleRESTRequestFactory = (
 
       // Read on every method but GET, only where a schema parses it: boot
       // refuses `rest.body` on a GET route.
-      if (route.rest!.body) {
+      if (route.rest.body) {
         const body = req.body ? await req.json() : {};
 
-        bodyVariables = route.rest!.body.parse(body) as Record<string, unknown>;
+        bodyVariables = route.rest.body.parse(body) as Record<string, unknown>;
       }
 
       // Prepare all variables for the request

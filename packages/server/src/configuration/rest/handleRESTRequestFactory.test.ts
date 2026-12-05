@@ -1139,6 +1139,29 @@ describe("handleRESTRequestFactory caller", () => {
     expect(ran).toBe(false);
   });
 
+  it("rejects with an error that is not a syntax error", async () => {
+    let caller: Caller;
+    const gql = {
+      ...stubGql(),
+      hasErrors: () => {
+        throw new Error("no schema");
+      },
+    };
+    const factory = handleRESTRequestFactory(
+      stubEntities("peek", {
+        handler: (options: { caller: Caller }) => {
+          caller = options.caller;
+          return true;
+        },
+      }),
+      gql,
+    );
+
+    await factory.handler(new URL("http://x/test"), "/test", "GET", fakeReq());
+
+    await expect(caller.gqlQuery("query { ping }")).rejects.toThrow("no schema");
+  });
+
   it("hands init no caller", async () => {
     let initOptions: Record<string, unknown> = {};
     const factory = handleRESTRequestFactory(

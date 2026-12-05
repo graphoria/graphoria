@@ -58,6 +58,21 @@ const boot = async (operations: ConfigurationInput["operations"], options: Parti
   });
 };
 
+const warningsOf = async (
+  operations: ConfigurationInput["operations"],
+  message: string,
+  options: Partial<Env> = {},
+) => {
+  const { logger } = await import("../logging");
+  const warn = spyOn(logger("graphoria"), "warn").mockImplementation((() => {}) as never);
+  try {
+    await (await boot(operations, options)).close();
+    return warn.mock.calls.filter(([, logged]) => logged === message);
+  } finally {
+    warn.mockRestore();
+  }
+};
+
 describe("an operation whose query does not validate", () => {
   it("fails the boot with graphql-js's messages", async () => {
     await expect(
@@ -79,57 +94,64 @@ describe("the boot warning for 0.7's GraphQL mutations", () => {
     read: { query: "query { main_items { id } }", rest: { path: "/read" } },
   } as const;
 
-  const warningsOf = async (options: Partial<Env> = {}) => {
-    const { logger } = await import("../logging");
-    const warn = spyOn(logger("graphoria"), "warn").mockImplementation((() => {}) as never);
-    try {
-      await (await boot(operations, options)).close();
-      return warn.mock.calls.filter(([, message]) => message === MESSAGE);
-    } finally {
-      warn.mockRestore();
-    }
-  };
-
   // Read as written: 0.7 could write no type, and served every method but GET.
   it("names each operation 0.7 served that declares no graphql", async () => {
-    expect(await warningsOf()).toEqual([[{ operations: ["legacy"] }, MESSAGE]]);
+    expect(await warningsOf(operations, MESSAGE)).toEqual([[{ operations: ["legacy"] }, MESSAGE]]);
   });
 
-  it("stays quiet with GraphQL off", async () => {
-    expect(await warningsOf({ graphqlEnabled: false })).toEqual([]);
+  it("names them with GraphQL off too", async () => {
+    expect(await warningsOf(operations, MESSAGE, { graphqlEnabled: false })).toEqual([
+      [{ operations: ["legacy"] }, MESSAGE],
+    ]);
   });
 });
 
 describe("the boot warning for an operation no endpoint serves", () => {
   const MESSAGE = "every surface these operations declare is off: no endpoint serves them";
+  const handler = async () => true;
   const operations = {
     viaTrpc: { query: "query { main_items { id } }", trpc: {} },
     viaRest: { query: "query { main_items { id } }", rest: { path: "/via-rest" } },
+    viaGraphql: { type: "mutation", handler, graphql: {} },
+    viaRestAndGraphql: { type: "mutation", handler, rest: { path: "/via-both" }, graphql: {} },
   } as const;
-
-  const warningsOf = async (options: Partial<Env>) => {
-    const { logger } = await import("../logging");
-    const warn = spyOn(logger("graphoria"), "warn").mockImplementation((() => {}) as never);
-    try {
-      await (await boot(operations, options)).close();
-      return warn.mock.calls.filter(([, message]) => message === MESSAGE);
-    } finally {
-      warn.mockRestore();
-    }
-  };
 
   it("names each operation whose every surface is off", async () => {
     const { env } = await import("../singletons/env");
 
-    expect(await warningsOf({ trpc: { ...env.trpc, enabled: false } })).toEqual([
-      [{ operations: ["viaTrpc"] }, MESSAGE],
-    ]);
+    expect(
+      await warningsOf(operations, MESSAGE, { trpc: { ...env.trpc, enabled: false } }),
+    ).toEqual([[{ operations: ["viaTrpc"] }, MESSAGE]]);
+  });
+
+  it("names an operation only REST serves while REST is off, not one GraphQL serves too", async () => {
+    const { env } = await import("../singletons/env");
+
+    expect(
+      await warningsOf(operations, MESSAGE, {
+        restEnabled: false,
+        trpc: { ...env.trpc, enabled: true },
+      }),
+    ).toEqual([[{ operations: ["viaRest"] }, MESSAGE]]);
+  });
+
+  it("names an operation only GraphQL serves while GraphQL is off", async () => {
+    const { env } = await import("../singletons/env");
+
+    expect(
+      await warningsOf(operations, MESSAGE, {
+        graphqlEnabled: false,
+        trpc: { ...env.trpc, enabled: true },
+      }),
+    ).toEqual([[{ operations: ["viaGraphql"] }, MESSAGE]]);
   });
 
   it("stays quiet while a surface of each is on", async () => {
     const { env } = await import("../singletons/env");
 
-    expect(await warningsOf({ trpc: { ...env.trpc, enabled: true } })).toEqual([]);
+    expect(await warningsOf(operations, MESSAGE, { trpc: { ...env.trpc, enabled: true } })).toEqual(
+      [],
+    );
   });
 });
 

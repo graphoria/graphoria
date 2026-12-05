@@ -230,7 +230,7 @@ const bootAnalyzedConfiguration = async (
   const configurationInput = await loadConfiguration(env.configuration);
   const projectConfiguration: Configuration = ConfigurationZod.parse(configurationInput);
 
-  if (env.graphqlEnabled) warnDroppedGraphQLMutations(configurationInput.operations);
+  warnDroppedGraphQLMutations(configurationInput.operations);
   warnUnservedOperations(projectConfiguration.operations, env);
 
   // The stores the env names need only the configuration, so a misnamed one

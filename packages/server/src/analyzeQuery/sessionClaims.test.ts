@@ -8,7 +8,13 @@ import {
   ValuesOfCorrectTypeRule,
 } from "graphql";
 
-import type { FieldNode, OperationDefinitionNode, ValidationRule } from "graphql";
+import type {
+  ConstObjectFieldNode,
+  ConstValueNode,
+  FieldNode,
+  OperationDefinitionNode,
+  ValidationRule,
+} from "graphql";
 
 import {
   claimOf,
@@ -174,6 +180,88 @@ describe("withClaims", () => {
       ],
     });
     expect(JSON.stringify(node)).toContain("$session.sub");
+  });
+
+  it("puts a list claim in place as it is, reading no string inside it", () => {
+    const node = fieldOf('mutation { tag(tags: ["$session.claims.team"]) }');
+    const session = { sub: "ana", claims: { team: ["$session.sub", "plain"] } };
+
+    expect(withClaims(node, session).arguments![0]!.value).toEqual({
+      kind: Kind.LIST,
+      loc: expect.anything(),
+      values: [
+        {
+          kind: Kind.LIST,
+          values: [
+            { kind: Kind.STRING, value: "$session.sub" },
+            { kind: Kind.STRING, value: "plain" },
+          ],
+        },
+      ],
+    });
+  });
+
+  it("puts an object claim in place as it is, reading no string inside it", () => {
+    const node = fieldOf('mutation { tag(input: "$session.claims.who") }');
+    const session = { sub: "ana", claims: { who: { owner: "$session.sub" } } };
+
+    expect(withClaims(node, session).arguments![0]!.value).toEqual({
+      kind: Kind.OBJECT,
+      fields: [
+        {
+          kind: Kind.OBJECT_FIELD,
+          name: { kind: Kind.NAME, value: "owner" },
+          value: { kind: Kind.STRING, value: "$session.sub" },
+        },
+      ],
+    });
+  });
+
+  it("puts a claim that names itself in place once", () => {
+    const node = fieldOf('mutation { tag(tags: "$session.claims.tags") }');
+    const session = { claims: { tags: ["$session.claims.tags"] } };
+
+    expect(withClaims(node, session).arguments![0]!.value).toEqual({
+      kind: Kind.LIST,
+      values: [{ kind: Kind.STRING, value: "$session.claims.tags" }],
+    });
+  });
+
+  it("keeps a string claim that begins with $session. as its text", () => {
+    const node = fieldOf('mutation { tag(owner: "$session.claims.alias") }');
+    const session = { sub: "ana", claims: { alias: "$session.sub" } };
+
+    expect(withClaims(node, session).arguments![0]!.value).toEqual({
+      kind: Kind.STRING,
+      value: "$session.sub",
+    });
+  });
+
+  it("gives each JSON value of a claim its literal", () => {
+    const node = fieldOf('mutation { tag(input: "$session.claims.all") }');
+    const session = { claims: { all: { n: null, on: true, i: 2, f: 1.5, l: [[3], { s: "x" }] } } };
+    const field = (name: string, value: ConstValueNode): ConstObjectFieldNode => ({
+      kind: Kind.OBJECT_FIELD,
+      name: { kind: Kind.NAME, value: name },
+      value,
+    });
+
+    expect(withClaims(node, session).arguments![0]!.value).toEqual({
+      kind: Kind.OBJECT,
+      fields: [
+        field("n", { kind: Kind.NULL }),
+        field("on", { kind: Kind.BOOLEAN, value: true }),
+        field("i", { kind: Kind.INT, value: "2" }),
+        field("f", { kind: Kind.FLOAT, value: "1.5" }),
+        field("l", {
+          kind: Kind.LIST,
+          values: [
+            { kind: Kind.LIST, values: [{ kind: Kind.INT, value: "3" }] },
+            { kind: Kind.OBJECT, fields: [field("s", { kind: Kind.STRING, value: "x" })] },
+          ],
+        }),
+      ],
+    });
   });
 
   it("fails without the claim, naming it", () => {

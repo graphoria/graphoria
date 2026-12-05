@@ -1,4 +1,5 @@
 import { Cron } from "croner";
+import { parse } from "graphql";
 
 import type { GqlQueryFn } from "../types/common";
 import type { CronJob } from "../types/configuration";
@@ -34,6 +35,18 @@ export interface ScheduledCronJob {
     currentRun: Date | null;
   };
 }
+
+// Every tick of the job would fail on it.
+const assertParses = (config: CronJob) => {
+  if (config.query === undefined) return;
+  try {
+    parse(config.query);
+  } catch (error) {
+    throw new Error(
+      `Cron job "${config.name}" has a query that does not parse: ${(error as Error).message}`,
+    );
+  }
+};
 
 // A tick has no session, so a claim its query names could never be read.
 const assertSessionless = (config: CronJob) => {
@@ -187,7 +200,8 @@ export const startCronJobs = async (jobs: CronJob[], gqlQuery: GqlQueryFn<true>)
 
   // Schedule all jobs
   for (const jobConfig of jobs) {
-    // Outside the try: this fails the boot, where a pattern croner refuses skips the job.
+    // Outside the try: these fail the boot, where a pattern croner refuses skips the job.
+    assertParses(jobConfig);
     assertSessionless(jobConfig);
 
     try {
@@ -282,6 +296,7 @@ export const startCronJobs = async (jobs: CronJob[], gqlQuery: GqlQueryFn<true>)
       if (scheduledJobs.has(config.name)) {
         throw new Error(`Cron job with name "${config.name}" already exists`);
       }
+      assertParses(config);
       assertSessionless(config);
       const scheduled = createScheduledJob(config, gqlQuery);
       scheduledJobs.set(config.name, scheduled);

@@ -45,10 +45,12 @@ const configure = (({ operation, z }) => ({
       handler: async (_options, input) => input,
     }),
     relayText: operation({
+      type: "mutation",
       query: "mutation ($id: Int!) { bump(input: { n: $id }) { n } }",
       rest: { path: "/relay-text/:id", method: "POST", pathParams: z.object({ id: z.string() }) },
     }),
     relayNumber: operation({
+      type: "mutation",
       query: "mutation ($id: Int!) { bump(input: { n: $id }) { n } }",
       rest: {
         path: "/relay-number/:id",

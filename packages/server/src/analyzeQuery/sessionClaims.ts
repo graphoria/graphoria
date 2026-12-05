@@ -158,7 +158,8 @@ const scans = new LRUCache<string, { literal: string | undefined }>({ max: 1000 
  * The first "$session." string anywhere in a document, once per text. For the
  * documents that always run without a session: a cron job's, and those of the
  * `gqlQuery` handed to handlers, `init` and `onTick`. A document that does not
- * parse holds none: running it reports why.
+ * parse holds none: `gqlQuery` rejects with its syntax error, and a cron job's
+ * `query` fails the boot.
  */
 export const sessionLiteralOf = (query: string): string | undefined => {
   const cached = scans.get(query);
@@ -204,14 +205,17 @@ const literalOf = (value: unknown): ConstValueNode => {
 /**
  * A root field's node with each claim its arguments name in place of the
  * literal. A copy: the node belongs to the cached analysis, which every request
- * of the document shares.
+ * of the document shares. Replaced on leave, as graphql-js does not visit a node
+ * returned there: a claim's value is data, and a string inside it is no claim.
  */
 export const withClaims = (node: FieldNode, session: SessionContext | undefined): FieldNode => ({
   ...node,
   arguments: node.arguments?.map((argument) =>
     visit(argument, {
-      StringValue: (value) =>
-        isSessionLiteral(value.value) ? literalOf(claimOf(value.value, session)) : undefined,
+      StringValue: {
+        leave: (value) =>
+          isSessionLiteral(value.value) ? literalOf(claimOf(value.value, session)) : undefined,
+      },
     }),
   ),
 });

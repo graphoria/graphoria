@@ -902,6 +902,9 @@ export const handleGraphQLRequestFactory = (
     variables?: Record<string, unknown>,
     req?: BunRequest,
   ) => {
+    // Throws graphql-js's syntax error, which the handler answers as { data: {} }.
+    if (!getCacheEntry(query)) parse(query);
+
     const literal = sessionLiteralOf(query);
     if (literal) {
       throw new Error(

@@ -18,6 +18,10 @@ process.env.LOG_LEVEL ??= "silent";
 
 let dir: string;
 let engine: Awaited<ReturnType<typeof import("../index").createGraphQLEngine>>;
+// What `parseErrors`'s handler got from caller.gqlQuery, per document.
+const parseAnswers: unknown[] = [];
+// What `gqlText`'s handler got from gqlQuery.
+const gqlTextAnswers: unknown[] = [];
 
 const configure = (({ operation, z }) => {
   const items = z.object({ main_items: z.array(z.object({ id: z.number() })) });
@@ -62,6 +66,13 @@ const configure = (({ operation, z }) => {
         output: z.object({ echoOwner: z.object({ owner: z.string(), tags: z.array(z.string()) }) }),
         graphql: {},
       }),
+      teamTags: operation({
+        type: "mutation",
+        query:
+          'mutation { echoOwner(input: { owner: "$session.sub", tags: "$session.claims.team" }) { owner tags } }',
+        output: z.object({ echoOwner: z.object({ owner: z.string(), tags: z.array(z.string()) }) }),
+        graphql: {},
+      }),
       fromHandler: operation({
         type: "mutation",
         output: count,
@@ -80,11 +91,28 @@ const configure = (({ operation, z }) => {
           return { count: data?.main_items.length ?? 0 };
         },
       }),
+      parseErrors: operation({
+        type: "mutation",
+        graphql: {},
+        handler: async ({ caller }) => {
+          for (const text of ["query {", "", "   "]) parseAnswers.push(await caller.gqlQuery(text));
+          return true;
+        },
+      }),
       fromInit: operation({
         type: "mutation",
         graphql: {},
         hooks: { init: ({ gqlQuery }) => gqlQuery(ownedBySession) },
         handler: async () => true,
+      }),
+      gqlText: operation({
+        type: "mutation",
+        input: z.object({ text: z.string() }),
+        graphql: {},
+        handler: async ({ gqlQuery }, { text }) => {
+          gqlTextAnswers.push(await gqlQuery(text));
+          return true;
+        },
       }),
       textOnInt: operation({
         type: "mutation",
@@ -165,6 +193,14 @@ describe("an operation's query reading its caller's claims", () => {
     });
   });
 
+  it("puts a claim's value in place as it is, reading no string inside it", async () => {
+    const session = { sub: "ana", claims: { team: ["$session.sub", "plain"] } };
+
+    expect(await as(session, "mutation { teamTags { echoOwner { owner tags } } }")).toEqual({
+      data: { teamTags: { echoOwner: { owner: "ana", tags: ["$session.sub", "plain"] } } },
+    });
+  });
+
   it("fails without the claim, or without a session, naming it", async () => {
     await expect(idsOf({ sub: "ana" }, "byOrg")).rejects.toThrow(
       "Session variable $session.claims.org_id not found",
@@ -195,6 +231,56 @@ describe("the gqlQuery handed to handlers and init", () => {
     expect(await as(ana, "mutation { viaCaller { count } }")).toEqual({
       data: { viaCaller: { count: 2 } },
     });
+  });
+
+  it("answers a caller.gqlQuery document that does not parse with its syntax error", async () => {
+    expect(await as(ana, "mutation { parseErrors }")).toEqual({ data: { parseErrors: true } });
+    expect(parseAnswers).toEqual([
+      {
+        data: null,
+        errors: [
+          {
+            message: "Syntax Error: Expected Name, found <EOF>.",
+            locations: [{ line: 1, column: 8 }],
+          },
+        ],
+      },
+      {
+        data: null,
+        errors: [
+          { message: "Syntax Error: Unexpected <EOF>.", locations: [{ line: 1, column: 1 }] },
+        ],
+      },
+      {
+        data: null,
+        errors: [
+          { message: "Syntax Error: Unexpected <EOF>.", locations: [{ line: 1, column: 4 }] },
+        ],
+      },
+    ]);
+  });
+
+  it.each([
+    ["query {", "Syntax Error: Expected Name, found <EOF>.", 8],
+    ["", "Syntax Error: Unexpected <EOF>.", 1],
+    ["   ", "Syntax Error: Unexpected <EOF>.", 4],
+    ['query { a(b: "$session.sub")', "Syntax Error: Expected Name, found <EOF>.", 29],
+  ])(
+    "rejects a document that does not parse with its syntax error: %p",
+    async (text, message, column) => {
+      await expect(
+        as(ana, `mutation { gqlText(input: { text: ${JSON.stringify(text)} }) }`),
+      ).rejects.toMatchObject({ message, locations: [{ line: 1, column }] });
+    },
+  );
+
+  it("answers a document that holds no operation with no data", async () => {
+    gqlTextAnswers.length = 0;
+
+    expect(
+      await as(ana, 'mutation { gqlText(input: { text: "fragment Ids on main_items { id }" }) }'),
+    ).toEqual({ data: { gqlText: true } });
+    expect(gqlTextAnswers).toEqual([{ data: {} }]);
   });
 
   it("runs a document without one as it did, unvalidated", async () => {

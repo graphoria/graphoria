@@ -166,9 +166,9 @@ type OperationCaller = {
 };
 ```
 
-`gqlQuery` runs queries through the same handler that serves `/graphql`, as the superadmin role, whichever surface called the operation (REST, tRPC or GraphQL), and in cron jobs: it bypasses RBAC, row filters included. It runs without a session, so a document holding `"$session.<claim>"` throws, naming it.
+`gqlQuery` runs queries through the same handler that serves `/graphql`, as the superadmin role, whichever surface called the operation (REST, tRPC or GraphQL), and in cron jobs: it bypasses RBAC, row filters included. It runs without a session, so a document holding `"$session.<claim>"` throws, naming it. A document that does not parse rejects with graphql-js's syntax error.
 
-`caller` is who called the handler: `caller.role` is the role whose schema serves the call, and `caller.session` the session REST, tRPC or GraphQL resolved, `undefined` when no caller is behind the call (a cron job's document, or a `gqlQuery` one, that reaches the operation's GraphQL field). `caller.gqlQuery` runs a document as the caller: it validates the document against the caller's role's schema, without the depth and cost limits, answers `{ data: null, errors }` for one that does not validate, the errors as `/graphql` lists them, and otherwise runs it with the caller's row filters and [claims](#claims-in-an-operations-query). Hooks, cron jobs and queue callbacks get no `caller`.
+`caller` is who called the handler: `caller.role` is the role whose schema serves the call, and `caller.session` the session REST, tRPC or GraphQL resolved, `undefined` when no caller is behind the call (a cron job's document, or a `gqlQuery` one, that reaches the operation's GraphQL field). `caller.gqlQuery` runs a document as the caller: it validates the document against the caller's role's schema, without the depth and cost limits, answers `{ data: null, errors }` for one that does not parse or validate, the errors as `/graphql` lists them, and otherwise runs it with the caller's row filters and [claims](#claims-in-an-operations-query). Hooks, cron jobs and queue callbacks get no `caller`.
 
 ```typescript
 addBook: operation({
@@ -291,11 +291,11 @@ A `PUT`, `PATCH` or `DELETE` operation's body is now parsed by its `rest.body`, 
 
 An operation whose `query` does not validate now fails the boot, auth on or off, with graphql-js's messages (`Endpoint <key> has invalid query: …`). With auth off, or granted to no role but the superadmin one, it booted and every call answered `401`. This covers a `query` that reads a [remote schema](./REMOTE_SCHEMAS.md) unreachable at boot, whose fields are then absent: with auth on and a role granted the operation, 0.7 failed that boot too.
 
-An operation now has a `type`, `query` or `mutation`, which GraphQL, tRPC and the typed client read. Left out, it comes from `rest.method` (none or `GET`: a query, any other: a mutation), so an operation written for 0.7 keeps its kind. Two now fail the boot: one whose `query` is a GraphQL mutation on a `GET` route, or without `rest`, and a cached query served over a method other than `GET`, which that method makes a mutation. Write `type: "mutation"` with a method other than `GET`, or `type: "query"`:
+An operation now has a `type`, `query` or `mutation`, which GraphQL, tRPC and the typed client read. Left out, it comes from `rest.method` (none or `GET`: a query, any other: a mutation), so an operation written for 0.7 keeps its kind. Two now fail the boot: one whose `query` is a GraphQL mutation on a `GET` route, or without `rest`, and a cached query served over a method other than `GET`, which that method makes a mutation. For the first, write `type: "mutation"` and a method other than `GET`. For the second, write `type: "query"` on a `POST` route, and serve a query on `PUT`, `PATCH` or `DELETE` over `GET` or `POST`, the methods a query takes. Writing `type: "query"` on an operation that 0.7 served as a GraphQL mutation, any method but `GET`, drops that mutation, since GraphQL serves mutation operations only, and the boot's warning for 0.7's GraphQL mutations does not name it:
 
 ```typescript
 searchBooks: operation({
-  type: "query", // 0.7 read the POST as a mutation, which cannot cache
+  type: "query", // without it, the POST makes it a mutation, which cannot cache
   query: "query ($q: String!) { main_books(where: { title: { like: $q } }) { id title } }",
   rest: { path: "/books/search", method: "POST", body: z.object({ q: z.string() }) },
   cache: { ttl: 10_000 },
@@ -317,6 +317,12 @@ addBook: operation({
 An operation that declares no `graphql`, `rest` or `trpc` now fails the boot: one without `rest` was served nowhere. An operation may now have no REST route and be served over GraphQL or tRPC alone. A handler without `rest` declares its `type`, which no route's method implies.
 
 `"$session.<claim>"` written in an operation's own `query` now reads the caller's claim, as a role filter does: 0.7 bound it as text, which matched only rows holding `$session.<claim>`. It is read in a scalar argument of a field, a list's element included, and bound by the claim's own type, so `eq: "$session.claims.org_id"` on an `Int` column now validates; a list claim binds one value per element as the operand of `in` or `between`. Where no claim can be read it fails: at boot in an enum position (an `orderBy` direction), a directive's argument, a variable's default value, a remote-schema field's argument or a cron job's query, and when called for a caller without that claim (`Session variable $session.<claim> not found`) or in a document passed to the `gqlQuery` that handlers, `init` and `onTick` get, which runs without a session.
+
+`OperationHandler`'s options are now `OperationHandlerOptions`, which require `caller`: code that calls a handler itself, such as its unit tests, passes one.
+
+A document passed to the `gqlQuery` that handlers, `init` and `onTick` get now rejects with graphql-js's syntax error when it does not parse, and a cron job whose `query` does not parse fails the boot, naming the job: 0.7 answered `{ data: {} }` for such a document, and booted such a job. Fix the document's syntax.
+
+A cached operation whose `query` holds `"$session.jti"`, `"$session.iat"`, `"$session.exp"` or `"$session.nbf"` now fails the boot, naming the string: cache keys leave those claims out, which each token carries afresh, so one token's answer would serve the caller's other tokens. 0.7 bound such a string as text. Remove `cache`, or the string.
 
 ## Hooks lifecycle
 
@@ -397,7 +403,7 @@ cache: {
 }
 ```
 
-Caches are operation-scoped. These fields shape the in-process `memory` store; whether the operation also reads a Redis store comes from [`caches`](./CONFIGURATION.md#caches) or its own `stores`. See [Cache Configuration](./CONFIGURATION.md#cache-configuration). The cache key is built from the path, the method, the resolved input and the caller's `sub`, role and a digest of its other claims — two requests share a cache entry only when all of these match. A [tRPC](./TRPC.md) call keeps its own entries in the same store, keyed by the operation, the resolved input and the same `sub`, role and claims digest, so the two surfaces never share an entry.
+Caches are operation-scoped. These fields shape the in-process `memory` store; whether the operation also reads a Redis store comes from [`caches`](./CONFIGURATION.md#caches) or its own `stores`. See [Cache Configuration](./CONFIGURATION.md#cache-configuration). The cache key is built from the path, the method, the resolved input and the caller's `sub`, role and a digest of its other claims — two requests share a cache entry only when all of these match. A [tRPC](./TRPC.md) call keeps its own entries in the same store, keyed by the operation, the resolved input and the same `sub`, role and claims digest, so the two surfaces never share an entry. The digest leaves out `jti`, `iat`, `exp` and `nbf`, which each token carries afresh, so the boot refuses an operation that caches and whose `query` reads `"$session.jti"`, `"$session.iat"`, `"$session.exp"` or `"$session.nbf"`.
 
 To invalidate a cache from outside the request flow, attach a queue subscriber and call `cache.invalidate(operationName, pattern?)` from its handler. See [Queues](./QUEUES.md) for examples. With `memory` in front of Redis, see [invalidation across processes](./CONFIGURATION.md#caches).
 
@@ -439,7 +445,7 @@ A role missing the operation name from its `operations` list will not see the op
 
 ### Claims in an operation's query
 
-`"$session.<claim>"` in an operation's own `query` reads the caller's claim, as a role filter does (see [Session variables](./PERMISSIONS.md)), and so does one in a `caller.gqlQuery` document. It is read in a scalar argument of a field, a list's element and an input object's field included, and bound as a parameter of the claim's own type: a number for an `Int` column. Give a claim the column's type, as a role filter needs too: a number claim compared with a text column fails the call on PostgreSQL and SQL Server, while MySQL converts the text to a number.
+`"$session.<claim>"` in an operation's own `query` reads the caller's claim, as a role filter does (see [Session variables](./PERMISSIONS.md)), and so does one in a `caller.gqlQuery` document. It is read in a scalar argument of a field, a list's element and an input object's field included, and bound as a parameter of the claim's own type: a number for an `Int` column. A claim's value is used as it is, so a string inside it that begins with `$session.` is not read as another claim. Give a claim the column's type, as a role filter needs too: a number claim compared with a text column fails the call on PostgreSQL and SQL Server, while MySQL converts the text to a number.
 
 ```typescript
 orgBooks: operation({
@@ -454,6 +460,7 @@ orgBooks: operation({
 - A caller without the claim fails the call with `Session variable $session.<claim> not found`: an anonymous caller, a caller whose token lacks that claim, a call that has no caller. REST answers it `400` (`401` on a cached query), tRPC `500` with the error logged, GraphQL with the error.
 - The `gqlQuery` handed to handlers, `init` and `onTick`, and a cron job's own `query`, run without a session: a `"$session."` string in their documents throws when called, or fails the boot for a cron job. Read the caller's claims with `caller.gqlQuery`.
 - A caller's own document, sent to `/graphql`, MCP or the agent, keeps the text as typed.
+- An operation that caches may not read `"$session.jti"`, `"$session.iat"`, `"$session.exp"` or `"$session.nbf"`: each token carries those claims afresh, and cache keys leave them out, so the boot refuses it.
 
 ## Calling operations
 
