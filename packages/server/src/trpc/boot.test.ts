@@ -53,6 +53,7 @@ const configure = (({ operation, z }) => ({
       trpc: {},
     }),
     addItem: operation({
+      type: "mutation",
       input: z.object({ name: z.string() }),
       output: z.object({ count: z.number() }),
       rest: { path: "/items", method: "POST" },

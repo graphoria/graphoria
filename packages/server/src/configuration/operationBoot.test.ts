@@ -95,8 +95,10 @@ describe("the boot warning for 0.7's GraphQL mutations", () => {
     expect(await warningsOf()).toEqual([[{ operations: ["legacy"] }, MESSAGE]]);
   });
 
-  it("stays quiet with GraphQL off", async () => {
-    expect(await warningsOf({ graphqlEnabled: false })).toEqual([]);
+  it("names them with GraphQL off too", async () => {
+    expect(await warningsOf({ graphqlEnabled: false })).toEqual([
+      [{ operations: ["legacy"] }, MESSAGE],
+    ]);
   });
 });
 
