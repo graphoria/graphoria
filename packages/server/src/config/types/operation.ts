@@ -61,6 +61,11 @@ export const OperationGraphQLConfigZod = z.strictObject({
 });
 
 /**
+ * Zod schema for tRPC configuration
+ */
+export const OperationTrpcConfigZod = z.strictObject({});
+
+/**
  * Zod schema for cache configuration
  */
 export const OperationCacheConfigZod = z.strictObject({
@@ -98,16 +103,15 @@ export type OperationCacheConfig = z.input<typeof OperationCacheConfigZod>;
 // Runtime Operation Validation Schema
 // ============================================================================
 
-type OperationKind = "query" | "mutation";
+const OperationKindZod = z.enum(["query", "mutation"]);
+
+export type OperationKind = z.input<typeof OperationKindZod>;
 
 type RestMethod = NonNullable<OperationRestConfig["method"]>;
 
-// An operation's kind: its `type`, else what its `rest.method` implies (absent or
-// GET: a query), else a query.
 const kindOf = ({ type, rest }: { type?: OperationKind; rest?: OperationRestConfig }) =>
   type ?? (rest && (rest.method ?? "GET") !== "GET" ? "mutation" : "query");
 
-// A route's method: the one written, else its operation's kind's.
 const methodOf = (rest: OperationRestConfig, kind: OperationKind): RestMethod =>
   rest.method ?? (kind === "query" ? "GET" : "POST");
 
@@ -151,7 +155,7 @@ export const OperationZod = z
     /** Description for documentation */
     description: z.string().optional(),
     /** What the operation does: read (`query`) or write (`mutation`). Left out, `rest.method` decides */
-    type: z.enum(["query", "mutation"]).optional(),
+    type: OperationKindZod.optional(),
     query: z.string().optional(),
     // oxlint-disable-next-line typescript/no-explicit-any
     handler: z.custom<OperationHandler<any, any, any>>().optional(),
@@ -180,7 +184,7 @@ export const OperationZod = z
     /** Serves the operation as a GraphQL mutation field */
     graphql: OperationGraphQLConfigZod.optional(),
     /** Serves the operation as a tRPC procedure */
-    trpc: z.strictObject({}).optional(),
+    trpc: OperationTrpcConfigZod.optional(),
     /** Cache configuration */
     cache: OperationCacheConfigZod.optional(),
     /** Statement timeout in milliseconds. Overrides QUERY_TIMEOUT_MS for this operation. */

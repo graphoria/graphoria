@@ -366,7 +366,6 @@ export const generateMutationType = (mergedEntities: MergedEntities, hasRoles: b
 
   const atLeastOneQueue = mergedEntities.queues.length > 0 && publishers.length > 0;
 
-  // The operations that declare graphql
   const operationsWithMutations = Object.entries(mergedEntities.operations)
     .filter(([, operationConfig]) => operationConfig.graphql && operationConfig.type === "mutation")
     .map(([operationName, operationConfig]) => {
