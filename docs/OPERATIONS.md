@@ -291,11 +291,11 @@ A `PUT`, `PATCH` or `DELETE` operation's body is now parsed by its `rest.body`, 
 
 An operation whose `query` does not validate now fails the boot, auth on or off, with graphql-js's messages (`Endpoint <key> has invalid query: …`). With auth off, or granted to no role but the superadmin one, it booted and every call answered `401`. This covers a `query` that reads a [remote schema](./REMOTE_SCHEMAS.md) unreachable at boot, whose fields are then absent: with auth on and a role granted the operation, 0.7 failed that boot too.
 
-An operation now has a `type`, `query` or `mutation`, which GraphQL, tRPC and the typed client read. Left out, it comes from `rest.method` (none or `GET`: a query, any other: a mutation), so an operation written for 0.7 keeps its kind. Two now fail the boot: one whose `query` is a GraphQL mutation on a `GET` route, or without `rest`, and a cached query served over a method other than `GET`, which that method makes a mutation. Write `type: "mutation"` with a method other than `GET`, or `type: "query"`:
+An operation now has a `type`, `query` or `mutation`, which GraphQL, tRPC and the typed client read. Left out, it comes from `rest.method` (none or `GET`: a query, any other: a mutation), so an operation written for 0.7 keeps its kind. Two now fail the boot: one whose `query` is a GraphQL mutation on a `GET` route, or without `rest`, and a cached query served over a method other than `GET`, which that method makes a mutation. For the first, write `type: "mutation"` and a method other than `GET`. For the second, write `type: "query"` on a `POST` route, and serve a query on `PUT`, `PATCH` or `DELETE` over `GET` or `POST`, the methods a query takes. Writing `type: "query"` on an operation that 0.7 served as a GraphQL mutation, any method but `GET`, drops that mutation, since GraphQL serves mutation operations only, and the boot's warning for 0.7's GraphQL mutations does not name it:
 
 ```typescript
 searchBooks: operation({
-  type: "query", // 0.7 read the POST as a mutation, which cannot cache
+  type: "query", // without it, the POST makes it a mutation, which cannot cache
   query: "query ($q: String!) { main_books(where: { title: { like: $q } }) { id title } }",
   rest: { path: "/books/search", method: "POST", body: z.object({ q: z.string() }) },
   cache: { ttl: 10_000 },

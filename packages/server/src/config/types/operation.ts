@@ -220,9 +220,23 @@ export const OperationZod = z
       path: ["type"],
     },
   )
-  .refine((operation) => operation.graphql === undefined || kindOf(operation) === "mutation", {
-    message: "Operation is a query: graphql serves mutation operations only",
-    path: ["graphql"],
+  .superRefine((operation, ctx) => {
+    if (operation.graphql === undefined || kindOf(operation) === "mutation") return;
+    // The type rules ask for the kind: a handler without a rest route, a mutation document.
+    if (operation.type === undefined && operation.handler !== undefined && !operation.rest) return;
+    if (operation.query !== undefined && documentKindOf(operation.query) === "mutation") return;
+
+    const hint =
+      operation.type !== undefined || operation.handler === undefined
+        ? ""
+        : operation.rest?.method === "GET"
+          ? '; declare type: "mutation" and a method other than GET to serve it over GraphQL'
+          : '; declare type: "mutation" to serve it over GraphQL';
+    ctx.addIssue({
+      code: "custom",
+      path: ["graphql"],
+      message: `Operation is a query: graphql serves mutation operations only${hint}`,
+    });
   })
   .refine((operation) => operation.type !== "mutation" || operation.rest?.method !== "GET", {
     message: "Operation is a mutation: rest.method cannot be GET",
@@ -234,13 +248,19 @@ export const OperationZod = z
       !["PUT", "PATCH", "DELETE"].includes(operation.rest?.method ?? "GET"),
     { message: "Operation is a query: rest.method must be GET or POST", path: ["rest", "method"] },
   )
-  .refine(
-    (operation) =>
-      operation.query === undefined ||
-      kindOf(operation) === "mutation" ||
-      documentKindOf(operation.query) !== "mutation",
-    { message: 'Operation runs a GraphQL mutation: declare type: "mutation"', path: ["type"] },
-  )
+  .superRefine((operation, ctx) => {
+    if (operation.query === undefined || kindOf(operation) === "mutation") return;
+    if (documentKindOf(operation.query) !== "mutation") return;
+
+    ctx.addIssue({
+      code: "custom",
+      path: ["type"],
+      message:
+        operation.rest?.method === "GET"
+          ? 'Operation runs a GraphQL mutation: declare type: "mutation" and a method other than GET'
+          : 'Operation runs a GraphQL mutation: declare type: "mutation"',
+    });
+  })
   .superRefine((operation, ctx) => {
     if (operation.cache === undefined || operation.handler !== undefined) return;
     if (kindOf(operation) === "query") return;
@@ -250,7 +270,9 @@ export const OperationZod = z
       path: ["cache"],
       message: operation.type
         ? "Operation is a mutation: cache applies to queries only"
-        : `Operation is a mutation: cache applies to queries only; declare type: "query" to cache a query served over ${operation.rest?.method}`,
+        : operation.rest?.method === "POST"
+          ? 'Operation is a mutation: cache applies to queries only; declare type: "query" to cache a query served over POST'
+          : "Operation is a mutation: cache applies to queries only; a query is served over GET or POST",
     });
   })
   // Cache keys leave the per-token claims out, so one token's answer would serve the caller's others.

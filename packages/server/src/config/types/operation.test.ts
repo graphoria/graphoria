@@ -135,15 +135,24 @@ describe("OperationZod type", () => {
   });
 
   it.each([
-    ["written", { type: "query", query: mutationDocument, rest: { path: "/q", method: "POST" } }],
-    ["implied by GET", { query: mutationDocument, rest: { path: "/q", method: "GET" } }],
-    ["implied by no method", { query: mutationDocument, rest: { path: "/q" } }],
-  ])("refuses a mutation document in a query operation: %s", (_case, operation) => {
+    [
+      "written",
+      { type: "query", query: mutationDocument, rest: { path: "/q", method: "POST" } },
+      'Operation runs a GraphQL mutation: declare type: "mutation"',
+    ],
+    [
+      "implied by GET",
+      { query: mutationDocument, rest: { path: "/q", method: "GET" } },
+      'Operation runs a GraphQL mutation: declare type: "mutation" and a method other than GET',
+    ],
+    [
+      "implied by no method",
+      { query: mutationDocument, rest: { path: "/q" } },
+      'Operation runs a GraphQL mutation: declare type: "mutation"',
+    ],
+  ])("refuses a mutation document in a query operation: %s", (_case, operation, message) => {
     expect(issuesOf(operation)).toContainEqual(
-      expect.objectContaining({
-        path: ["type"],
-        message: 'Operation runs a GraphQL mutation: declare type: "mutation"',
-      }),
+      expect.objectContaining({ path: ["type"], message }),
     );
   });
 
@@ -379,6 +388,125 @@ describe("OperationZod graphql", () => {
         message: "Operation is a query: graphql serves mutation operations only",
       }),
     );
+  });
+});
+
+describe("OperationZod issues, each pointing at a declaration that boots", () => {
+  const handler = async () => true;
+  const mutationDocument = "mutation { bump { n } }";
+  const cache = { ttl: 1_000 };
+  const GRAPHQL_ON_QUERY = "Operation is a query: graphql serves mutation operations only";
+  const issuesOf = (operation: unknown) =>
+    (OperationZod.safeParse(operation).error?.issues ?? []).map(({ path, message }) => ({
+      path,
+      message,
+    }));
+
+  it.each(["PUT", "PATCH", "DELETE"])("refuses a cache on a query served over %s", (method) => {
+    expect(issuesOf({ query, rest: { path: "/q", method }, cache })).toEqual([
+      {
+        path: ["cache"],
+        message:
+          "Operation is a mutation: cache applies to queries only; a query is served over GET or POST",
+      },
+    ]);
+  });
+
+  it.each([
+    [
+      "a query over POST, no type",
+      { query, rest: { path: "/q", method: "POST" }, cache },
+      ["cache"],
+      'Operation is a mutation: cache applies to queries only; declare type: "query" to cache a query served over POST',
+    ],
+    [
+      "a mutation, type written",
+      { type: "mutation", query: mutationDocument, rest: { path: "/q" }, cache },
+      ["cache"],
+      "Operation is a mutation: cache applies to queries only",
+    ],
+    [
+      "a handler with graphql, no type, no rest",
+      { handler, graphql: {} },
+      ["type"],
+      'Operation has a handler and no rest route: declare its type ("query" or "mutation")',
+    ],
+    [
+      "a handler with graphql, no type, no method",
+      { handler, rest: { path: "/q" }, graphql: {} },
+      ["graphql"],
+      `${GRAPHQL_ON_QUERY}; declare type: "mutation" to serve it over GraphQL`,
+    ],
+    [
+      "a handler with graphql, no type, GET",
+      { handler, rest: { path: "/q", method: "GET" }, graphql: {} },
+      ["graphql"],
+      `${GRAPHQL_ON_QUERY}; declare type: "mutation" and a method other than GET to serve it over GraphQL`,
+    ],
+    [
+      "a handler with graphql, type query written",
+      { type: "query", handler, rest: { path: "/q" }, graphql: {} },
+      ["graphql"],
+      GRAPHQL_ON_QUERY,
+    ],
+    [
+      "a query document with graphql, no type",
+      { query, rest: { path: "/q" }, graphql: {} },
+      ["graphql"],
+      GRAPHQL_ON_QUERY,
+    ],
+    [
+      "a mutation document with graphql, no type, no rest",
+      { query: mutationDocument, graphql: {} },
+      ["type"],
+      'Operation runs a GraphQL mutation: declare type: "mutation"',
+    ],
+    [
+      "a mutation document with graphql, no type, no method",
+      { query: mutationDocument, rest: { path: "/q" }, graphql: {} },
+      ["type"],
+      'Operation runs a GraphQL mutation: declare type: "mutation"',
+    ],
+    [
+      "a mutation document on GET, no type",
+      { query: mutationDocument, rest: { path: "/q", method: "GET" } },
+      ["type"],
+      'Operation runs a GraphQL mutation: declare type: "mutation" and a method other than GET',
+    ],
+    [
+      "a mutation document with graphql on GET, no type",
+      { query: mutationDocument, rest: { path: "/q", method: "GET" }, graphql: {} },
+      ["type"],
+      'Operation runs a GraphQL mutation: declare type: "mutation" and a method other than GET',
+    ],
+  ])("reports one issue: %s", (_case, operation, path, message) => {
+    expect(issuesOf(operation)).toEqual([{ path, message }]);
+  });
+
+  it.each([
+    ["a cached query over GET", { query, rest: { path: "/q", method: "GET" }, cache }],
+    [
+      "a cached query over POST",
+      { type: "query", query, rest: { path: "/q", method: "POST" }, cache },
+    ],
+    [
+      "a handler mutation with graphql",
+      { type: "mutation", handler, rest: { path: "/q" }, graphql: {} },
+    ],
+    [
+      "a handler mutation with graphql over POST",
+      { type: "mutation", handler, rest: { path: "/q", method: "POST" }, graphql: {} },
+    ],
+    [
+      "a mutation document with graphql",
+      { type: "mutation", query: mutationDocument, graphql: {} },
+    ],
+    [
+      "a mutation document over POST",
+      { type: "mutation", query: mutationDocument, rest: { path: "/q", method: "POST" } },
+    ],
+  ])("boots what a hint names: %s", (_case, operation) => {
+    expect(issuesOf(operation)).toEqual([]);
   });
 });
 
