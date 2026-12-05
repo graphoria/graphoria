@@ -62,6 +62,13 @@ const configure = (({ operation, z }) => {
         output: z.object({ echoOwner: z.object({ owner: z.string(), tags: z.array(z.string()) }) }),
         graphql: {},
       }),
+      teamTags: operation({
+        type: "mutation",
+        query:
+          'mutation { echoOwner(input: { owner: "$session.sub", tags: "$session.claims.team" }) { owner tags } }',
+        output: z.object({ echoOwner: z.object({ owner: z.string(), tags: z.array(z.string()) }) }),
+        graphql: {},
+      }),
       fromHandler: operation({
         type: "mutation",
         output: count,
@@ -162,6 +169,14 @@ describe("an operation's query reading its caller's claims", () => {
   it("puts claims in the arguments graphql-js reads, a list element too", async () => {
     expect(await as(ana, "mutation { tagged { echoOwner { owner tags } } }")).toEqual({
       data: { tagged: { echoOwner: { owner: "ana", tags: ["red"] } } },
+    });
+  });
+
+  it("puts a claim's value in place as it is, reading no string inside it", async () => {
+    const session = { sub: "ana", claims: { team: ["$session.sub", "plain"] } };
+
+    expect(await as(session, "mutation { teamTags { echoOwner { owner tags } } }")).toEqual({
+      data: { teamTags: { echoOwner: { owner: "ana", tags: ["$session.sub", "plain"] } } },
     });
   });
 

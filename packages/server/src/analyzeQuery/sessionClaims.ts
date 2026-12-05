@@ -204,14 +204,17 @@ const literalOf = (value: unknown): ConstValueNode => {
 /**
  * A root field's node with each claim its arguments name in place of the
  * literal. A copy: the node belongs to the cached analysis, which every request
- * of the document shares.
+ * of the document shares. Replaced on leave, as graphql-js does not visit a node
+ * returned there: a claim's value is data, and a string inside it is no claim.
  */
 export const withClaims = (node: FieldNode, session: SessionContext | undefined): FieldNode => ({
   ...node,
   arguments: node.arguments?.map((argument) =>
     visit(argument, {
-      StringValue: (value) =>
-        isSessionLiteral(value.value) ? literalOf(claimOf(value.value, session)) : undefined,
+      StringValue: {
+        leave: (value) =>
+          isSessionLiteral(value.value) ? literalOf(claimOf(value.value, session)) : undefined,
+      },
     }),
   ),
 });

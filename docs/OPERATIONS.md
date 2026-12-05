@@ -439,7 +439,7 @@ A role missing the operation name from its `operations` list will not see the op
 
 ### Claims in an operation's query
 
-`"$session.<claim>"` in an operation's own `query` reads the caller's claim, as a role filter does (see [Session variables](./PERMISSIONS.md)), and so does one in a `caller.gqlQuery` document. It is read in a scalar argument of a field, a list's element and an input object's field included, and bound as a parameter of the claim's own type: a number for an `Int` column. Give a claim the column's type, as a role filter needs too: a number claim compared with a text column fails the call on PostgreSQL and SQL Server, while MySQL converts the text to a number.
+`"$session.<claim>"` in an operation's own `query` reads the caller's claim, as a role filter does (see [Session variables](./PERMISSIONS.md)), and so does one in a `caller.gqlQuery` document. It is read in a scalar argument of a field, a list's element and an input object's field included, and bound as a parameter of the claim's own type: a number for an `Int` column. A claim's value is used as it is, so a string inside it that begins with `$session.` is not read as another claim. Give a claim the column's type, as a role filter needs too: a number claim compared with a text column fails the call on PostgreSQL and SQL Server, while MySQL converts the text to a number.
 
 ```typescript
 orgBooks: operation({
