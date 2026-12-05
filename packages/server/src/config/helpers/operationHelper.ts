@@ -75,7 +75,7 @@ type RestConfigInput<
 > = {
   /** Route path (e.g. `/users/:id`) */
   path: string;
-  /** HTTP method (defaults to GET) */
+  /** HTTP method. Defaults to GET for a query operation, POST for a mutation one */
   method?: TMethod;
   /** Zod schema for path parameters */
   pathParams?: TPathParams;

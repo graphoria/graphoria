@@ -318,6 +318,8 @@ An operation that declares no `graphql`, `rest` or `trpc` now fails the boot: on
 
 `"$session.<claim>"` written in an operation's own `query` now reads the caller's claim, as a role filter does: 0.7 bound it as text, which matched only rows holding `$session.<claim>`. It is read in a scalar argument of a field, a list's element included, and bound by the claim's own type, so `eq: "$session.claims.org_id"` on an `Int` column now validates; a list claim binds one value per element as the operand of `in` or `between`. Where no claim can be read it fails: at boot in an enum position (an `orderBy` direction), a directive's argument, a variable's default value, a remote-schema field's argument or a cron job's query, and when called for a caller without that claim (`Session variable $session.<claim> not found`) or in a document passed to the `gqlQuery` that handlers, `init` and `onTick` get, which runs without a session.
 
+`OperationHandler`'s options are now `OperationHandlerOptions`, which require `caller`: code that calls a handler itself, such as its unit tests, passes one.
+
 A document passed to the `gqlQuery` that handlers, `init` and `onTick` get now rejects with graphql-js's syntax error when it does not parse, and a cron job whose `query` does not parse fails the boot, naming the job: 0.7 answered `{ data: {} }` for such a document, and booted such a job. Fix the document's syntax.
 
 A cached operation whose `query` holds `"$session.jti"`, `"$session.iat"`, `"$session.exp"` or `"$session.nbf"` now fails the boot, naming the string: cache keys leave those claims out, which each token carries afresh, so one token's answer would serve the caller's other tokens. 0.7 bound such a string as text. Remove `cache`, or the string.
