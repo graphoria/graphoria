@@ -763,6 +763,34 @@ describe.skipIf(!integrationEnabled)("query · pg", () => {
       expect(response.data?.app_sp_inout).toBe(true);
     });
 
+    it.each(["app_sp_log_range", "app_fn_log_range"])(
+      "binds each argument of %s to its own parameter when one before it is left out",
+      async (field) => {
+        const response = await gql<Record<string, boolean>>(`mutation { ${field}(p_to: 5) }`);
+
+        expect(response.errors ?? []).toEqual([]);
+        expect(response.data?.[field]).toBe(true);
+        expect(await sql(`SELECT id, note FROM app.sp_log`)).toEqual([{ id: 1, note: "5" }]);
+      },
+    );
+
+    it("does not run a procedure whose OUT argument would take an input's value", async () => {
+      const response = await gqlRaw(`mutation { app_sp_out_first(a: 5) }`);
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({
+        data: { app_sp_out_first: false },
+        errors: [
+          {
+            message: "Stored procedure failed",
+            path: ["app_sp_out_first"],
+            extensions: { code: "INTERNAL_ERROR" },
+          },
+        ],
+      });
+      expect(await sql(`SELECT id FROM app.sp_log`)).toEqual([]);
+    });
+
     it("fails a procedure with an OUT argument, which introspection drops", async () => {
       const response = await gqlRaw(`mutation { app_sp_out(a: 1) }`);
 

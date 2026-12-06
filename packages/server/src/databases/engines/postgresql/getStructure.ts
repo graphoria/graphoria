@@ -118,13 +118,16 @@ export const getDatabaseStructure = async (db: Database) => {
             'dataType', param.data_type,
             'maxLength', 0,
             'precision', 0,
-            'scale', 0
+            'scale', 0,
+            -- An OUT argument holds a place in a procedure's CALL, and none in a function's call.
+            'ordinalPosition', CASE p.prokind WHEN 'p' THEN param.arg_position ELSE param.idx END
           )
           ORDER BY param.idx
         ) AS param_array
         FROM (
           SELECT
             row_number() OVER (ORDER BY args.arg_position) AS idx,
+            args.arg_position,
             args.arg_name AS parameter_name,
             -- PostgreSQL's bit is a bit string, not a boolean: typed text, it takes '1'.
             CASE WHEN args.arg_type = 'bit'::regtype::oid THEN 'text'

@@ -98,6 +98,8 @@ export const StoredProcedureParameterZod = z.object({
   maxLength: z.number(),
   precision: z.number(),
   scale: z.number(),
+  /** Its place in a call by position. SQL Server, which binds by name, reports none. */
+  ordinalPosition: z.number().optional(),
 });
 
 /**

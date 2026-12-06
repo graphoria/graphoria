@@ -151,6 +151,31 @@ END;
 $$
 ;;
 
+-- With the default, one value is enough for a CALL: sent by position, it is b's.
+CREATE PROCEDURE app.sp_out_first(OUT b integer, IN a integer DEFAULT 7)
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  INSERT INTO app.sp_log (id) VALUES (a);
+  b := a;
+END;
+$$
+;;
+
+-- Two defaults of one type: nothing refuses a value bound to the wrong parameter.
+CREATE PROCEDURE app.sp_log_range(p_from integer DEFAULT 1, p_to integer DEFAULT 99)
+AS $$
+  INSERT INTO app.sp_log (id, note) VALUES (p_from, p_to);
+$$ LANGUAGE sql
+;;
+
+CREATE FUNCTION app.fn_log_range(p_from integer DEFAULT 1, p_to integer DEFAULT 99)
+RETURNS void
+AS $$
+  INSERT INTO app.sp_log (id, note) VALUES (p_from, p_to);
+$$ LANGUAGE sql
+;;
+
 -- ============================================================================
 -- catalog — type coverage and hostile identifiers
 -- ============================================================================

@@ -7,6 +7,7 @@ import type { ProcedureResolver } from "../../../types/db";
 
 import { BunSQLConnectionOptionsZod } from "../../../config/types/db";
 import { databasesConnections } from "../../../singletons/databases";
+import { wrapIdentifierPG } from "../../common";
 import { orderProcedureArguments } from "../../core/procedure-arguments";
 import {
   PROCEDURE_ERROR_MESSAGES,
@@ -161,8 +162,16 @@ export const callStoredProcedure = async (
 
     const args = orderProcedureArguments(sp, variables);
 
+    // By position, a value fills the first parameter still free. That is its own
+    // only while every parameter before it has a value: the others go by name.
+    const placeholders = args.map(({ name }, i) =>
+      sp.parameters.find((p) => p.name === name)?.ordinalPosition === i + 1
+        ? `$${i + 1}`
+        : `${wrapIdentifierPG(name)} => $${i + 1}`,
+    );
+
     await executeQuery(
-      `${verb} ${sp.dottedQuotedName}(${args.map((_, i) => `$${i + 1}`).join(", ")});`,
+      `${verb} ${sp.dottedQuotedName}(${placeholders.join(", ")});`,
       sp.db!,
       args,
       // As text, as when every argument was a string: Bun binds a JS integer as

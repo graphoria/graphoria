@@ -571,6 +571,8 @@ How a call is made depends on what the database says the routine is:
 
 Every parameter the introspection reports is an argument of the field, and each is passed as an input: no `OUT` value is read back. On MySQL and SQL Server an `OUT` or `OUTPUT` parameter is an argument like any other, and a call that sets it answers `true`. On PostgreSQL an `INOUT` parameter is an argument, and an `OUT` parameter is not one. A PostgreSQL function with an `OUT` parameter runs and answers `true`, but a PostgreSQL procedure with one is called with too few arguments and fails with `INTERNAL_ERROR`.
 
+An argument can be left out when its parameter has a default, which MySQL parameters never have. The other arguments still go to their own parameters: on PostgreSQL, those after the missing one are passed by name (`p_to => $1`). An unnamed or `VARIADIC` parameter does not take a value by name, so a call that gives it a value but leaves out an argument before it fails with `INTERNAL_ERROR`.
+
 #### Failures
 
 A failed call answers `false` in `data` and adds an entry to `errors`. The status is HTTP 200. Take this PostgreSQL procedure, with `app.orders` holding rows 1 and 2:
@@ -657,6 +659,8 @@ The text a procedure raises now reaches the client, where 0.7 kept it on the ser
 In a mutation document, the root fields after a failed one now do not run: 0.7 ran every field and answered `false` for the failed one. A client that expects each field's key in `data` must allow for missing keys after a failure. Put mutations that must run whatever happens to the others in documents of their own, and put a field that may fail last.
 
 PostgreSQL procedures and MySQL functions now run. 0.7 called them with the wrong statement, so every call answered `false` and did nothing. Check which roles have them in their `storedProcedures` permission, `"ALL"` included.
+
+A PostgreSQL function called without one of its arguments now gets every value on its own parameter. 0.7 passed values by position only, so the ones after the missing argument went to the wrong parameters, and the call could still answer `true`.
 
 A SQL Server procedure that returns a non-zero value, such as a row count, answered `false` in 0.7 and still does, now with a `PROCEDURE_ERROR` entry. A procedure that succeeded must return `0`.
 

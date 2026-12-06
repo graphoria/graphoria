@@ -77,15 +77,19 @@ const fakePool = (recorded: RecordedQuery[]) => ({
   },
 });
 
-const procedure = (type = "function") =>
+const procedure = (type = "function", positions = [1, 2]) =>
   ({
     db: db(),
     type,
     dottedQuotedName: '"public"."create_order"',
-    parameters: [
-      { name: "customer", dataType: "text", maxLength: 0, precision: 0, scale: 0 },
-      { name: "total", dataType: "numeric", maxLength: 0, precision: 0, scale: 0 },
-    ],
+    parameters: ["customer", "total"].map((name, i) => ({
+      name,
+      dataType: "text",
+      maxLength: 0,
+      precision: 0,
+      scale: 0,
+      ordinalPosition: positions[i],
+    })),
   }) as unknown as Parameters<typeof callStoredProcedure>[0];
 
 describe("postgresql callStoredProcedure", () => {
@@ -120,6 +124,37 @@ describe("postgresql callStoredProcedure", () => {
     expect(recorded.map((r) => r.query)).toEqual([
       'SELECT * FROM "public"."create_order"($1, $2);',
       'CALL "public"."create_order"($1, $2);',
+    ]);
+  });
+
+  // By position, a value fills the first parameter that is still free.
+  it("passes the arguments that follow a missing one by name", async () => {
+    const recorded: RecordedQuery[] = [];
+    databasesConnections.default = fakePool(
+      recorded,
+    ) as unknown as (typeof databasesConnections)[string];
+
+    await callStoredProcedure(procedure("function"), { total: 42 });
+    await callStoredProcedure(procedure("procedure"), { total: 42 });
+    await callStoredProcedure(procedure("procedure"), { customer: "acme" });
+
+    expect(recorded).toEqual([
+      { query: 'SELECT * FROM "public"."create_order"("total" => $1);', params: ["42"] },
+      { query: 'CALL "public"."create_order"("total" => $1);', params: ["42"] },
+      { query: 'CALL "public"."create_order"($1);', params: ["acme"] },
+    ]);
+  });
+
+  it("passes the arguments that follow an OUT parameter by name", async () => {
+    const recorded: RecordedQuery[] = [];
+    databasesConnections.default = fakePool(
+      recorded,
+    ) as unknown as (typeof databasesConnections)[string];
+
+    await callStoredProcedure(procedure("procedure", [1, 3]), { customer: "acme", total: 42 });
+
+    expect(recorded).toEqual([
+      { query: 'CALL "public"."create_order"($1, "total" => $2);', params: ["acme", "42"] },
     ]);
   });
 
