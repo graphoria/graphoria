@@ -104,6 +104,13 @@ const createScheduledJob = (config: CronJob, gqlQuery: GqlQueryFn<true>): Schedu
             ? await gqlQuery(config.query, config.variables ?? {})
             : undefined;
 
+          if (response?.errors?.length) {
+            outcome = "error";
+            log.error({ errors: response.errors }, "query returned errors");
+            const [first] = response.errors as { message?: string }[];
+            span?.recordError(new Error(first?.message ?? "query returned errors"));
+          }
+
           const tickContext: TickContext = {
             name: config.name,
             pattern: config.pattern,
@@ -125,7 +132,7 @@ const createScheduledJob = (config: CronJob, gqlQuery: GqlQueryFn<true>): Schedu
             response,
           );
 
-          log.info({ executionCount, nextRun: self.nextRun() }, "completed");
+          log.info({ executionCount, nextRun: self.nextRun(), outcome }, "completed");
         } catch (error) {
           outcome = "error";
           log.error({ err: error }, "failed");

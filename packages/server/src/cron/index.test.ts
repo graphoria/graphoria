@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, mock, spyOn } from "bun:test";
 
 import type { GqlQueryFn } from "../types/common";
 import type { CronJob } from "../types/configuration";
@@ -8,6 +8,7 @@ import type { StartCronJobsReturn } from "./index";
 import { installSpanSink, stringAttribute } from "../__test/spanSink";
 import { configureMetrics, createRegistry, setMetricsRegistry } from "../observability/metrics";
 import { activeSpanContext } from "../observability/tracing";
+import { logger } from "../logging";
 
 // `singletons/env` parses process.env at module load. Ensure required vars exist
 // before any transitive import touches it.
@@ -26,8 +27,8 @@ const gqlQuery = (async () => ({ data: {} })) as GqlQueryFn<true>;
 // with a name already taken, so every manager has to be torn down.
 let manager: StartCronJobsReturn | undefined;
 
-const start = async (jobs: CronJob[]) => {
-  manager = await startCronJobs(jobs, gqlQuery);
+const start = async (jobs: CronJob[], query: GqlQueryFn<true> = gqlQuery) => {
+  manager = await startCronJobs(jobs, query);
   return manager;
 };
 
@@ -43,6 +44,24 @@ const waitFor = async (predicate: () => boolean, timeoutMs = 8000) => {
     await Bun.sleep(25);
   }
 };
+
+const UNIQUE_ENTRY = {
+  message: "Stored procedure failed: a record with this value already exists.",
+  path: ["run_job"],
+  extensions: { code: "UNIQUE_VIOLATION" },
+};
+const ERRORED_ANSWER = { data: { run_job: false }, errors: [UNIQUE_ENTRY] };
+const erroredQuery = (async () => ERRORED_ANSWER) as unknown as GqlQueryFn<true>;
+const erroredJob = (name: string, onTick: CronJob["onTick"]) =>
+  ({
+    name,
+    pattern: "* * * * * *",
+    query: "mutation { run_job }",
+    maxRuns: 1,
+    catchErrors: true,
+    paused: false,
+    onTick,
+  }) as CronJob;
 
 describe("startCronJobs", () => {
   it("fires ticks with a populated TickContext and stops at maxRuns", async () => {
@@ -133,6 +152,90 @@ describe("startCronJobs", () => {
 
     expect(cron.getAllJobs()).toHaveLength(1);
     expect(cron.getJob("dupe")?.config.pattern).toBe("0 0 * * *");
+  });
+
+  describe("a query that returns errors", () => {
+    let childSpy: ReturnType<typeof spyOn>;
+
+    afterEach(() => {
+      childSpy.mockRestore();
+    });
+
+    it("logs the errors, still calls onTick and does not throw", async () => {
+      const records = {
+        info: mock((..._args: unknown[]) => {}),
+        error: mock((..._args: unknown[]) => {}),
+      };
+      childSpy = spyOn(logger("cron"), "child").mockReturnValue(records as never);
+      const onTick = mock((..._args: unknown[]) => {});
+
+      const cron = await start(
+        [erroredJob("errors_job", onTick as CronJob["onTick"])],
+        erroredQuery,
+      );
+
+      await waitFor(() => records.info.mock.calls.some((call) => call[1] === "completed"));
+
+      expect(onTick).toHaveBeenCalledTimes(1);
+      expect(onTick.mock.calls[0]![2]).toEqual(ERRORED_ANSWER);
+      expect(records.error).toHaveBeenCalledTimes(1);
+      expect(records.error).toHaveBeenCalledWith(
+        { errors: [UNIQUE_ENTRY] },
+        "query returned errors",
+      );
+      expect(records.info).toHaveBeenCalledWith(
+        expect.objectContaining({ outcome: "error" }),
+        "completed",
+      );
+      expect(cron.getJob("errors_job")?.executionCount).toBe(1);
+    });
+
+    it("logs a tick whose query answers without errors as a success", async () => {
+      const records = {
+        info: mock((..._args: unknown[]) => {}),
+        error: mock((..._args: unknown[]) => {}),
+      };
+      childSpy = spyOn(logger("cron"), "child").mockReturnValue(records as never);
+
+      await start([erroredJob("clean_job", () => {})]);
+
+      await waitFor(() => records.info.mock.calls.some((call) => call[1] === "completed"));
+
+      expect(records.error).not.toHaveBeenCalled();
+      expect(records.info).toHaveBeenCalledWith(
+        expect.objectContaining({ outcome: "success" }),
+        "completed",
+      );
+    });
+
+    it("still fails the tick when onTick throws after the errors were recorded", async () => {
+      const records = {
+        info: mock((..._args: unknown[]) => {}),
+        error: mock((..._args: unknown[]) => {}),
+      };
+      childSpy = spyOn(logger("cron"), "child").mockReturnValue(records as never);
+      const boom = new Error("boom");
+
+      const cron = await start(
+        [
+          erroredJob("errors_then_throws", () => {
+            throw boom;
+          }),
+        ],
+        erroredQuery,
+      );
+
+      await waitFor(() =>
+        records.error.mock.calls.some((call) => call[1] === "cron job caught error"),
+      );
+
+      expect(records.error.mock.calls.map((call) => call[1])).toEqual([
+        "query returned errors",
+        "failed",
+        "cron job caught error",
+      ]);
+      expect(cron.getJob("errors_then_throws")?.executionCount).toBe(1);
+    });
   });
 });
 
@@ -317,6 +420,26 @@ describe("startCronJobs — metrics", () => {
       'graphoria_cron_runs_total{job="metrics_fail",outcome="error"} 1',
     );
   });
+
+  it("counts a tick whose query returns errors as a failure", async () => {
+    let ticks = 0;
+
+    await start(
+      [
+        erroredJob("errors_job", () => {
+          ticks++;
+        }),
+      ],
+      erroredQuery,
+    );
+
+    await waitFor(() => ticks === 1);
+    await waitFor(() => registry.render().includes("graphoria_cron_runs_total"));
+
+    expect(registry.render()).toContain(
+      'graphoria_cron_runs_total{job="errors_job",outcome="error"} 1',
+    );
+  });
 });
 
 describe("startCronJobs — tracing", () => {
@@ -382,5 +505,23 @@ describe("startCronJobs — tracing", () => {
     await Bun.sleep(20);
 
     expect((await sink.spans())[0]!.status).toEqual({ code: 2, message: "boom" });
+  });
+
+  it("marks a tick whose query returns errors as errored with the first message", async () => {
+    let ticks = 0;
+
+    await start(
+      [
+        erroredJob("tracing_errors", () => {
+          ticks++;
+        }),
+      ],
+      erroredQuery,
+    );
+
+    await waitFor(() => ticks === 1);
+    await Bun.sleep(20);
+
+    expect((await sink.spans())[0]!.status).toEqual({ code: 2, message: UNIQUE_ENTRY.message });
   });
 });
