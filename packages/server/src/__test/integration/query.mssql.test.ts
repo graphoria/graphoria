@@ -490,6 +490,22 @@ describe.skipIf(!integrationEnabled)("query · mssql", () => {
       });
     });
 
+    it("answers INVALID_INPUT when a required argument is left out", async () => {
+      const response = await gqlRaw(`mutation { app_sp_log_add }`);
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({
+        data: { app_sp_log_add: false },
+        errors: [
+          {
+            message: "Stored procedure failed: an argument has an invalid value.",
+            path: ["app_sp_log_add"],
+            extensions: { code: "INVALID_INPUT" },
+          },
+        ],
+      });
+    });
+
     it("binds an OUTPUT argument as an input", async () => {
       const response = await gql<{ app_sp_output: boolean }>(`mutation { app_sp_output(v: 0) }`);
 

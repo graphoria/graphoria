@@ -496,6 +496,22 @@ describe.skipIf(!integrationEnabled)("query · mysql", () => {
       });
     });
 
+    it("answers INVALID_INPUT when an argument is left out", async () => {
+      const response = await gqlRaw(`mutation { ${APP}_sp_log_add }`);
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({
+        data: { [`${APP}_sp_log_add`]: false },
+        errors: [
+          {
+            message: "Stored procedure failed: an argument has an invalid value.",
+            path: [`${APP}_sp_log_add`],
+            extensions: { code: "INVALID_INPUT" },
+          },
+        ],
+      });
+    });
+
     it("binds OUT and INOUT arguments as inputs", async () => {
       const response = await gql<Record<string, boolean>>(
         `mutation { ${APP}_sp_out_inout(a: 0, b: 1) }`,
