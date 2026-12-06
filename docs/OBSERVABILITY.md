@@ -1,9 +1,10 @@
 # Observability
 
 What a running Graphoria server tells you about itself: health endpoints for an orchestrator's
-probes, a log line for every statement that runs too long, a Prometheus exposition of its request,
-cron and queue counters, and an OTLP trace per request. The [audit log](../README.md#audit-log)
-records privileged actions, and the [admin console](./CONSOLE.md) has a status page for a human.
+probes, a log line for every statement that runs too long and for every failed stored procedure
+call, a Prometheus exposition of its request, cron and queue counters, and an OTLP trace per
+request. The [audit log](../README.md#audit-log) records privileged actions, and the
+[admin console](./CONSOLE.md) has a status page for a human.
 
 ## Health endpoints
 
@@ -108,9 +109,39 @@ A statement that runs longer than `SLOW_QUERY_MS` (default `1000`, `0` turns it 
 }
 ```
 
-A stored procedure carries `procedure` in place of `sql`. A statement that fails after crossing the threshold — one cancelled by `QUERY_TIMEOUT_MS`, say — is recorded too, with `outcome: "error"`. `operation.name` is `null` for an anonymous operation; `fields` still names the root fields it asked for.
+A stored procedure carries `procedure` in place of `sql`. A statement or a stored procedure call that fails after crossing the threshold — one cancelled by `QUERY_TIMEOUT_MS`, say — is recorded too, with `outcome: "error"`. `operation.name` is `null` for an anonymous operation; `fields` still names the root fields it asked for.
 
 Variable values are never recorded, and neither is the GraphQL document: every literal in a document reaches the database as a bound parameter, so the SQL text carries no caller data, but the document itself would. Unlike audit records, slow-query records follow `LOG_LEVEL`, so `LOG_LEVEL=error` silences them.
+
+## Stored procedure failures
+
+A stored procedure that fails answers `false` with an `errors` entry that carries a fixed message and
+a [code](./CONFIGURATION.md#stored-procedures). The server writes one record per failed call, from
+the `db` logger, with the driver's whole error and the same code:
+
+```json
+{
+  "level": 40,
+  "component": "db",
+  "dbType": "pg",
+  "dbName": "default",
+  "procedure": "app.archive_order",
+  "err": {
+    "type": "PostgresError",
+    "message": "Order 42 does not exist",
+    "errno": "P0001",
+    "where": "PL/pgSQL function app.archive_order(integer) line 5 at RAISE"
+  },
+  "code": "PROCEDURE_ERROR",
+  "durationMs": 0.65,
+  "msg": "stored procedure failed"
+}
+```
+
+The record is `warn` for the codes a caller can cause: `UNIQUE_VIOLATION`, `FOREIGN_KEY_VIOLATION`,
+`NOT_NULL_VIOLATION`, `CHECK_VIOLATION`, `INVALID_INPUT` and `PROCEDURE_ERROR`. Every other code is
+`error`. `err` can quote values and object names, so it belongs in the log and never reaches the
+client.
 
 ## Metrics
 
@@ -148,11 +179,11 @@ and counting it against a caller ceiling would drop samples.
 | ---------------------------------------------- | --------- | ---------------------------------------- | -------------------------------------------------------------------------------- |
 | `graphoria_http_requests_total`                | counter   | `route`, `method`, `status`              | Requests answered by the API routes. `route` is one of `graphql`, `rest`, `trpc` |
 | `graphoria_http_request_duration_seconds`      | histogram | `route`, `method`                        | Time to answer one of those requests                                             |
-| `graphoria_graphql_operations_total`           | counter   | `operation`, `type`, `role`, `outcome`   | Operations handled. `outcome` is `success` or `error`                            |
+| `graphoria_graphql_operations_total`           | counter   | `operation`, `type`, `role`, `outcome`   | Operations handled. `outcome` is `success` or `error`, see below                 |
 | `graphoria_graphql_operation_duration_seconds` | histogram | `operation`, `type`, `role`              | Time spent handling one, database time included                                  |
 | `graphoria_graphql_rejections_total`           | counter   | `reason`                                 | Operations refused before execution: `depth`, `cost` or `validation`             |
 | `graphoria_rate_limit_rejections_total`        | counter   | `role`                                   | Requests the rate limiter refused, by the role its ceiling came from             |
-| `graphoria_cron_runs_total`                    | counter   | `job`, `outcome`                         | Cron ticks that finished or threw                                                |
+| `graphoria_cron_runs_total`                    | counter   | `job`, `outcome`                         | Cron ticks, by `outcome`, see below                                              |
 | `graphoria_cron_run_duration_seconds`          | histogram | `job`                                    | Time spent in a tick                                                             |
 | `graphoria_queue_messages_published_total`     | counter   | `broker`, `publisher`, `outcome`         | Messages handed to a broker. `outcome: "error"`: the publish answered `false`    |
 | `graphoria_queue_messages_consumed_total`      | counter   | `broker`, `queue`, `consumer`, `outcome` | Messages delivered. `error`: the handler threw; only RabbitMQ nacks the message  |
@@ -164,6 +195,10 @@ Histogram buckets are in seconds: `.005 .01 .025 .05 .1 .25 .5 1 2.5 5 10`, plus
 field names joined by a comma when the document is anonymous — never the document itself, which
 would carry inline literals, and never variable values. It is the same rule the slow query log
 follows.
+
+`outcome` is `error` for an operation that threw or whose response carries `errors`, whatever the
+HTTP status: a mutation whose stored procedure failed answers `200` and counts as `error`. A cron
+tick counts as `error` likewise: it threw, or its `query` answered with `errors`.
 
 ### Cardinality
 
@@ -227,18 +262,18 @@ hand, the same way the Prometheus exposition above is.
 
 ### What is traced
 
-| Span                      | Kind     | Opened by                            | Attributes                                                                                       |
-| ------------------------- | -------- | ------------------------------------ | ------------------------------------------------------------------------------------------------ |
-| `<METHOD> <route>`        | server   | The GraphQL, REST and tRPC routes    | `http.request.method`, `http.route`, `url.scheme`, `server.address`, `http.response.status_code` |
-| `graphoria.analyze`       | internal | The GraphQL handler                  | `graphoria.analysis.cached`                                                                      |
-| `<type> <operation>`      | internal | The GraphQL handler                  | `graphql.operation.name`, `graphql.operation.type`, `graphoria.role`                             |
-| `db.query`                | client   | Every statement through the executor | `db.system`, `db.name`, `db.statement`, plus the operation's name, type and role when it has one |
-| `db.procedure`            | client   | A stored-procedure call              | `db.system`, `db.name`, `db.operation` — the dotted procedure name, and no statement             |
-| `subscription.poll`       | internal | Each poll of a database subscription | `graphql.operation.name`, `graphql.operation.type`, `graphoria.role`                             |
-| `cron.tick`               | internal | Each cron tick                       | `graphoria.cron.job`                                                                             |
-| `queue.publish`           | producer | Each publish to a broker             | `messaging.system`, `messaging.destination.name`, `graphoria.queue.publisher`                    |
-| `graphoria.remote_schema` | client   | A remote GraphQL field               | `http.request.method`, `server.address`, `http.response.status_code`                             |
-| `graphoria.remote_rest`   | client   | A remote REST proxy                  | `http.request.method`, `server.address`, `http.response.status_code`                             |
+| Span                      | Kind     | Opened by                            | Attributes                                                                                                                        |
+| ------------------------- | -------- | ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
+| `<METHOD> <route>`        | server   | The GraphQL, REST and tRPC routes    | `http.request.method`, `http.route`, `url.scheme`, `server.address`, `http.response.status_code`                                  |
+| `graphoria.analyze`       | internal | The GraphQL handler                  | `graphoria.analysis.cached`                                                                                                       |
+| `<type> <operation>`      | internal | The GraphQL handler                  | `graphql.operation.name`, `graphql.operation.type`, `graphoria.role`                                                              |
+| `db.query`                | client   | Every statement through the executor | `db.system`, `db.name`, `db.statement`, plus the operation's name, type and role when it has one                                  |
+| `db.procedure`            | client   | A stored-procedure call              | `db.system`, `db.name`, `db.operation` — the dotted procedure name, and no statement; on failure `graphoria.procedure.error_code` |
+| `subscription.poll`       | internal | Each poll of a database subscription | `graphql.operation.name`, `graphql.operation.type`, `graphoria.role`                                                              |
+| `cron.tick`               | internal | Each cron tick                       | `graphoria.cron.job`                                                                                                              |
+| `queue.publish`           | producer | Each publish to a broker             | `messaging.system`, `messaging.destination.name`, `graphoria.queue.publisher`                                                     |
+| `graphoria.remote_schema` | client   | A remote GraphQL field               | `http.request.method`, `server.address`, `http.response.status_code`                                                              |
+| `graphoria.remote_rest`   | client   | A remote REST proxy                  | `http.request.method`, `server.address`, `http.response.status_code`                                                              |
 
 A request roots one trace; a cron tick and a subscription poll each root their own, because neither
 sits inside one. Query operations over REST, tRPC or GraphQL, cron queries, an operation hook's
@@ -247,6 +282,12 @@ handler, so they get the operation span without anything further.
 
 An operation is named the way the metrics label and the slow query log name one: its own name, or
 its root field names joined by a comma when the document is anonymous.
+
+A failed stored procedure call marks its `db.procedure` span errored, with the message the client
+gets, and sets `graphoria.procedure.error_code` to its code. For `PROCEDURE_ERROR` that message is
+the text the procedure raised, so a value its author put in the text is on the span: the rule below
+does not cover that text. When an answer carries `errors`, the operation span and the `cron.tick`
+span are marked errored too, with the first entry's message.
 
 **Variable values are never recorded, on any span, ever. Neither is the GraphQL document, a queue
 message's body, or a remote URL's path and query string** — a remote span carries the host alone.

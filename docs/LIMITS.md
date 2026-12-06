@@ -142,7 +142,7 @@ Each engine enforces it the only way it can:
 
 **MySQL is bounded only where the hint reaches.** Bun's MySQL adapter offers no hook to run a setting
 when a pooled connection opens, so there is no pool-level route on that engine, and auth logins,
-schema introspection and stored-procedure `CALL`s are not bounded there. They are on `pg` and `mssql`.
+schema introspection and stored-procedure calls are not bounded there. They are on `pg` and `mssql`.
 Open gap; see [Security Model](./SECURITY_MODEL.md#mysql-bounds-fewer-statements-than-the-other-two-engines).
 
 **SQLite is not bounded at all**: bun:sqlite runs a statement on the event loop and cannot interrupt it. Boot warns. See [Configuration](./CONFIGURATION.md#sqlite).

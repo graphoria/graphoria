@@ -279,7 +279,7 @@ Each engine enforces it the only way it can:
 | `mysql`  | a `MAX_EXECUTION_TIME` hint on the generated statement          | generated queries only — see below                            |
 | `sqlite` | none: nothing can interrupt a running statement                 | nothing — see [SQLite](#sqlite)                               |
 
-**MySQL is bounded only where the hint reaches.** Bun's MySQL adapter ignores per-connection runtime settings and offers no hook to run one when a pooled connection opens, so there is no pool-level route on that engine. Auth logins, schema introspection and stored-procedure `CALL`s do not go through query generation and are therefore **not** bounded on MySQL. They are on `pg` and `mssql`.
+**MySQL is bounded only where the hint reaches.** Bun's MySQL adapter ignores per-connection runtime settings and offers no hook to run one when a pooled connection opens, so there is no pool-level route on that engine. Auth logins, schema introspection and stored-procedure calls do not go through query generation and are therefore **not** bounded on MySQL. They are on `pg` and `mssql`.
 
 On MSSQL, `connectionOptions.requestTimeout` wins when you set it explicitly — `QUERY_TIMEOUT_MS` only fills the value in when the key is absent — so a pool deliberately raised for a slow report keeps its bound. Note that the two use different units: `requestTimeout` is in seconds, `QUERY_TIMEOUT_MS` in milliseconds.
 
@@ -554,6 +554,118 @@ Rules worth knowing before reaching for this:
 - **Reverse traversal usually will not resolve.** Graphoria exposes every relationship in both directions, but the reverse field (`C { B }`) only has `A` above it if the query happens to nest it that way. Expect an ancestor-bearing relationship to be one-directional in practice.
 - **Put `ancestor` on the existing relationship** if a real foreign key already links the two tables. A second declaration for the same pair emits a duplicate field and fails at boot.
 - The join stays a correlated subquery, not the inner join in the SQL above: an `A` row whose `B`/`C` do not match is still returned, with an empty `C`.
+
+### Stored procedures
+
+Each stored procedure or function a role may call is a GraphQL mutation field. Under the default naming (`{schema}_{name}`), `app.archive_order` is `app_archive_order`. The field answers `Boolean!`: `true` when the call succeeded, `false` when it failed. It returns no result set and no return value. A role sees the procedures listed in its `storedProcedures` permission ([Permissions](./PERMISSIONS.md#role-permission-structure)). SQLite has no stored procedures.
+
+How a call is made depends on what the database says the routine is:
+
+| Engine     | Routine   | Statement                                                |
+| ---------- | --------- | -------------------------------------------------------- |
+| PostgreSQL | procedure | `CALL schema.name(…)`                                    |
+| PostgreSQL | function  | `SELECT * FROM schema.name(…)`                           |
+| MySQL      | procedure | `CALL schema.name(…)`                                    |
+| MySQL      | function  | `SELECT schema.name(…)`                                  |
+| SQL Server | procedure | The procedure is executed by name, with typed parameters |
+
+Every parameter the introspection reports is an argument of the field, and each is passed as an input: no `OUT` value is read back. On MySQL and SQL Server an `OUT` or `OUTPUT` parameter is an argument like any other, and a call that sets it answers `true`. On PostgreSQL an `INOUT` parameter is an argument, and an `OUT` parameter is not one. A PostgreSQL function with an `OUT` parameter runs and answers `true`, but a PostgreSQL procedure with one is called with too few arguments and fails with `INTERNAL_ERROR`.
+
+#### Failures
+
+A failed call answers `false` in `data` and adds an entry to `errors`. The status is HTTP 200. Take this PostgreSQL procedure, with `app.orders` holding rows 1 and 2:
+
+```sql
+CREATE PROCEDURE app.archive_order(p_id integer)
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  UPDATE app.orders SET archived = true WHERE id = p_id;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Order % does not exist', p_id;
+  END IF;
+END;
+$$;
+```
+
+`mutation { app_archive_order(p_id: 42) }` answers:
+
+```json
+{
+  "data": { "app_archive_order": false },
+  "errors": [
+    {
+      "message": "Stored procedure failed: Order 42 does not exist",
+      "path": ["app_archive_order"],
+      "extensions": { "code": "PROCEDURE_ERROR" }
+    }
+  ]
+}
+```
+
+`path` is the field's alias, or its name when it has none. `extensions.code` is one of ten codes. The message is fixed for each code and never carries SQL, argument values, or schema, table, column or constraint names, except for the text a procedure raises itself, see below. The driver's own error goes to the [server log](./OBSERVABILITY.md#stored-procedure-failures).
+
+| Code                    | Message                                                                               | Answered when                                                                                                                                                                                                                                                               |
+| ----------------------- | ------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `UNIQUE_VIOLATION`      | `Stored procedure failed: a record with this value already exists.`                   | A primary key or unique constraint refused a value.                                                                                                                                                                                                                         |
+| `FOREIGN_KEY_VIOLATION` | `Stored procedure failed: a referenced record does not exist or is still referenced.` | A foreign key refused a row, for a parent that is missing or a child that remains. SQL Server uses one error number (`547`) for foreign-key and check conflicts, and it is answered as `FOREIGN_KEY_VIOLATION`.                                                             |
+| `NOT_NULL_VIOLATION`    | `Stored procedure failed: a required value is missing.`                               | A `NULL` went into a column that does not take one.                                                                                                                                                                                                                         |
+| `CHECK_VIOLATION`       | `Stored procedure failed: a value violates a rule.`                                   | A check constraint refused a value (PostgreSQL and MySQL; on SQL Server see `FOREIGN_KEY_VIOLATION`).                                                                                                                                                                       |
+| `INVALID_INPUT`         | `Stored procedure failed: an argument has an invalid value.`                          | A value cannot be converted to its type, is out of range, or does not fit its column. MySQL reports some values that do not fit as a truncation (error `1265`), which is answered as `INTERNAL_ERROR`.                                                                      |
+| `CONFLICT`              | `Stored procedure failed: a concurrent change conflicted; retry.`                     | The database chose the call as a deadlock victim, or a serialization failure refused it. Calling again can succeed.                                                                                                                                                         |
+| `TIMEOUT`               | `Stored procedure failed: it took too long.`                                          | The call passed the [statement timeout](#bounding-how-long-a-statement-runs) (PostgreSQL and SQL Server), or waited too long for a lock (MySQL).                                                                                                                            |
+| `PROCEDURE_ERROR`       | `Stored procedure failed: <text>`                                                     | The procedure raised an error of its own, see below. `<text>` is that text, or `the procedure reported an error.` when none is left.                                                                                                                                        |
+| `DATABASE_UNAVAILABLE`  | `Stored procedure failed: the database is unavailable.`                               | The connection was refused, failed, timed out or closed, or, on SQL Server, the pool had no free connection within `pool.acquireTimeout`. A PostgreSQL server that shuts down during the call reports an error of its own (`57P01`), which is answered as `INTERNAL_ERROR`. |
+| `INTERNAL_ERROR`        | `Stored procedure failed`                                                             | Any other failure.                                                                                                                                                                                                                                                          |
+
+#### The text a procedure raises
+
+The text of an error a procedure raises itself is the one exception to the fixed messages: it reaches the client, as `PROCEDURE_ERROR`. The statements that do it are:
+
+| Engine     | Statement                                        |
+| ---------- | ------------------------------------------------ |
+| PostgreSQL | `RAISE EXCEPTION '…'`                            |
+| MySQL      | `SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = '…'` |
+| SQL Server | `THROW 50000, '…', 1` or `RAISERROR('…', 16, 1)` |
+
+What counts as raised by the procedure:
+
+- PostgreSQL: only the default SQLSTATE, `P0001`. A `RAISE` with an `ERRCODE` of its own is answered as that code (`23505` is `UNIQUE_VIOLATION`), or as `INTERNAL_ERROR` when the table above does not cover it, and its text stays on the server.
+- MySQL: SQLSTATE `45000` with any error number; another SQLSTATE only when the error number is the default, `1644`.
+- SQL Server: any error numbered `50000` or more.
+
+Each control character in the text becomes a space, runs of whitespace collapse into one, the ends are trimmed, and a text longer than 200 characters is cut and ends with `…`. A text that is empty after that is replaced by `the procedure reported an error.`
+
+The procedure's author controls this text, and any role that may call the procedure reads it. Do not put values, secrets or object names in it that such a caller should not see.
+
+An error handler that forwards the engine's message sends it to the client too, with the names and values it holds. For a duplicate key, PostgreSQL's `RAISE EXCEPTION '%', SQLERRM` answers `duplicate key value violates unique constraint "users_email_key"`, and MySQL's `RESIGNAL SQLSTATE '45000'` answers `Duplicate entry 'alice@example.com' for key 'users.users_email_key'`. On SQL Server, `THROW 50000, @message, 1` and `RAISERROR(@message, 16, 1)` do the same when `@message` is `ERROR_MESSAGE()`. To pass an error on, re-raise it unchanged, with a bare `RAISE;`, `RESIGNAL;` or `THROW;`: it keeps its own code, and the client gets that code's fixed message.
+
+A SQL Server procedure that returns a non-zero value has failed too: the call answers `false` with `PROCEDURE_ERROR` and the generic text.
+
+#### A failed field stops the document
+
+A mutation document runs its root fields in order. Those after a failed one do not run and are left out of `data`; those before it stay done, and there is no entry for the fields that were skipped. A response therefore holds at most one entry. Given `mutation { first: app_archive_order(p_id: 2) second: app_archive_order(p_id: 42) third: app_archive_order(p_id: 1) }`, `data` is `{ "first": true, "second": false }`, `errors` has one entry with `path: ["second"]`, and `third` did not run. Order 2 stays archived.
+
+This holds for every mutation document, whoever sends it: a GraphQL client, an operation's `query` or a cron job.
+
+### Upgrading from 0.7
+
+A stored procedure that fails still answers `false`, and now the response carries an `errors` entry as well, for an unknown failure too: 0.7 answered `false` and nothing else. Many GraphQL client libraries turn any `errors` into a thrown or returned error, so code that only checked the field for `false` is no longer reached: handle the failure where the client reports errors, and read `extensions.code` to tell a retryable `CONFLICT` from a `UNIQUE_VIOLATION`.
+
+The text a procedure raises now reaches the client, where 0.7 kept it on the server. Check the procedures whose error handler forwards the engine's message (see [The text a procedure raises](#the-text-a-procedure-raises)).
+
+In a mutation document, the root fields after a failed one now do not run: 0.7 ran every field and answered `false` for the failed one. A client that expects each field's key in `data` must allow for missing keys after a failure. Put mutations that must run whatever happens to the others in documents of their own, and put a field that may fail last.
+
+PostgreSQL procedures and MySQL functions now run. 0.7 called them with the wrong statement, so every call answered `false` and did nothing. Check which roles have them in their `storedProcedures` permission, `"ALL"` included.
+
+A SQL Server procedure that returns a non-zero value, such as a row count, answered `false` in 0.7 and still does, now with a `PROCEDURE_ERROR` entry. A procedure that succeeded must return `0`.
+
+Failed calls are logged and counted differently, so check your alerts:
+
+- PostgreSQL and MySQL failures are now logged. 0.7 logged only SQL Server's, at `error` from the `mssql` component as `stored procedure execution failed`. Every engine's record now comes from the `db` component as `stored procedure failed`, at `warn` for the codes a caller can cause and `error` for the rest.
+- A mutation whose procedure failed counts as `outcome="error"` in `graphoria_graphql_operations_total`, and a cron tick whose query answered with `errors` does in `graphoria_cron_runs_total`.
+
+See [Observability](./OBSERVABILITY.md#stored-procedure-failures).
 
 ---
 
