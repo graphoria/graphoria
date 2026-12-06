@@ -111,6 +111,46 @@ AS $$
 $$ LANGUAGE sql
 ;;
 
+-- Written by the procedures below; the tests read it back and clear it.
+CREATE TABLE app.sp_log (
+  id   integer PRIMARY KEY,
+  note varchar(50)
+)
+;;
+
+CREATE PROCEDURE app.sp_log_add(p_id integer)
+AS $$
+  INSERT INTO app.sp_log (id, note) VALUES (p_id, 'add');
+$$ LANGUAGE sql
+;;
+
+-- Fails on the second row with a unique violation.
+CREATE PROCEDURE app.sp_log_dup()
+AS $$
+  INSERT INTO app.sp_log (id, note) VALUES (1, 'dup');
+  INSERT INTO app.sp_log (id, note) VALUES (1, 'dup');
+$$ LANGUAGE sql
+;;
+
+CREATE PROCEDURE app.sp_inout(INOUT v integer)
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  v := v + 1;
+END;
+$$
+;;
+
+-- Introspection drops an OUT argument of a procedure, so a call has too few arguments.
+CREATE PROCEDURE app.sp_out(IN a integer, OUT b integer)
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  b := a;
+END;
+$$
+;;
+
 -- ============================================================================
 -- catalog — type coverage and hostile identifiers
 -- ============================================================================

@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test";
 
 import type { IntegrationContext, StartedServer } from "./harness";
 
@@ -20,11 +20,13 @@ const ENGINE = "pg" as const;
 describe.skipIf(!integrationEnabled)("query · pg", () => {
   let started: StartedServer;
   let gql: IntegrationContext["gql"];
+  let gqlRaw: IntegrationContext["gqlRaw"];
   let sql: IntegrationContext["sql"];
 
   beforeAll(async () => {
     started = await startServer({ engine: ENGINE });
     gql = started.context.gql;
+    gqlRaw = started.context.gqlRaw;
     sql = started.context.sql;
   });
 
@@ -692,6 +694,10 @@ describe.skipIf(!integrationEnabled)("query · pg", () => {
   });
 
   describe("stored procedures", () => {
+    beforeEach(async () => {
+      await sql(`DELETE FROM app.sp_log`);
+    });
+
     // The generated Mutation type carries stored procedures, queue publishers,
     // operations and remote fields only — Graphoria generates no insert/update/
     // delete resolvers, so this is the only database mutation path to cover.
@@ -701,8 +707,7 @@ describe.skipIf(!integrationEnabled)("query · pg", () => {
       );
 
       expect(response.errors ?? []).toEqual([]);
-      // `true` rather than any boolean: a failed call is swallowed into `false`,
-      // so the looser assertion held even when the procedure never ran.
+      // `true` rather than any boolean: `false` is what a failed call answers.
       expect(response.data?.app_tasks_by_priority).toBe(true);
     });
 
@@ -723,6 +728,55 @@ describe.skipIf(!integrationEnabled)("query · pg", () => {
 
       expect(call.errors ?? []).toEqual([]);
       expect(call.data?.app_quote_amount).toBe(true);
+    });
+
+    it("calls a procedure and its write is visible", async () => {
+      const response = await gql<{ app_sp_log_add: boolean }>(
+        `mutation { app_sp_log_add(p_id: 5) }`,
+      );
+
+      expect(response.errors ?? []).toEqual([]);
+      expect(response.data?.app_sp_log_add).toBe(true);
+      expect(await sql(`SELECT id FROM app.sp_log`)).toEqual([{ id: 5 }]);
+    });
+
+    it("answers a coded error when a procedure violates a unique key", async () => {
+      const response = await gqlRaw(`mutation { app_sp_log_dup }`);
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({
+        data: { app_sp_log_dup: false },
+        errors: [
+          {
+            message: "Stored procedure failed: a record with this value already exists.",
+            path: ["app_sp_log_dup"],
+            extensions: { code: "UNIQUE_VIOLATION" },
+          },
+        ],
+      });
+    });
+
+    it("binds an INOUT argument of a procedure as an input", async () => {
+      const response = await gql<{ app_sp_inout: boolean }>(`mutation { app_sp_inout(v: 1) }`);
+
+      expect(response.errors ?? []).toEqual([]);
+      expect(response.data?.app_sp_inout).toBe(true);
+    });
+
+    it("fails a procedure with an OUT argument, which introspection drops", async () => {
+      const response = await gqlRaw(`mutation { app_sp_out(a: 1) }`);
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({
+        data: { app_sp_out: false },
+        errors: [
+          {
+            message: "Stored procedure failed",
+            path: ["app_sp_out"],
+            extensions: { code: "INTERNAL_ERROR" },
+          },
+        ],
+      });
     });
   });
 });

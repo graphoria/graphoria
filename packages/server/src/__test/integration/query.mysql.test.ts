@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test";
 
 import type { IntegrationContext, StartedServer } from "./harness";
 
@@ -24,10 +24,14 @@ const CATALOG = "graphoria_catalog";
 describe.skipIf(!integrationEnabled)("query · mysql", () => {
   let started: StartedServer;
   let gql: IntegrationContext["gql"];
+  let gqlRaw: IntegrationContext["gqlRaw"];
+  let sql: IntegrationContext["sql"];
 
   beforeAll(async () => {
     started = await startServer({ engine: ENGINE });
     gql = started.context.gql;
+    gqlRaw = started.context.gqlRaw;
+    sql = started.context.sql;
   });
 
   afterAll(async () => {
@@ -451,6 +455,54 @@ describe.skipIf(!integrationEnabled)("query · mysql", () => {
         "mixed one",
         "mixed two",
       ]);
+    });
+  });
+
+  describe("stored procedures", () => {
+    beforeEach(async () => {
+      await sql(`DELETE FROM ${APP}.sp_log`);
+    });
+
+    it("calls a procedure and its write is visible", async () => {
+      const response = await gql<Record<string, boolean>>(
+        `mutation { ${APP}_sp_log_add(p_id: 5) }`,
+      );
+
+      expect(response.errors ?? []).toEqual([]);
+      expect(response.data?.[`${APP}_sp_log_add`]).toBe(true);
+      expect(await sql(`SELECT id FROM ${APP}.sp_log`)).toEqual([{ id: 5 }]);
+    });
+
+    it("calls a stored function with SELECT", async () => {
+      const response = await gql<Record<string, boolean>>(`mutation { ${APP}_fn_double(v: 4) }`);
+
+      expect(response.errors ?? []).toEqual([]);
+      expect(response.data?.[`${APP}_fn_double`]).toBe(true);
+    });
+
+    it("answers a coded error when a procedure violates a unique key", async () => {
+      const response = await gqlRaw(`mutation { ${APP}_sp_log_dup }`);
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({
+        data: { [`${APP}_sp_log_dup`]: false },
+        errors: [
+          {
+            message: "Stored procedure failed: a record with this value already exists.",
+            path: [`${APP}_sp_log_dup`],
+            extensions: { code: "UNIQUE_VIOLATION" },
+          },
+        ],
+      });
+    });
+
+    it("binds OUT and INOUT arguments as inputs", async () => {
+      const response = await gql<Record<string, boolean>>(
+        `mutation { ${APP}_sp_out_inout(a: 0, b: 1) }`,
+      );
+
+      expect(response.errors ?? []).toEqual([]);
+      expect(response.data?.[`${APP}_sp_out_inout`]).toBe(true);
     });
   });
 });

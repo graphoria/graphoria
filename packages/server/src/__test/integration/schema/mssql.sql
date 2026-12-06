@@ -12,6 +12,10 @@
 
 DROP VIEW IF EXISTS app.open_tasks;
 DROP PROCEDURE IF EXISTS app.tasks_by_priority;
+DROP PROCEDURE IF EXISTS app.sp_log_add;
+DROP PROCEDURE IF EXISTS app.sp_log_dup;
+DROP PROCEDURE IF EXISTS app.sp_output;
+DROP TABLE IF EXISTS app.sp_log;
 DROP TABLE IF EXISTS app.task_tags;
 DROP TABLE IF EXISTS app.activity_log;
 DROP TABLE IF EXISTS app.tags;
@@ -118,6 +122,39 @@ BEGIN
   FROM app.tasks t
   WHERE t.priority >= @min_priority
   ORDER BY t.id;
+END
+;;
+
+-- Written by the procedures below; the tests read it back and clear it.
+CREATE TABLE app.sp_log (
+  id   int PRIMARY KEY,
+  note varchar(50)
+)
+;;
+
+CREATE PROCEDURE app.sp_log_add @p_id int
+AS
+BEGIN
+  SET NOCOUNT ON;
+  INSERT INTO app.sp_log (id, note) VALUES (@p_id, 'add');
+END
+;;
+
+-- Fails on the second row with a unique violation.
+CREATE PROCEDURE app.sp_log_dup
+AS
+BEGIN
+  SET NOCOUNT ON;
+  INSERT INTO app.sp_log (id, note) VALUES (1, 'dup');
+  INSERT INTO app.sp_log (id, note) VALUES (1, 'dup');
+END
+;;
+
+CREATE PROCEDURE app.sp_output @v int OUTPUT
+AS
+BEGIN
+  SET NOCOUNT ON;
+  SET @v = 1;
 END
 ;;
 
