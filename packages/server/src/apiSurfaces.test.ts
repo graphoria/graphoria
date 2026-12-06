@@ -3,6 +3,9 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { z } from "zod";
+
+import type { Env } from "./types/env";
 
 // `singletons/env` parses process.env at module load; JWT_SECRET too, since the
 // first file to load it fixes env.jwt for every later file.
@@ -37,11 +40,10 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-const mounted = async (options: Record<string, unknown>) => {
-  const { createHandlers } = await import("./index");
+const bootOptions = async (options: Record<string, unknown>): Promise<Partial<Env>> => {
   const { env } = await import("./singletons/env");
 
-  const { serverHandlers, prefixes } = await createHandlers({
+  return {
     dbConnectRetryMs: 0,
     queryTimeoutMs: 0,
     authStore: "memory",
@@ -59,7 +61,13 @@ const mounted = async (options: Record<string, unknown>) => {
       ],
     },
     ...options,
-  });
+  };
+};
+
+const mounted = async (options: Record<string, unknown>) => {
+  const { createHandlers } = await import("./index");
+
+  const { serverHandlers, prefixes } = await createHandlers(await bootOptions(options));
   const { routes } = serverHandlers;
 
   return {
@@ -99,6 +107,68 @@ describe("GRAPHQL_ENABLED and REST_ENABLED", () => {
       rest: false,
       openapi: false,
       scalar: false,
+    });
+  });
+});
+
+describe("a mutation operation whose handler throws an unsafe stored procedure error", () => {
+  // The route is called directly: the test preload replaces the global Response,
+  // which Bun.serve then refuses.
+  it("answers /graphql with 400 and the sanitized message", async () => {
+    const { createHandlers } = await import("./index");
+    const { env } = await import("./singletons/env");
+    const { unsafeProcedureError } = await import("./databases/core/procedureErrors");
+    const { setAuditLog } = await import("./logging/audit");
+    const options = await bootOptions({
+      admin: { ...env.admin, secrets: ["api-surfaces-secret"] },
+      configuration: {
+        name: "api-surfaces-test",
+        version: "1.0.0",
+        databases: [
+          {
+            name: "default",
+            enabled: true,
+            type: "sqlite",
+            connection: { filename: join(dir, "app.db") },
+          },
+        ],
+        operations: {
+          lostTransaction: {
+            type: "mutation",
+            graphql: {},
+            output: z.object({ ok: z.boolean() }),
+            handler: async () => {
+              throw unsafeProcedureError(new Error("lost"));
+            },
+          },
+        },
+      },
+    });
+    const { serverHandlers, prefixes } = await createHandlers(options);
+    const graphql = serverHandlers.routes[prefixes.graphql] as {
+      POST: (req: Request) => Promise<Response>;
+    };
+
+    setAuditLog({ emit: () => {} });
+    let response: Response;
+    try {
+      response = await graphql.POST(
+        new Request(`http://localhost${prefixes.graphql}`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            [env.admin.header]: "api-surfaces-secret",
+          },
+          body: JSON.stringify({ query: "mutation { lostTransaction { ok } }" }),
+        }),
+      );
+    } finally {
+      setAuditLog(null);
+    }
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({
+      errors: [{ message: "Stored procedure transaction could not be completed" }],
     });
   });
 });

@@ -572,7 +572,7 @@ export const handleGraphQLRequestFactory = (
         readsClaims?: boolean;
       },
       // oxlint-disable-next-line typescript/no-explicit-any
-    ): Promise<{ data: any }> => {
+    ): Promise<{ data: any; errors?: FieldError[] }> => {
       const log = logFor(session?.role);
       const startTime = Bun.nanoseconds();
 
@@ -834,6 +834,7 @@ export const handleGraphQLRequestFactory = (
           } else if (operation.operation === "mutation") {
             // Route mutation to the appropriate handler based on field source
             let results: Record<string, object> = {};
+            const errors: FieldError[] = [];
             const callerValues = callerValuesOf(operation, variables);
             const variableValues = variableValuesOf(operation, variables);
 
@@ -857,6 +858,16 @@ export const handleGraphQLRequestFactory = (
                 ...results,
                 ...result.data,
               };
+
+              if (result.errors?.length) {
+                errors.push(...result.errors);
+                break;
+              }
+            }
+
+            if (errors.length > 0) {
+              outcome = "error";
+              span?.recordError(new Error(errors[0]!.message));
             }
 
             log.debug(
@@ -866,6 +877,7 @@ export const handleGraphQLRequestFactory = (
 
             return {
               data: { ...metaData, ...results },
+              ...(errors.length > 0 ? { errors } : {}),
             };
           }
 

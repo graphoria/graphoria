@@ -54,6 +54,23 @@ describe("buildExecute", () => {
     expect(calls.map((call) => call.query)).toEqual([query]);
   });
 
+  it("answers the handler's data and errors as one object", async () => {
+    const answer = {
+      data: { run_job: false },
+      errors: [
+        {
+          message: "Stored procedure failed",
+          path: ["run_job"],
+          extensions: { code: "INTERNAL_ERROR" as const },
+        },
+      ],
+    };
+    const gql = { ...makeGql([]), handler: async () => answer };
+    const execute = buildExecute(makeRoles({ superadmin: gql }), "superadmin");
+
+    expect(await execute("mutation { run_job }")).toBe(answer);
+  });
+
   it("short-circuits no-data queries", async () => {
     const calls: HandlerCall[] = [];
     const gql = makeGql(calls);
