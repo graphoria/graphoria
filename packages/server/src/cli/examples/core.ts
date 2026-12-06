@@ -148,7 +148,7 @@ const FRONTEND_DEPENDENCIES = {
   urql: "5.0.4",
 };
 
-const FRONTEND_DEV_DEPENDENCIES = { "@types/react": "19.3.0", "@types/react-dom": "19.3.0" };
+const FRONTEND_DEV_DEPENDENCIES = { "@types/react": "19.3.3", "@types/react-dom": "19.3.0" };
 
 // The queue demo's websocket subscription client; urql core already rides
 // along as urql's dependency, declared here because App.tsx imports it.
