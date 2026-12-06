@@ -14,9 +14,11 @@ let poolOptions: (
 
 let callStoredProcedure: typeof import("./connection").callStoredProcedure;
 let databasesConnections: typeof import("../../../singletons/databases").databasesConnections;
+let ProcedureCallError: typeof import("../../core/procedureErrors").ProcedureCallError;
 
 beforeAll(async () => {
   ({ poolOptions, callStoredProcedure } = await import("./connection"));
+  ({ ProcedureCallError } = await import("../../core/procedureErrors"));
   ({ databasesConnections } = await import("../../../singletons/databases"));
 });
 
@@ -107,7 +109,10 @@ describe("mssql poolOptions requestTimeout", () => {
 
 type BoundParameter = { name: string; type?: unknown; value: unknown };
 
-const fakePool = (bound: BoundParameter[]) => ({
+const fakePool = (
+  bound: BoundParameter[],
+  execute: (name: string) => Promise<unknown> = async () => ({ returnValue: 0 }),
+) => ({
   request: () => ({
     input: (...args: unknown[]) =>
       bound.push(
@@ -115,7 +120,7 @@ const fakePool = (bound: BoundParameter[]) => ({
           ? { name: args[0] as string, type: args[1], value: args[2] }
           : { name: args[0] as string, value: args[1] },
       ),
-    execute: async () => ({ returnValue: 0 }),
+    execute,
   }),
 });
 
@@ -145,9 +150,44 @@ describe("mssql callStoredProcedure", () => {
       note: null,
     });
 
-    expect(result).toBe(true);
+    expect(result).toBeUndefined();
     expect(bound.map((b) => b.name)).toEqual(["label", "count", "flag", "note"]);
     expect(bound.map((b) => b.value)).toEqual(["", 0, false, null]);
+  });
+
+  it("executes the procedure by its dotted name", async () => {
+    const executed: string[] = [];
+    databasesConnections.default = fakePool([], async (name) => {
+      executed.push(name);
+      return { returnValue: 0 };
+    }) as unknown as (typeof databasesConnections)[string];
+
+    await callStoredProcedure(procedure(), {});
+
+    expect(executed).toEqual(["dbo.usp_test"]);
+  });
+
+  it("rejects a non-zero return value as a procedure error", async () => {
+    databasesConnections.default = fakePool([], async () => ({
+      returnValue: 7,
+    })) as unknown as (typeof databasesConnections)[string];
+
+    const failure = await callStoredProcedure(procedure(), {}).catch((e) => e);
+
+    expect(failure).toBeInstanceOf(ProcedureCallError);
+    expect(failure.code).toBe("PROCEDURE_ERROR");
+    expect(failure.message).toBe("Stored procedure failed: the procedure reported an error.");
+  });
+
+  it("rejects a failed execute with its mapped code", async () => {
+    databasesConnections.default = fakePool([], async () => {
+      throw Object.assign(new Error("dup"), { name: "RequestError", number: 2627 });
+    }) as unknown as (typeof databasesConnections)[string];
+
+    const failure = await callStoredProcedure(procedure(), {}).catch((e) => e);
+
+    expect(failure).toBeInstanceOf(ProcedureCallError);
+    expect(failure.code).toBe("UNIQUE_VIOLATION");
   });
 
   afterEach(() => {

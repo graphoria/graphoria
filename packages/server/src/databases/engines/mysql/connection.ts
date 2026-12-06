@@ -8,6 +8,11 @@ import type { ProcedureResolver } from "../../../types/db";
 import { BunSQLConnectionOptionsZod } from "../../../config/types/db";
 import { databasesConnections } from "../../../singletons/databases";
 import { orderProcedureArguments } from "../../core/procedure-arguments";
+import {
+  PROCEDURE_ERROR_MESSAGES,
+  ProcedureCallError,
+  toProcedureCallError,
+} from "../../core/procedureErrors";
 import { toMySQLPlaceholders } from "./placeholders";
 
 // Every pool bound comes from the schema, which is the only place they are
@@ -101,25 +106,27 @@ export const executeQueryJSONFactory =
 export const executeQueryJSON = executeQueryJSONFactory();
 export const executeQueryJSONSingle = executeQueryJSONFactory(true);
 
-// The generated schema types every stored procedure mutation as `Boolean!`, so
-// the call reports whether it ran, not what it selected. Returning the rows here
-// would put an array behind a field the schema promises is a boolean.
 export const callStoredProcedure = async (
   sp: ProcedureResolver,
   variables: Record<string, unknown>,
-) => {
+): Promise<void> => {
   try {
+    const verb = sp.type === "procedure" ? "CALL" : sp.type === "function" ? "SELECT" : null;
+    if (!verb) {
+      throw new ProcedureCallError("INTERNAL_ERROR", PROCEDURE_ERROR_MESSAGES.INTERNAL_ERROR, {
+        cause: new Error(`unsupported routine kind: ${sp.type}`),
+      });
+    }
+
     const args = orderProcedureArguments(sp, variables);
 
     await executeQuery(
-      `CALL ${sp.dottedQuotedName}(${args.map((_, i) => `$${i + 1}`).join(", ")});`,
+      `${verb} ${sp.dottedQuotedName}(${args.map((_, i) => `$${i + 1}`).join(", ")});`,
       sp.db!,
       args,
       variables,
     );
-
-    return true;
-  } catch {
-    return false;
+  } catch (error) {
+    throw toProcedureCallError("mysql", error, false);
   }
 };

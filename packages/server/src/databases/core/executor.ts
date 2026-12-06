@@ -3,7 +3,10 @@ import type { QuerySource } from "../../logging/slowQuery";
 import type { Database } from "../../types/configuration";
 import type { ProcedureResolver } from "../../types/db";
 
+import type { ProcedureCallResult, ProcedureErrorCode } from "./procedureErrors";
+
 import { databaseAdapters } from "./function-mapping";
+import { PROCEDURE_ERROR_MESSAGES, ProcedureCallError } from "./procedureErrors";
 import { logger } from "../../logging";
 import { reportQueryDuration } from "../../logging/slowQuery";
 import { startSpan } from "../../observability/tracing";
@@ -142,11 +145,20 @@ export const executeQueryJSON = async <T>(
   }
 };
 
+const CALLER_CAUSED_CODES: ReadonlySet<ProcedureErrorCode> = new Set([
+  "UNIQUE_VIOLATION",
+  "FOREIGN_KEY_VIOLATION",
+  "NOT_NULL_VIOLATION",
+  "CHECK_VIOLATION",
+  "INVALID_INPUT",
+  "PROCEDURE_ERROR",
+]);
+
 export const callStoredProcedure = async (
   sp: ProcedureResolver,
   variables: Record<string, unknown> = {},
   source?: QuerySource,
-) => {
+): Promise<ProcedureCallResult> => {
   const adapter = databaseAdapters[sp.db!.type];
   if (!adapter) {
     throw new Error(`Unsupported database type: ${sp.db!.type}`);
@@ -178,18 +190,30 @@ export const callStoredProcedure = async (
   });
 
   try {
-    const result = await adapter.callStoredProcedure(sp, variables);
+    await adapter.callStoredProcedure(sp, variables);
     const durationMs = (Bun.nanoseconds() - startTime) / 1e6;
     log.debug({ durationMs }, "stored procedure executed");
     report(durationMs, "success");
     span?.end();
-    return result;
+    return { ok: true };
   } catch (error) {
     const durationMs = (Bun.nanoseconds() - startTime) / 1e6;
-    log.error({ err: error, durationMs }, "stored procedure failed");
+    const failure =
+      error instanceof ProcedureCallError
+        ? error
+        : new ProcedureCallError("INTERNAL_ERROR", PROCEDURE_ERROR_MESSAGES.INTERNAL_ERROR, {
+            cause: error,
+          });
+    const level = !failure.unsafe && CALLER_CAUSED_CODES.has(failure.code) ? "warn" : "error";
+    log[level](
+      { err: failure.cause, code: failure.code, durationMs },
+      failure.unsafe ? "transaction outcome unknown" : "stored procedure failed",
+    );
     report(durationMs, "error");
-    span?.recordError(error);
+    span?.setAttribute("graphoria.procedure.error_code", failure.code);
+    span?.recordError(failure);
     span?.end();
-    throw error;
+    if (failure.unsafe) throw failure;
+    return { ok: false, error: { code: failure.code, message: failure.message } };
   }
 };

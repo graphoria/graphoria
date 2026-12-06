@@ -899,7 +899,7 @@ describe("handleGraphQLRequestFactory.handler — root field arguments", () => {
   });
 
   it("calls a stored procedure with its coerced arguments, a $ literal as typed", async () => {
-    const spy = spyOn(databases, "callStoredProcedure").mockResolvedValue(true);
+    const spy = spyOn(databases, "callStoredProcedure").mockResolvedValue({ ok: true });
     try {
       expect(
         await factoryFn(buildEntities()).handler(
@@ -910,6 +910,27 @@ describe("handleGraphQLRequestFactory.handler — root field arguments", () => {
         ),
       ).toEqual({ data: { run_job: true } });
       expect(spy.mock.calls[0]![1]).toEqual({ id: 5, note: "$5 off" });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("answers false for a stored procedure the executor reports as failed", async () => {
+    const spy = spyOn(databases, "callStoredProcedure").mockResolvedValue({
+      ok: false,
+      error: {
+        code: "UNIQUE_VIOLATION",
+        message: "Stored procedure failed: a record with this value already exists.",
+      },
+    });
+    try {
+      const result = await factoryFn(buildEntities()).handler(
+        `mutation { run_job }`,
+        {},
+        fakeReq,
+        undefined,
+      );
+      expect(result.data.run_job).toBe(false);
     } finally {
       spy.mockRestore();
     }

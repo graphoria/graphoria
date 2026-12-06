@@ -27,6 +27,7 @@ import type { OperationHandlerOptions } from "../../config/types/operation";
 import type { Auth } from "../../types/configuration";
 import type { SessionContext } from "../../utils/sessionVariables";
 import type { OperationsEnhanced } from "../rest";
+import type { ProcedureErrorCode } from "../../databases/core/procedureErrors";
 import type { CallerContext } from "../rest/handleRESTRequestFactory";
 
 import { analyzeQuery } from "../../analyzeQuery";
@@ -68,6 +69,12 @@ export type OperationRoutes = {
   };
 };
 
+export type FieldError = {
+  message: string;
+  path: string[];
+  extensions: { code: ProcedureErrorCode; innerPath?: (string | number)[] };
+};
+
 // Handle GraphQL query
 export const handleGraphQLRequestFactory = (
   entities: SchemaEntities,
@@ -85,7 +92,7 @@ export const handleGraphQLRequestFactory = (
         req: BunRequest | undefined,
         session: SessionContext | undefined,
         callerValues: Record<string, unknown>,
-      ) => Promise<{ data: object }>
+      ) => Promise<{ data: object; errors?: FieldError[] }>
     >
   > = {
     [EntitySource.QUEUE_PUBLISHER]: async (
@@ -229,10 +236,15 @@ export const handleGraphQLRequestFactory = (
         },
       );
 
+      const key = field.alias || field.name;
+
       return {
-        data: {
-          [field.alias || field.name]: result,
-        },
+        data: { [key]: result.ok },
+        ...(!result.ok && {
+          errors: [
+            { message: result.error.message, path: [key], extensions: { code: result.error.code } },
+          ],
+        }),
       };
     },
 

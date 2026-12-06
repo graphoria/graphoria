@@ -163,8 +163,7 @@ export type DatabaseFunctions = {
   callStoredProcedure: (
     sp: ProcedureResolver,
     parameters: Record<string, unknown>,
-    // oxlint-disable-next-line typescript/no-explicit-any
-  ) => Promise<any>;
+  ) => Promise<void>;
   getDatabaseStructure: (db: Database) => Promise<DatabaseStructure>;
   getViews: (db: Database) => Promise<View[]>;
   format: (data: string) => string;

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import type { Database } from "../../../types/configuration";
 
 import { databasesConnections } from "../../../singletons/databases";
+import { ProcedureCallError } from "../../core/procedureErrors";
 import { callStoredProcedure, poolOptions } from "./connection";
 
 const db = (connectionOptions?: unknown): Database =>
@@ -47,9 +48,10 @@ const fakePool = (recorded: RecordedQuery[]) => ({
   },
 });
 
-const procedure = () =>
+const procedure = (type = "procedure") =>
   ({
     db: db(),
+    type,
     dottedQuotedName: "`d`.`create_order`",
     parameters: [
       { name: "customer", dataType: "varchar", maxLength: 50, precision: 0, scale: 0 },
@@ -77,19 +79,54 @@ describe("mysql callStoredProcedure", () => {
     expect(recorded[0]!.query).toBe("CALL `d`.`create_order`(?, ?);");
     expect(recorded[0]!.params).toEqual(["acme", 42]);
   });
-  it("reports success as the boolean the schema declares, not the procedure's rows", async () => {
-    databasesConnections.default = fakePool([]) as unknown as (typeof databasesConnections)[string];
+  it("calls a procedure with CALL and a function with SELECT", async () => {
+    const recorded: RecordedQuery[] = [];
+    databasesConnections.default = fakePool(
+      recorded,
+    ) as unknown as (typeof databasesConnections)[string];
 
-    expect(await callStoredProcedure(procedure(), { customer: "acme", total: 42 })).toBe(true);
+    await callStoredProcedure(procedure("procedure"), { customer: "acme", total: 42 });
+    await callStoredProcedure(procedure("function"), { customer: "acme", total: 42 });
+
+    expect(recorded.map((r) => r.query)).toEqual([
+      "CALL `d`.`create_order`(?, ?);",
+      "SELECT `d`.`create_order`(?, ?);",
+    ]);
   });
 
-  it("reports a failed call as false", async () => {
+  it("rejects an unknown routine kind without running a statement", async () => {
+    const recorded: RecordedQuery[] = [];
+    databasesConnections.default = fakePool(
+      recorded,
+    ) as unknown as (typeof databasesConnections)[string];
+
+    const failure = await callStoredProcedure(procedure("aggregate"), {
+      customer: "acme",
+      total: 42,
+    }).catch((e) => e);
+
+    expect(failure).toBeInstanceOf(ProcedureCallError);
+    expect(failure.code).toBe("INTERNAL_ERROR");
+    expect(recorded).toHaveLength(0);
+  });
+
+  it("resolves undefined when the call succeeds", async () => {
+    databasesConnections.default = fakePool([]) as unknown as (typeof databasesConnections)[string];
+
+    expect(await callStoredProcedure(procedure(), { customer: "acme", total: 42 })).toBeUndefined();
+  });
+
+  it("rejects a failed call with its mapped code", async () => {
     databasesConnections.default = {
       unsafe: async () => {
-        throw new Error("boom");
+        throw Object.assign(new Error("dup"), { errno: 1062, sqlState: "23000" });
       },
     } as unknown as (typeof databasesConnections)[string];
 
-    expect(await callStoredProcedure(procedure(), { customer: "acme", total: 42 })).toBe(false);
+    const failure = await callStoredProcedure(procedure(), { customer: "acme", total: 42 }).catch(
+      (e) => e,
+    );
+    expect(failure).toBeInstanceOf(ProcedureCallError);
+    expect(failure.code).toBe("UNIQUE_VIOLATION");
   });
 });
