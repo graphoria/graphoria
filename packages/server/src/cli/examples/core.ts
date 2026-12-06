@@ -148,7 +148,7 @@ const FRONTEND_DEPENDENCIES = {
   urql: "5.0.4",
 };
 
-const FRONTEND_DEV_DEPENDENCIES = { "@types/react": "19.3.0", "@types/react-dom": "19.3.0" };
+const FRONTEND_DEV_DEPENDENCIES = { "@types/react": "19.3.3", "@types/react-dom": "19.3.0" };
 
 // The queue demo's websocket subscription client; urql core already rides
 // along as urql's dependency, declared here because App.tsx imports it.
@@ -160,7 +160,7 @@ export const FRONTEND_SUBSCRIPTION_DEPENDENCIES = {
 // The optional peer TRPC_ENABLED loads, and the app's client, which must match
 // it. Exact: a test holds both to packages/server's own devDependencies, which
 // dependabot bumps.
-const TRPC_VERSION = "11.29.5";
+const TRPC_VERSION = "11.36.1";
 
 const startDatabase = (compose: string[]): Step => ({
   doing: "Starting the database",
