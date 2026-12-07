@@ -108,7 +108,7 @@ const createScheduledJob = (config: CronJob, gqlQuery: GqlQueryFn<true>): Schedu
             outcome = "error";
             log.error({ errors: response.errors }, "query returned errors");
             const [first] = response.errors as { message?: string }[];
-            span?.recordError(new Error(first?.message ?? "query returned errors"));
+            span?.setStatus("error", first?.message ?? "query returned errors");
           }
 
           const tickContext: TickContext = {

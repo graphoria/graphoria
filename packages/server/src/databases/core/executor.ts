@@ -211,7 +211,7 @@ export const callStoredProcedure = async (
     );
     report(durationMs, "error");
     span?.setAttribute("graphoria.procedure.error_code", failure.code);
-    span?.recordError(failure);
+    span?.setStatus("error", failure.message);
     span?.end();
     if (failure.unsafe) throw failure;
     return { ok: false, error: { code: failure.code, message: failure.message } };

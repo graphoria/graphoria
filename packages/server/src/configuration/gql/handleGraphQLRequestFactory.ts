@@ -867,7 +867,7 @@ export const handleGraphQLRequestFactory = (
 
             if (errors.length > 0) {
               outcome = "error";
-              span?.recordError(new Error(errors[0]!.message));
+              span?.setStatus("error", errors[0]!.message);
             }
 
             log.debug(
