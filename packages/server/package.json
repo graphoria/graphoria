@@ -104,8 +104,8 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@trpc/client": "11.36.1",
-    "@trpc/server": "11.36.1",
+    "@trpc/client": "11.36.2",
+    "@trpc/server": "11.36.2",
     "@types/mssql": "12.3.2"
   },
   "peerDependencies": {
