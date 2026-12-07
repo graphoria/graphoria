@@ -206,7 +206,7 @@ describe("withSpan", () => {
 
     const [span] = await exported(tracer, sent);
 
-    expect(span!.status).toEqual({ code: 2, message: "boom" });
+    expect(span!.status).toEqual({ code: 2 });
   });
 
   it("puts the supplied attributes on the span", async () => {
@@ -355,15 +355,25 @@ describe("OTLP payload", () => {
     ]);
   });
 
-  it("records an error as an errored status carrying the message", async () => {
+  // A driver quotes the value it refuses, so no error's text is safe to export.
+  it.each([
+    [
+      "its code",
+      Object.assign(new Error('invalid input: "ana@acme.test"'), { code: "ETIMEOUT" }),
+      "ETIMEOUT",
+    ],
+    ["its name when it has no code", new TypeError("ana@acme.test is no date"), "TypeError"],
+    ["_OTHER when it is no Error", "ana@acme.test", "_OTHER"],
+  ])("records an error by %s, never by its text", async (_case, error, type) => {
     const { tracer, sent } = tracerWith();
     const span = tracer.startSpan("root");
-    span.recordError(new Error("exploded"));
+    span.recordError(error);
     span.end();
 
     const [rendered] = await exported(tracer, sent);
 
-    expect(rendered!.status).toEqual({ code: 2, message: "exploded" });
+    expect(rendered!.status).toEqual({ code: 2 });
+    expect(rendered!.attributes).toEqual([{ key: "error.type", value: { stringValue: type } }]);
   });
 });
 

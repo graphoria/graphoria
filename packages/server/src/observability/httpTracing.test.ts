@@ -122,7 +122,7 @@ describe("withHttpTracing", () => {
 
     const [span] = await spans();
 
-    expect(span!.status).toEqual({ code: 2, message: "boom" });
+    expect(span!.status).toEqual({ code: 2 });
   });
 
   it("records no span when the handler upgrades the connection instead of answering", async () => {

@@ -128,6 +128,32 @@ describe.skipIf(!integrationEnabled)("tracing", () => {
     expect(JSON.stringify(spans)).not.toContain(SENTINEL);
   });
 
+  // Each of these errors quotes the value in its message.
+  it.each([
+    [
+      "the database refuses",
+      `query TraceProbe($value: String) {
+        ${fieldName("pg", "catalog", "type_showcase")}(where: { uuid_val: { eq: $value } }) { id }
+      }`,
+    ],
+    [
+      "does not fit its variable's type",
+      `mutation TraceProbe($value: Int) {
+        ${fieldName("pg", "app", "tasks_by_priority")}(min_priority: $value)
+      }`,
+    ],
+  ])("keeps a value that %s off every span", async (_case, query) => {
+    bodies.length = 0;
+
+    const response = await started.context.gqlRaw(query, { value: SENTINEL }, { admin: true });
+    expect(await response.text()).toContain(SENTINEL);
+
+    const spans = await exported();
+
+    expect(spans.filter((span) => span.status.code === 2)).not.toEqual([]);
+    expect(JSON.stringify(spans)).not.toContain(SENTINEL);
+  });
+
   it("continues an inbound traceparent", async () => {
     bodies.length = 0;
 
