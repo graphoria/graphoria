@@ -77,14 +77,14 @@ const fakePool = (recorded: RecordedQuery[]) => ({
   },
 });
 
-const procedure = (type = "function", positions = [1, 2]) =>
+const procedure = (type = "function", positions = [1, 2], dataTypes = ["text", "text"]) =>
   ({
     db: db(),
     type,
     dottedQuotedName: '"public"."create_order"',
     parameters: ["customer", "total"].map((name, i) => ({
       name,
-      dataType: "text",
+      dataType: dataTypes[i],
       maxLength: 0,
       precision: 0,
       scale: 0,
@@ -155,6 +155,26 @@ describe("postgresql callStoredProcedure", () => {
 
     expect(recorded).toEqual([
       { query: 'CALL "public"."create_order"($1, "total" => $2);', params: ["acme", "42"] },
+    ]);
+  });
+
+  // Bun encodes a string bound to a json parameter, so its JSON would arrive as one JSON string.
+  it("binds a json or jsonb argument as text", async () => {
+    const recorded: RecordedQuery[] = [];
+    databasesConnections.default = fakePool(
+      recorded,
+    ) as unknown as (typeof databasesConnections)[string];
+    const sp = procedure("procedure", [1, 2], ["json", "jsonb"]);
+
+    await callStoredProcedure(sp, { customer: '{"id":1}', total: "[2]" });
+    await callStoredProcedure(sp, { total: "[2]" });
+
+    expect(recorded).toEqual([
+      {
+        query: 'CALL "public"."create_order"($1::text::json, $2::text::jsonb);',
+        params: ['{"id":1}', "[2]"],
+      },
+      { query: 'CALL "public"."create_order"("total" => $1::text::jsonb);', params: ["[2]"] },
     ]);
   });
 

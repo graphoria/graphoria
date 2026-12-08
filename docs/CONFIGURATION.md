@@ -573,6 +573,8 @@ Every parameter the introspection reports is an argument of the field, and each 
 
 An argument can be left out when its parameter has a default, which MySQL parameters never have. The other arguments still go to their own parameters: on PostgreSQL, those after the missing one are passed by name (`p_to => $1`). An unnamed or `VARIADIC` parameter does not take a value by name, so a call that gives it a value but leaves out an argument before it fails with `INTERNAL_ERROR`.
 
+A PostgreSQL `json` or `jsonb` parameter is a `String` argument that takes JSON text: `"{\"id\": 1}"` passes an object, and `"\"hello\""` a string. Text that is not JSON fails with `INVALID_INPUT`.
+
 #### Failures
 
 A failed call answers `false` in `data` and adds an entry to `errors`. The status is HTTP 200. Take this PostgreSQL procedure, with `app.orders` holding rows 1 and 2:
@@ -661,6 +663,8 @@ In a mutation document, the root fields after a failed one now do not run: 0.7 r
 PostgreSQL procedures and MySQL functions now run. 0.7 called them with the wrong statement, so every call answered `false` and did nothing. Check which roles have them in their `storedProcedures` permission, `"ALL"` included.
 
 A PostgreSQL function called without one of its arguments now gets every value on its own parameter. 0.7 passed values by position only, so the ones after the missing argument went to the wrong parameters, and the call could still answer `true`.
+
+A PostgreSQL function now gets a `json` or `jsonb` argument as the JSON its text holds. 0.7 passed the text as one JSON string, so a function sent `"{\"id\": 1}"` got a string, not an object. A call that sends plain text must now send JSON: `"\"hello\""`, not `"hello"`.
 
 A SQL Server procedure that returns a non-zero value, such as a row count, answered `false` in 0.7 and still does, now with a `PROCEDURE_ERROR` entry. A procedure that succeeded must return `0`.
 

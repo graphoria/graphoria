@@ -774,6 +774,30 @@ describe.skipIf(!integrationEnabled)("query · pg", () => {
       },
     );
 
+    it.each(["app_sp_log_json", "app_fn_log_json"])(
+      "passes the JSON documents of %s, not their text",
+      async (field) => {
+        const response = await gql<Record<string, boolean>>(
+          `mutation ($json: String, $jsonb: String) { ${field}(p_json: $json, p_jsonb: $jsonb) }`,
+          { json: '{"id":1}', jsonb: "[2]" },
+        );
+
+        expect(response.errors ?? []).toEqual([]);
+        expect(response.data?.[field]).toBe(true);
+        expect(await sql(`SELECT note FROM app.sp_log`)).toEqual([{ note: "object array" }]);
+      },
+    );
+
+    it("answers INVALID_INPUT for a jsonb argument that is not JSON", async () => {
+      const response = await gql<{ app_sp_log_json: boolean }>(
+        `mutation { app_sp_log_json(p_json: "{}", p_jsonb: "not json") }`,
+      );
+
+      expect(response.data?.app_sp_log_json).toBe(false);
+      expect(response.errors?.[0]?.extensions).toEqual({ code: "INVALID_INPUT" });
+      expect(await sql(`SELECT id FROM app.sp_log`)).toEqual([]);
+    });
+
     it("does not run a procedure whose OUT argument would take an input's value", async () => {
       const response = await gqlRaw(`mutation { app_sp_out_first(a: 5) }`);
 

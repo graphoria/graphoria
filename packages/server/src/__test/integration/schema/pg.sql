@@ -176,6 +176,20 @@ AS $$
 $$ LANGUAGE sql
 ;;
 
+-- They log the kind of JSON each argument holds: a JSON string is what a wrong binding gives.
+CREATE PROCEDURE app.sp_log_json(p_json json, p_jsonb jsonb)
+AS $$
+  INSERT INTO app.sp_log (id, note) VALUES (1, json_typeof(p_json) || ' ' || jsonb_typeof(p_jsonb));
+$$ LANGUAGE sql
+;;
+
+CREATE FUNCTION app.fn_log_json(p_json json, p_jsonb jsonb)
+RETURNS void
+AS $$
+  INSERT INTO app.sp_log (id, note) VALUES (1, json_typeof(p_json) || ' ' || jsonb_typeof(p_jsonb));
+$$ LANGUAGE sql
+;;
+
 -- ============================================================================
 -- catalog — type coverage and hostile identifiers
 -- ============================================================================

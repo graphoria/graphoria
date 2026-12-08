@@ -162,13 +162,15 @@ export const callStoredProcedure = async (
 
     const args = orderProcedureArguments(sp, variables);
 
-    // By position, a value fills the first parameter still free. That is its own
-    // only while every parameter before it has a value: the others go by name.
-    const placeholders = args.map(({ name }, i) =>
-      sp.parameters.find((p) => p.name === name)?.ordinalPosition === i + 1
-        ? `$${i + 1}`
-        : `${wrapIdentifierPG(name)} => $${i + 1}`,
-    );
+    const placeholders = args.map(({ name }, i) => {
+      const parameter = sp.parameters.find((p) => p.name === name);
+      const type = parameter?.dataType;
+      // Bun encodes a string bound to a json parameter: the routine would get one JSON string.
+      const value = type === "json" || type === "jsonb" ? `$${i + 1}::text::${type}` : `$${i + 1}`;
+      // By position, a value fills the first parameter still free. That is its own
+      // only while every parameter before it has a value: the others go by name.
+      return parameter?.ordinalPosition === i + 1 ? value : `${wrapIdentifierPG(name)} => ${value}`;
+    });
 
     await executeQuery(
       `${verb} ${sp.dottedQuotedName}(${placeholders.join(", ")});`,
