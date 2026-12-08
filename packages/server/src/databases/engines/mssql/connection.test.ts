@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, describe, expect, it } from "bun:test";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
 
 import type { Database } from "../../../types/configuration";
 
@@ -15,11 +15,13 @@ let poolOptions: (
 let callStoredProcedure: typeof import("./connection").callStoredProcedure;
 let databasesConnections: typeof import("../../../singletons/databases").databasesConnections;
 let ProcedureCallError: typeof import("../../core/procedureErrors").ProcedureCallError;
+let timeouts: typeof import("../../../singletons/queryTimeout");
 
 beforeAll(async () => {
   ({ poolOptions, callStoredProcedure } = await import("./connection"));
   ({ ProcedureCallError } = await import("../../core/procedureErrors"));
   ({ databasesConnections } = await import("../../../singletons/databases"));
+  timeouts = await import("../../../singletons/queryTimeout");
 });
 
 const db = (connectionOptions?: unknown): Database =>
@@ -109,24 +111,85 @@ describe("mssql poolOptions requestTimeout", () => {
 
 type BoundParameter = { name: string; type?: unknown; value: unknown };
 
+type Step = () => Promise<unknown>;
+
+type Recorded = {
+  /** Every call on the transaction and on the connection it holds, in order. */
+  log: string[];
+  /** The arguments each `request()` was given. */
+  overrides: unknown[][];
+};
+
 const fakePool = (
   bound: BoundParameter[],
   execute: (name: string) => Promise<unknown> = async () => ({ returnValue: 0 }),
-) => ({
-  request: () => ({
-    input: (...args: unknown[]) =>
-      bound.push(
-        args.length === 3
-          ? { name: args[0] as string, type: args[1], value: args[2] }
-          : { name: args[0] as string, value: args[1] },
-      ),
-    execute,
-  }),
-});
+  script: { begin?: Step; commit?: Step; rollback?: Step } = {},
+  { log, overrides }: Recorded = { log: [], overrides: [] },
+) => {
+  const request = (...given: unknown[]) => {
+    overrides.push(given);
+
+    return {
+      input: (...args: unknown[]) =>
+        bound.push(
+          args.length === 3
+            ? { name: args[0] as string, type: args[1], value: args[2] }
+            : { name: args[0] as string, value: args[1] },
+        ),
+      execute,
+    };
+  };
+
+  return {
+    request,
+    transaction: () => ({
+      _acquiredConnection: {
+        close: () => {
+          log.push("close");
+        },
+        removeAllListeners: () => {},
+        on: () => {},
+      },
+      begin: async () => {
+        log.push("begin");
+        await script.begin?.();
+      },
+      commit: async () => {
+        log.push("commit");
+        await script.commit?.();
+      },
+      rollback: async () => {
+        log.push("rollback");
+        await script.rollback?.();
+      },
+      request,
+    }),
+  };
+};
+
+// A booted server leaves both bounds set for the rest of the process.
+const pinTimeouts = () => {
+  let procedureTimeoutMs = 0;
+  let queryTimeoutMs = 0;
+
+  beforeEach(() => {
+    procedureTimeoutMs = timeouts.getProcedureTimeoutMs();
+    queryTimeoutMs = timeouts.getQueryTimeoutMs();
+    timeouts.setProcedureTimeoutMs(0);
+    timeouts.setQueryTimeoutMs(0);
+  });
+
+  afterEach(() => {
+    timeouts.setProcedureTimeoutMs(procedureTimeoutMs);
+    timeouts.setQueryTimeoutMs(queryTimeoutMs);
+    delete databasesConnections.default;
+  });
+};
 
 const procedure = () =>
   ({
     db: db(),
+    transactional: true,
     dottedName: "dbo.usp_test",
     parameters: [
       { name: "@label", dataType: "varchar", maxLength: 50, precision: 0, scale: 0 },
@@ -137,6 +200,8 @@ const procedure = () =>
   }) as unknown as Parameters<typeof callStoredProcedure>[0];
 
 describe("mssql callStoredProcedure", () => {
+  pinTimeouts();
+
   it("binds every supplied argument, including the falsy ones a procedure treats as data", async () => {
     const bound: BoundParameter[] = [];
     databasesConnections.default = fakePool(
@@ -189,8 +254,185 @@ describe("mssql callStoredProcedure", () => {
     expect(failure).toBeInstanceOf(ProcedureCallError);
     expect(failure.code).toBe("UNIQUE_VIOLATION");
   });
+});
 
-  afterEach(() => {
-    delete databasesConnections.default;
+// The bound is the time left when the request is made, so a little under the deadline.
+const expectBound = (given: unknown[], deadlineMs: number) => {
+  const { requestTimeout } = given[0] as { requestTimeout: number };
+
+  expect(requestTimeout).toBeGreaterThan(deadlineMs - 500);
+  expect(requestTimeout).toBeLessThanOrEqual(deadlineMs);
+};
+
+describe("mssql callStoredProcedure transaction", () => {
+  pinTimeouts();
+
+  const connect = (
+    execute: (name: string) => Promise<unknown> = async () => ({ returnValue: 0 }),
+    script: { begin?: Step; commit?: Step; rollback?: Step } = {},
+  ) => {
+    const recorded: Recorded = { log: [], overrides: [] };
+    databasesConnections.default = fakePool(
+      [],
+      execute,
+      script,
+      recorded,
+    ) as unknown as (typeof databasesConnections)[string];
+
+    return recorded;
+  };
+
+  const rejecting = (error: unknown) => async () => {
+    throw error;
+  };
+
+  const duplicate = () => Object.assign(new Error("dup"), { name: "RequestError", number: 2627 });
+
+  // What `mssql` rejects with once the server has ended the transaction itself.
+  const abort = () =>
+    Object.assign(new Error("Transaction has been aborted."), {
+      name: "TransactionError",
+      code: "EABORT",
+    });
+
+  it("commits a call that succeeds, on a request with no bound of its own", async () => {
+    const { log, overrides } = connect();
+
+    await callStoredProcedure(procedure(), {});
+
+    expect(log).toEqual(["begin", "commit"]);
+    expect(overrides).toEqual([[]]);
+  });
+
+  it("bounds the request by PROCEDURE_TIMEOUT_MS", async () => {
+    const { overrides } = connect();
+    timeouts.setProcedureTimeoutMs(5000);
+
+    await callStoredProcedure(procedure(), {});
+
+    expectBound(overrides[0]!, 5000);
+  });
+
+  it("takes the pool's request timeout when it is the shorter bound", async () => {
+    const { overrides } = connect();
+    timeouts.setProcedureTimeoutMs(5000);
+    timeouts.setQueryTimeoutMs(2000);
+
+    await callStoredProcedure(procedure(), {});
+
+    expectBound(overrides[0]!, 2000);
+  });
+
+  it("lets the procedure's own timeout replace both bounds", async () => {
+    const { overrides } = connect();
+    timeouts.setProcedureTimeoutMs(5000);
+    timeouts.setQueryTimeoutMs(2000);
+
+    await callStoredProcedure({ ...procedure(), timeoutMs: 60_000 }, {});
+
+    expectBound(overrides[0]!, 60_000);
+  });
+
+  it("rolls back a procedure that returns non-zero", async () => {
+    const { log } = connect(async () => ({ returnValue: 7 }));
+
+    const failure = await callStoredProcedure(procedure(), {}).catch((e) => e);
+
+    expect(failure.code).toBe("PROCEDURE_ERROR");
+    expect(log).toEqual(["begin", "rollback"]);
+  });
+
+  it("opens no transaction for a procedure marked transaction: false", async () => {
+    const { log, overrides } = connect();
+    timeouts.setProcedureTimeoutMs(5000);
+
+    await callStoredProcedure({ ...procedure(), transactional: false }, {});
+
+    expect(log).toEqual([]);
+    expectBound(overrides[0]!, 5000);
+  });
+
+  // Nothing is rolled back: what the procedure wrote stays.
+  it("answers PROCEDURE_ERROR for a transaction: false procedure that returns non-zero", async () => {
+    const { log } = connect(async () => ({ returnValue: 7 }));
+
+    const failure = await callStoredProcedure({ ...procedure(), transactional: false }, {}).catch(
+      (e) => e,
+    );
+
+    expect(failure).toBeInstanceOf(ProcedureCallError);
+    expect(failure.code).toBe("PROCEDURE_ERROR");
+    expect(log).toEqual([]);
+  });
+
+  // The server has rolled back already, and `mssql` has pooled the connection again.
+  it("answers the procedure's own error when the server ended the transaction", async () => {
+    const { log } = connect(rejecting(duplicate()), { rollback: rejecting(abort()) });
+
+    const failure = await callStoredProcedure(procedure(), {}).catch((e) => e);
+
+    expect(failure.code).toBe("UNIQUE_VIOLATION");
+    expect(failure.unsafe).toBe(false);
+    expect(log).toEqual(["begin", "rollback"]);
+  });
+
+  it("answers INTERNAL_ERROR when the server ended the transaction before the commit", async () => {
+    const { log } = connect(undefined, { commit: rejecting(abort()) });
+
+    const failure = await callStoredProcedure(procedure(), {}).catch((e) => e);
+
+    expect(failure).toBeInstanceOf(ProcedureCallError);
+    expect(failure.code).toBe("INTERNAL_ERROR");
+    expect(failure.unsafe).toBe(false);
+    expect(log).toEqual(["begin", "commit"]);
+  });
+
+  // tedious ends the wait without a word from the server: the commit may have gone through.
+  it("reports an unsafe state when the commit times out", async () => {
+    const { log } = connect(undefined, {
+      commit: rejecting(
+        Object.assign(new Error("Timeout: Request failed to complete in 1000ms"), {
+          name: "TransactionError",
+          code: "ETIMEOUT",
+        }),
+      ),
+    });
+
+    const failure = await callStoredProcedure(procedure(), {}).catch((e) => e);
+
+    expect(failure).toBeInstanceOf(ProcedureCallError);
+    expect(failure.unsafe).toBe(true);
+    expect(log).toEqual(["begin", "commit", "close"]);
+  });
+
+  it("answers the mapped code when the server refuses the commit", async () => {
+    const { log } = connect(undefined, {
+      commit: rejecting(
+        Object.assign(new Error("The current transaction cannot be committed"), {
+          name: "TransactionError",
+          code: "EREQUEST",
+          originalError: { number: 3930, class: 16 },
+        }),
+      ),
+    });
+
+    const failure = await callStoredProcedure(procedure(), {}).catch((e) => e);
+
+    expect(failure).toBeInstanceOf(ProcedureCallError);
+    expect(failure.code).toBe("INTERNAL_ERROR");
+    expect(failure.unsafe).toBe(false);
+    expect(log).toEqual(["begin", "commit", "close"]);
+  });
+
+  it("answers DATABASE_UNAVAILABLE when the transaction cannot begin", async () => {
+    const { log } = connect(undefined, {
+      begin: rejecting(Object.assign(new Error("Failed to connect"), { code: "ESOCKET" })),
+    });
+
+    const failure = await callStoredProcedure(procedure(), {}).catch((e) => e);
+
+    expect(failure).toBeInstanceOf(ProcedureCallError);
+    expect(failure.code).toBe("DATABASE_UNAVAILABLE");
+    expect(log).toEqual(["begin"]);
   });
 });
