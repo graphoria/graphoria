@@ -33,6 +33,13 @@ const sourceAttributes = (source?: QuerySource) => ({
   "graphoria.role": source?.role,
 });
 
+/** The database's own code for a failure: PostgreSQL's SQLSTATE, another engine's error number. */
+const statusCodeOf = (error: unknown) => {
+  const { errno, number } = Object(error) as { errno?: string | number; number?: number };
+  const code = errno ?? number;
+  return code === undefined ? undefined : String(code);
+};
+
 export const executeQuery = async <T>(
   query: string,
   db: Database,
@@ -81,6 +88,7 @@ export const executeQuery = async <T>(
     const durationMs = (Bun.nanoseconds() - startTime) / 1e6;
     log.error({ err: error, durationMs }, "query failed");
     report(durationMs, "error");
+    span?.setAttribute("db.response.status_code", statusCodeOf(error));
     span?.recordError(error);
     span?.end();
     throw error;
@@ -139,6 +147,7 @@ export const executeQueryJSON = async <T>(
     const durationMs = (Bun.nanoseconds() - startTime) / 1e6;
     log.error({ err: error, durationMs }, "query failed (json)");
     report(durationMs, "error");
+    span?.setAttribute("db.response.status_code", statusCodeOf(error));
     span?.recordError(error);
     span?.end();
     throw error;

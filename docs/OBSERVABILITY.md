@@ -295,6 +295,12 @@ message's body, or a remote URL's path and query string** — a remote span carr
 bound parameter before it reaches the database, so the statement text carries no caller data. The
 document would carry those literals verbatim, which is why it never appears.
 
+An error's message can quote a caller's value too, so it is not recorded either. An error thrown
+inside a span gives it the status `error` and the attribute `error.type`: the error's code
+(`ERR_POSTGRES_SERVER_ERROR`, `ETIMEOUT`), or its class when it has no code. A failed `db.query` also
+has `db.response.status_code`, the database's own code for the failure (`22P02`). The server log has
+the whole error of a failed statement, cron tick or subscription poll.
+
 ### Propagation
 
 An inbound `traceparent` is honored: a well-formed one continues that trace and the server's span

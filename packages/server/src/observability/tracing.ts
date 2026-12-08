@@ -193,7 +193,15 @@ const defaultSend: NonNullable<TracerOptions["send"]> = async (url, init) => {
   if (!response.ok) throw new Error(`collector answered HTTP ${response.status}`);
 };
 
-const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
+/**
+ * What failed, without its text: a database driver, GraphQL's type check and a
+ * remote schema all quote the caller's values in a message.
+ */
+const errorType = (error: unknown): string => {
+  if (!(error instanceof Error)) return "_OTHER";
+  const { code } = error as { code?: unknown };
+  return typeof code === "string" ? code : error.name;
+};
 
 /**
  * One async context for every tracer in the process. It holds three scalars
@@ -301,7 +309,7 @@ export const createTracer = ({
       },
       recordError: (error) => {
         status = "error";
-        statusMessage = errorMessage(error);
+        attributes["error.type"] = errorType(error);
       },
       end: () => {
         if (ended) return;
