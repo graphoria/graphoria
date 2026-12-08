@@ -35,6 +35,6 @@
     "@graphoria/server": "0.7.1"
   },
   "engines": {
-    "bun": ">=1.4.2"
+    "bun": ">=1.4.5"
   }
 }
