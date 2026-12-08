@@ -139,6 +139,42 @@ describe("EnvZod QUERY_TIMEOUT_MS", () => {
   });
 });
 
+describe("EnvZod PROCEDURE_TIMEOUT_MS", () => {
+  const baseEnv = {
+    ADMIN_SECRET: "x",
+    JWT_SECRET: "y",
+  };
+
+  it("bounds every stored procedure call by default", () => {
+    expect(EnvZod.parse(baseEnv).procedureTimeoutMs).toBe(5000);
+  });
+
+  it("coerces the string form", () => {
+    expect(EnvZod.parse({ ...baseEnv, PROCEDURE_TIMEOUT_MS: "2500" }).procedureTimeoutMs).toBe(
+      2500,
+    );
+  });
+
+  it("keeps 0 as the explicit opt-out", () => {
+    expect(EnvZod.parse({ ...baseEnv, PROCEDURE_TIMEOUT_MS: "0" }).procedureTimeoutMs).toBe(0);
+  });
+
+  it("rejects a negative timeout", () => {
+    expect(() => EnvZod.parse({ ...baseEnv, PROCEDURE_TIMEOUT_MS: "-1" })).toThrow();
+  });
+
+  it("rejects a fractional timeout", () => {
+    expect(() => EnvZod.parse({ ...baseEnv, PROCEDURE_TIMEOUT_MS: "1.5" })).toThrow();
+  });
+
+  it("rejects a timeout longer than a timer can wait", () => {
+    expect(
+      EnvZod.parse({ ...baseEnv, PROCEDURE_TIMEOUT_MS: "2147483647" }).procedureTimeoutMs,
+    ).toBe(2_147_483_647);
+    expect(() => EnvZod.parse({ ...baseEnv, PROCEDURE_TIMEOUT_MS: "2147483648" })).toThrow();
+  });
+});
+
 describe("EnvZod MAX_QUERY_COST", () => {
   const baseEnv = {
     ADMIN_SECRET: "x",

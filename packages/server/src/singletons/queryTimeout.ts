@@ -18,3 +18,16 @@ export const setQueryTimeoutMs = (ms: number) => {
 };
 
 export const getQueryTimeoutMs = () => queryTimeoutMs;
+
+/**
+ * The deadline of one stored procedure call in milliseconds, resolved from
+ * `PROCEDURE_TIMEOUT_MS` at boot. `0` sets none, and is the value before boot
+ * for the same reason as above.
+ */
+let procedureTimeoutMs = 0;
+
+export const setProcedureTimeoutMs = (ms: number) => {
+  procedureTimeoutMs = ms;
+};
+
+export const getProcedureTimeoutMs = () => procedureTimeoutMs;

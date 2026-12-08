@@ -41,7 +41,7 @@ import {
 import { redisStoreOf, storesInUse } from "./singletons/cache";
 import { closeCacheRedisClient, getCacheRedisClient } from "./singletons/cache/redisClient";
 import { env } from "./singletons/env";
-import { setQueryTimeoutMs } from "./singletons/queryTimeout";
+import { setProcedureTimeoutMs, setQueryTimeoutMs } from "./singletons/queryTimeout";
 import { setSlowQueryMs } from "./logging/slowQuery";
 import { instantiateQueues, queueManager } from "./singletons/queues";
 import { loadTrpcRuntime } from "./trpc/load";
@@ -202,6 +202,7 @@ const bootAnalyzedConfiguration = async (
   }
 
   setQueryTimeoutMs(env.queryTimeoutMs);
+  setProcedureTimeoutMs(env.procedureTimeoutMs);
   setSlowQueryMs(env.slowQueryMs);
   configureMetrics({
     enabled: env.metrics.enabled,
@@ -218,6 +219,12 @@ const bootAnalyzedConfiguration = async (
   if (env.queryTimeoutMs === 0) {
     logger("graphoria").warn(
       "QUERY_TIMEOUT_MS=0 disables the statement timeout; one slow query can hold a connection and its locks indefinitely",
+    );
+  }
+
+  if (env.procedureTimeoutMs === 0) {
+    logger("graphoria").warn(
+      "PROCEDURE_TIMEOUT_MS=0 disables the stored procedure deadline; a procedure is bounded only by QUERY_TIMEOUT_MS and the pool settings",
     );
   }
 
