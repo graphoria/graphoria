@@ -9,12 +9,13 @@ import {
   UNSAFE_PROCEDURE_MESSAGE,
   classifyProcedureError,
   sanitizeProcedureText,
+  serverErrorOf,
   toProcedureCallError,
   unsafeProcedureError,
 } from "./procedureErrors";
 
-const pg = (errno: string, message = "driver text") =>
-  Object.assign(new Error(message), { code: "ERR_POSTGRES_SERVER_ERROR", errno });
+const pg = (errno: string, message = "driver text", severity = "ERROR") =>
+  Object.assign(new Error(message), { code: "ERR_POSTGRES_SERVER_ERROR", errno, severity });
 const bun = (code: string) => Object.assign(new Error("driver text"), { code });
 const mysql = (errno: number, sqlState = "HY000", message = "driver text") =>
   Object.assign(new Error(message), { errno, sqlState });
@@ -264,5 +265,73 @@ describe("ProcedureCallError", () => {
       UNSAFE_PROCEDURE_MESSAGE,
     ]);
     expect(UNSAFE_PROCEDURE_MESSAGE).toBe("Stored procedure transaction could not be completed");
+  });
+});
+
+describe("serverErrorOf", () => {
+  it("reads a PostgreSQL commit the server refused, by its SQLSTATE or by Bun's own code", () => {
+    const refused = pg("23503");
+    expect(serverErrorOf("pg", refused)).toBe(refused);
+    const rolledBack = bun("ERR_POSTGRES_COMMIT_ROLLED_BACK");
+    expect(serverErrorOf("pg", rolledBack)).toBe(rolledBack);
+  });
+
+  it("reads a MySQL refusal by its numeric errno", () => {
+    const deadlock = mysql(1213);
+    expect(serverErrorOf("mysql", deadlock)).toBe(deadlock);
+  });
+
+  const wrapped = (originalError: unknown) =>
+    Object.assign(new Error("x"), { name: "TransactionError", code: "EREQUEST", originalError });
+  // tedious keeps the severity the server gave an error in `class`.
+  const answered = (number: number, severity: number) =>
+    Object.assign(mssql(number), { class: severity });
+
+  it("reads the server's error out of the one mssql wraps it in", () => {
+    const original = answered(41325, 16);
+    expect(serverErrorOf("mssql", wrapped(original))).toBe(original);
+  });
+
+  it("finds no refusal in an answer that ends the session: the commit may have gone through", () => {
+    expect(serverErrorOf("pg", pg("57P01", "driver text", "FATAL"))).toBeUndefined();
+    expect(serverErrorOf("pg", pg("XX000", "driver text", "PANIC"))).toBeUndefined();
+    expect(serverErrorOf("mssql", wrapped(answered(596, 21)))).toBeUndefined();
+    expect(serverErrorOf("mssql", wrapped(answered(3930, 20)))).toBeUndefined();
+  });
+
+  it("finds none in an interrupt the session survives", () => {
+    expect(serverErrorOf("pg", pg("57014"))).toBeUndefined();
+    expect(serverErrorOf("mysql", mysql(1317))).toBeUndefined();
+    expect(serverErrorOf("mysql", mysql(1053))).toBeUndefined();
+  });
+
+  it("finds none in an answer that does not say how severe it is", () => {
+    const unrated = Object.assign(new Error("x"), {
+      code: "ERR_POSTGRES_SERVER_ERROR",
+      errno: "23503",
+    });
+    expect(serverErrorOf("pg", unrated)).toBeUndefined();
+    expect(serverErrorOf("mssql", wrapped(mssql(3930)))).toBeUndefined();
+  });
+
+  it("finds no server answer in a lost connection or a client timeout", () => {
+    expect(serverErrorOf("pg", bun("ERR_POSTGRES_CONNECTION_CLOSED"))).toBeUndefined();
+    expect(serverErrorOf("mysql", bun("ERR_MYSQL_CONNECTION_CLOSED"))).toBeUndefined();
+    expect(
+      serverErrorOf(
+        "mssql",
+        Object.assign(new Error("t"), { name: "TransactionError", code: "ETIMEOUT" }),
+      ),
+    ).toBeUndefined();
+    expect(serverErrorOf("mssql", mssql(3930))).toBeUndefined();
+  });
+
+  it("finds none in a value that is not an error object", () => {
+    for (const dbType of ["pg", "mysql", "mssql", "sqlite"] as DatabaseType[]) {
+      for (const value of ["boom", null, undefined, 7]) {
+        expect(serverErrorOf(dbType, value)).toBeUndefined();
+      }
+    }
+    expect(serverErrorOf("sqlite", pg("23503"))).toBeUndefined();
   });
 });
