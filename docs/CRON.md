@@ -155,7 +155,7 @@ type TickContext<TVariables> = {
 };
 ```
 
-`response` is only populated when you also set `query` on the job — it contains the GraphQL result of running that query immediately before your callback. Use this combo when you want to declare the data fetch inline as a query string but post-process the response in TypeScript.
+`response` is only populated when you also set `query` on the job — it contains the GraphQL result of running that query immediately before your callback. Use this combo when you want to declare the data fetch inline as a query string but post-process the response in TypeScript. When the query answered with `errors`, `onTick` still runs and `response.errors` holds them, see [Running queries from cron](#running-queries-from-cron).
 
 ## Running queries from cron
 
@@ -170,6 +170,8 @@ When `query` is set without `onTick`, Graphoria executes the query as the supera
 ```
 
 The query runs as an operator query, as an operation's own `query` does: the depth, page and cost limits do not apply, so a list read without `limit` returns every row. An operation it calls, one that declares `graphql: {}`, runs as its GraphQL field does, its hooks and `input` parsing included, and its handler's `caller.session` is `undefined`. A tick has no session, so a job whose `query` holds a `"$session.<claim>"` string fails the boot, naming the job, and so does a job whose `query` does not parse, with graphql-js's syntax error. Errors are logged unless `catchErrors: false`.
+
+A query that answers with `errors`, as a mutation does when its stored procedure fails, does not throw. The job logs an `error` record, `query returned errors`, with the entries, and the tick counts as `error` in `graphoria_cron_runs_total` and on its `cron.tick` span. `onTick` is still called, with the answer as `response`, and `catchErrors` plays no part, since nothing was thrown. See [Stored procedures](./CONFIGURATION.md#stored-procedures) for the entries a failed procedure produces.
 
 To pass dynamic input, use `onTick` and call `gqlQuery` yourself with the variables map.
 

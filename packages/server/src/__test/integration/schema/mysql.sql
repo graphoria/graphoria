@@ -117,6 +117,41 @@ BEGIN
 END
 ;;
 
+-- Written by the procedures below; the tests read it back and clear it.
+CREATE TABLE graphoria_app.sp_log (
+  id   int PRIMARY KEY,
+  note varchar(50)
+)
+;;
+
+CREATE PROCEDURE graphoria_app.sp_log_add(IN p_id int)
+BEGIN
+  INSERT INTO graphoria_app.sp_log (id, note) VALUES (p_id, 'add');
+END
+;;
+
+-- DETERMINISTIC: the server runs with the binary log on.
+CREATE FUNCTION graphoria_app.fn_double(v int) RETURNS int DETERMINISTIC
+BEGIN
+  RETURN v * 2;
+END
+;;
+
+-- Fails on the second row with a unique violation.
+CREATE PROCEDURE graphoria_app.sp_log_dup()
+BEGIN
+  INSERT INTO graphoria_app.sp_log (id, note) VALUES (1, 'dup');
+  INSERT INTO graphoria_app.sp_log (id, note) VALUES (1, 'dup');
+END
+;;
+
+CREATE PROCEDURE graphoria_app.sp_out_inout(OUT a int, INOUT b int)
+BEGIN
+  SET a = 1;
+  SET b = b + 1;
+END
+;;
+
 -- ============================================================================
 -- graphoria_catalog — type coverage and hostile identifiers
 -- ============================================================================

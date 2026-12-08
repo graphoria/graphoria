@@ -7,7 +7,13 @@ import type { ProcedureResolver } from "../../../types/db";
 
 import { BunSQLConnectionOptionsZod } from "../../../config/types/db";
 import { databasesConnections } from "../../../singletons/databases";
-import { orderProcedureArguments } from "../../core/procedure-arguments";
+import { wrapIdentifierPG } from "../../common";
+import { argumentNameOf, orderProcedureArguments } from "../../core/procedure-arguments";
+import {
+  PROCEDURE_ERROR_MESSAGES,
+  ProcedureCallError,
+  toProcedureCallError,
+} from "../../core/procedureErrors";
 import { getQueryTimeoutMs } from "../../../singletons/queryTimeout";
 
 // Every pool bound comes from the schema, which is the only place they are
@@ -142,18 +148,34 @@ export const executeQueryJSONFactory =
 export const executeQueryJSON = executeQueryJSONFactory();
 export const executeQueryJSONSingle = executeQueryJSONFactory(true);
 
-// The generated schema types every stored procedure mutation as `Boolean!`, so
-// the call reports whether it ran, not what it selected. Returning the rows here
-// would put an array behind a field the schema promises is a boolean.
 export const callStoredProcedure = async (
   sp: ProcedureResolver,
   variables: Record<string, unknown>,
-) => {
+): Promise<void> => {
   try {
+    const verb = sp.type === "function" ? "SELECT * FROM" : sp.type === "procedure" ? "CALL" : null;
+    if (!verb) {
+      throw new ProcedureCallError("INTERNAL_ERROR", PROCEDURE_ERROR_MESSAGES.INTERNAL_ERROR, {
+        cause: new Error(`unsupported routine kind: ${sp.type}`),
+      });
+    }
+
     const args = orderProcedureArguments(sp, variables);
 
+    const placeholders = args.map(({ name }, i) => {
+      const parameter = sp.parameters.find((p) => argumentNameOf(p.name) === name);
+      const type = parameter?.dataType;
+      // Bun encodes a string bound to a json parameter: the routine would get one JSON string.
+      const value = type === "json" || type === "jsonb" ? `$${i + 1}::text::${type}` : `$${i + 1}`;
+      // By position, a value fills the first parameter still free. That is its own
+      // only while every parameter before it has a value: the others go by name.
+      return parameter?.ordinalPosition === i + 1
+        ? value
+        : `${wrapIdentifierPG(parameter?.name ?? name)} => ${value}`;
+    });
+
     await executeQuery(
-      `SELECT * FROM ${sp.dottedQuotedName}(${args.map((_, i) => `$${i + 1}`).join(", ")});`,
+      `${verb} ${sp.dottedQuotedName}(${placeholders.join(", ")});`,
       sp.db!,
       args,
       // As text, as when every argument was a string: Bun binds a JS integer as
@@ -165,9 +187,7 @@ export const callStoredProcedure = async (
         ]),
       ),
     );
-
-    return true;
-  } catch {
-    return false;
+  } catch (error) {
+    throw toProcedureCallError("pg", error, false);
   }
 };

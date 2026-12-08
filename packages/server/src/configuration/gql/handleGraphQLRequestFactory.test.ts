@@ -5,6 +5,7 @@ import { buildSchema, introspectionFromSchema } from "graphql";
 import type { BunRequest } from "bun";
 
 import { databaseAdapters } from "../../databases/core/function-mapping";
+import { unsafeProcedureError } from "../../databases/core/procedureErrors";
 import type { AnalysisResult } from "../../analyzeQuery/types";
 import type { TokenService } from "../../authentication/types";
 import type { AuditEvent } from "../../logging/audit";
@@ -899,7 +900,7 @@ describe("handleGraphQLRequestFactory.handler — root field arguments", () => {
   });
 
   it("calls a stored procedure with its coerced arguments, a $ literal as typed", async () => {
-    const spy = spyOn(databases, "callStoredProcedure").mockResolvedValue(true);
+    const spy = spyOn(databases, "callStoredProcedure").mockResolvedValue({ ok: true });
     try {
       expect(
         await factoryFn(buildEntities()).handler(
@@ -913,6 +914,122 @@ describe("handleGraphQLRequestFactory.handler — root field arguments", () => {
     } finally {
       spy.mockRestore();
     }
+  });
+});
+
+const UNIQUE_FAILURE = {
+  ok: false as const,
+  error: {
+    code: "UNIQUE_VIOLATION" as const,
+    message: "Stored procedure failed: a record with this value already exists.",
+  },
+};
+
+describe("handleGraphQLRequestFactory.handler — stored procedure errors", () => {
+  // oxlint-disable-next-line typescript/no-explicit-any
+  let setQueueManager: any;
+  // oxlint-disable-next-line typescript/no-explicit-any
+  let databases: any;
+  let spy: ReturnType<typeof spyOn>;
+
+  const run = (query: string) => factoryFn(buildEntities()).handler(query, {}, fakeReq, undefined);
+
+  beforeAll(async () => {
+    ({ setQueueManager } = await import("../../singletons/queues"));
+    databases = await import("../../databases");
+  });
+
+  beforeEach(() => {
+    spy = spyOn(databases, "callStoredProcedure").mockResolvedValue(UNIQUE_FAILURE);
+  });
+
+  afterEach(() => {
+    spy.mockRestore();
+    setQueueManager(undefined);
+  });
+
+  it("answers false and one error entry for a failed procedure", async () => {
+    expect(await run("mutation { run_job }")).toEqual({
+      data: { run_job: false },
+      errors: [
+        {
+          message: "Stored procedure failed: a record with this value already exists.",
+          path: ["run_job"],
+          extensions: { code: "UNIQUE_VIOLATION" },
+        },
+      ],
+    });
+  });
+
+  it("answers the same shape for an unknown failure", async () => {
+    spy.mockResolvedValue({
+      ok: false,
+      error: { code: "INTERNAL_ERROR", message: "Stored procedure failed" },
+    });
+
+    expect(await run("mutation { run_job }")).toEqual({
+      data: { run_job: false },
+      errors: [
+        {
+          message: "Stored procedure failed",
+          path: ["run_job"],
+          extensions: { code: "INTERNAL_ERROR" },
+        },
+      ],
+    });
+  });
+
+  it("carries no errors key when the procedure succeeds", async () => {
+    spy.mockResolvedValue({ ok: true });
+
+    const result = await run("mutation { run_job }");
+
+    expect(result).toEqual({ data: { run_job: true } });
+    expect("errors" in result).toBe(false);
+  });
+
+  it("paths the error by the field's alias", async () => {
+    const result = await run("mutation { a: run_job }");
+
+    expect(result.data).toEqual({ a: false });
+    expect(result.errors[0].path).toEqual(["a"]);
+  });
+
+  it("stops at the failed field and leaves the later ones out of data", async () => {
+    spy.mockResolvedValueOnce(UNIQUE_FAILURE).mockResolvedValueOnce({ ok: true });
+
+    const result = await run("mutation { a: run_job b: run_job }");
+
+    expect(result.data).toEqual({ a: false });
+    expect(result.errors).toHaveLength(1);
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the fields before a failed one in data", async () => {
+    spy.mockResolvedValueOnce({ ok: true }).mockResolvedValueOnce(UNIQUE_FAILURE);
+
+    expect((await run("mutation { a: run_job b: run_job }")).data).toEqual({ a: true, b: false });
+  });
+
+  it("does not send a publisher field that follows a failed procedure", async () => {
+    const sent: unknown[] = [];
+    setQueueManager({
+      publisherMap: () => ({ queue_publish_resolver: { name: "queue_publish_resolver" } }),
+      sendMessage: async (_publisher: string, message: unknown) => sent.push(message) > 0,
+      connections: () => [],
+    });
+
+    await run('mutation { run_job queue_publish(data: "x") }');
+
+    expect(sent).toEqual([]);
+  });
+
+  it("rejects the request when the transaction's outcome is unknown", async () => {
+    spy.mockRejectedValueOnce(unsafeProcedureError(new Error("lost")));
+
+    await expect(run("mutation { run_job }")).rejects.toThrow(
+      "Stored procedure transaction could not be completed",
+    );
   });
 });
 
@@ -2154,6 +2271,20 @@ describe("handleGraphQLRequestFactory — metrics", () => {
     );
   });
 
+  it("counts a response carrying errors as an error", async () => {
+    const databases = await import("../../databases");
+    const spy = spyOn(databases, "callStoredProcedure").mockResolvedValue(UNIQUE_FAILURE);
+    try {
+      await factoryFn(buildEntities()).handler("mutation Run { run_job }", {}, fakeReq, undefined);
+    } finally {
+      spy.mockRestore();
+    }
+
+    expect(registry.render()).toContain(
+      'graphoria_graphql_operations_total{operation="Run",outcome="error",role="anonymous",type="mutation"} 1',
+    );
+  });
+
   it("records nothing for a request carrying no operation", async () => {
     const factory = factoryFn(buildEntities());
 
@@ -2271,6 +2402,21 @@ describe("handleGraphQLRequestFactory — tracing", () => {
     await expect(factory.handler(failing, { payload: "x" }, fakeReq, undefined)).rejects.toThrow();
 
     expect(operationSpan(await sink.spans()).status.code).toBe(2);
+  });
+
+  it("marks an operation whose response carries errors with the first message", async () => {
+    const databases = await import("../../databases");
+    const spy = spyOn(databases, "callStoredProcedure").mockResolvedValue(UNIQUE_FAILURE);
+    try {
+      await factoryFn(buildEntities()).handler("mutation Run { run_job }", {}, fakeReq, undefined);
+    } finally {
+      spy.mockRestore();
+    }
+
+    const span = operationSpan(await sink.spans());
+
+    expect(span.status.code).toBe(2);
+    expect(span.status.message).toBe(UNIQUE_FAILURE.error.message);
   });
 
   it("spans the analysis and reports a miss then a hit on a repeated query", async () => {

@@ -9,7 +9,11 @@ import type { ProcedureResolver } from "../../../types/db";
 import { MSSQLConnectionOptionsZod } from "../../../config/types/db";
 import { databasesConnections } from "../../../singletons/databases";
 import { getQueryTimeoutMs } from "../../../singletons/queryTimeout";
-import { logger } from "../../../logging";
+import {
+  PROCEDURE_ERROR_MESSAGES,
+  ProcedureCallError,
+  toProcedureCallError,
+} from "../../core/procedureErrors";
 
 // Every pool bound comes from the schema, which is the only place they are
 // declared and documented. Repeating them here as `?? n` fallbacks let the
@@ -163,7 +167,7 @@ export const executeQueryJSONSingle = executeQueryJSONFactory(true);
 export const callStoredProcedure = async (
   sp: ProcedureResolver,
   variables: Record<string, unknown> = {},
-) => {
+): Promise<void> => {
   try {
     const pool = await getPoolSingleton(sp.db!);
 
@@ -195,9 +199,12 @@ export const callStoredProcedure = async (
     // never as SQL text, so reserved words need no delimiting here.
     const data = await request.execute(sp.dottedName);
 
-    return !data?.returnValue;
-  } catch (e: unknown) {
-    logger("mssql").error({ err: e }, "stored procedure execution failed");
-    return false;
+    if (data?.returnValue) {
+      throw new ProcedureCallError("PROCEDURE_ERROR", PROCEDURE_ERROR_MESSAGES.PROCEDURE_ERROR, {
+        cause: new Error(`return value ${data.returnValue}`),
+      });
+    }
+  } catch (error) {
+    throw toProcedureCallError("mssql", error, false);
   }
 };

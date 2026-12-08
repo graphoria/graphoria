@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test";
 
 import type { IntegrationContext, StartedServer } from "./harness";
 
@@ -19,10 +19,14 @@ const ENGINE = "mssql" as const;
 describe.skipIf(!integrationEnabled)("query · mssql", () => {
   let started: StartedServer;
   let gql: IntegrationContext["gql"];
+  let gqlRaw: IntegrationContext["gqlRaw"];
+  let sql: IntegrationContext["sql"];
 
   beforeAll(async () => {
     started = await startServer({ engine: ENGINE });
     gql = started.context.gql;
+    gqlRaw = started.context.gqlRaw;
+    sql = started.context.sql;
   });
 
   afterAll(async () => {
@@ -452,6 +456,61 @@ describe.skipIf(!integrationEnabled)("query · mssql", () => {
         "mixed one",
         "mixed two",
       ]);
+    });
+  });
+
+  describe("stored procedures", () => {
+    beforeEach(async () => {
+      await sql(`DELETE FROM app.sp_log`);
+    });
+
+    it("calls a procedure and its write is visible", async () => {
+      const response = await gql<{ app_sp_log_add: boolean }>(
+        `mutation { app_sp_log_add(p_id: 5) }`,
+      );
+
+      expect(response.errors ?? []).toEqual([]);
+      expect(response.data?.app_sp_log_add).toBe(true);
+      expect(await sql(`SELECT id FROM app.sp_log`)).toEqual([{ id: 5 }]);
+    });
+
+    it("answers a coded error when a procedure violates a unique key", async () => {
+      const response = await gqlRaw(`mutation { app_sp_log_dup }`);
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({
+        data: { app_sp_log_dup: false },
+        errors: [
+          {
+            message: "Stored procedure failed: a record with this value already exists.",
+            path: ["app_sp_log_dup"],
+            extensions: { code: "UNIQUE_VIOLATION" },
+          },
+        ],
+      });
+    });
+
+    it("answers INVALID_INPUT when a required argument is left out", async () => {
+      const response = await gqlRaw(`mutation { app_sp_log_add }`);
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({
+        data: { app_sp_log_add: false },
+        errors: [
+          {
+            message: "Stored procedure failed: an argument has an invalid value.",
+            path: ["app_sp_log_add"],
+            extensions: { code: "INVALID_INPUT" },
+          },
+        ],
+      });
+    });
+
+    it("binds an OUTPUT argument as an input", async () => {
+      const response = await gql<{ app_sp_output: boolean }>(`mutation { app_sp_output(v: 0) }`);
+
+      expect(response.errors ?? []).toEqual([]);
+      expect(response.data?.app_sp_output).toBe(true);
     });
   });
 });

@@ -1,6 +1,9 @@
 import type { VariableDefinition } from "../../analyzeQuery/types";
 import type { ProcedureResolver } from "../../types/db";
 
+/** The GraphQL argument of a parameter: its name, which the schema writes without any `@`. */
+export const argumentNameOf = (parameterName: string) => parameterName.replaceAll("@", "");
+
 /**
  * Orders a procedure call's arguments for the engines that bind positionally.
  *
@@ -18,7 +21,9 @@ export const orderProcedureArguments = (
   sp: ProcedureResolver,
   variables: Record<string, unknown>,
 ): VariableDefinition[] => {
-  const declared = sp.parameters.map((p) => p.name).filter((name) => name in variables);
+  const declared = sp.parameters
+    .map((p) => argumentNameOf(p.name))
+    .filter((name) => name in variables);
   const undeclared = Object.keys(variables).filter((name) => !declared.includes(name));
 
   return [...declared, ...undeclared].map((name) => ({ name, type: "", required: false }));

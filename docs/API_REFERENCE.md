@@ -114,6 +114,8 @@ type Execute = (
 
 `execute` **bypasses authentication** — there is no token verification. `opts.role` selects the role and defaults to the superadmin role (full privileges), so do not expose it to untrusted input. Because no `BunRequest` exists, header-derived session variables are not set.
 
+`execute` resolves to `{ data }`, and to `{ data, errors }` for a mutation whose stored procedure failed: the entries are those of [Stored procedures](./CONFIGURATION.md#stored-procedures), and `data` holds the fields that ran, the failed one answering `false`. A document that does not validate resolves to `{ errors }`, each entry with a `message` and `locations`. `execute` rejects when the role is unknown, or when a field throws instead of answering: an operation's handler that throws, say.
+
 #### Prefixes
 
 `createBunServer` and `createHandlers` return a `prefixes` object:

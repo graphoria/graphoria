@@ -456,7 +456,7 @@ unbounded regardless of `MAX_PAGE_SIZE`. **Open gap**, availability only.
 `QUERY_TIMEOUT_MS` reaches the connection pool on PostgreSQL and SQL Server, so every statement they
 run is bounded. On MySQL there is no pool-level route — Bun's adapter exposes no per-connection init
 hook — so the bound rides in the SQL text as a `MAX_EXECUTION_TIME` optimiser hint on the outermost
-`SELECT`. Generated read queries are covered; a stored-procedure `CALL`, an auth query, and
+`SELECT`. Generated read queries are covered; a stored-procedure call, an auth query, and
 introspection are not. **Open gap**, documented rather than closed because the alternative is a
 pinned connection and an extra round trip on every query.
 

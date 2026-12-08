@@ -111,6 +111,93 @@ AS $$
 $$ LANGUAGE sql
 ;;
 
+-- Written by the procedures below; the tests read it back and clear it.
+CREATE TABLE app.sp_log (
+  id   integer PRIMARY KEY,
+  note varchar(50)
+)
+;;
+
+CREATE PROCEDURE app.sp_log_add(p_id integer)
+AS $$
+  INSERT INTO app.sp_log (id, note) VALUES (p_id, 'add');
+$$ LANGUAGE sql
+;;
+
+-- Fails on the second row with a unique violation.
+CREATE PROCEDURE app.sp_log_dup()
+AS $$
+  INSERT INTO app.sp_log (id, note) VALUES (1, 'dup');
+  INSERT INTO app.sp_log (id, note) VALUES (1, 'dup');
+$$ LANGUAGE sql
+;;
+
+CREATE PROCEDURE app.sp_inout(INOUT v integer)
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  v := v + 1;
+END;
+$$
+;;
+
+-- Introspection drops an OUT argument of a procedure, so a call has too few arguments.
+CREATE PROCEDURE app.sp_out(IN a integer, OUT b integer)
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  b := a;
+END;
+$$
+;;
+
+-- With the default, one value is enough for a CALL: sent by position, it is b's.
+CREATE PROCEDURE app.sp_out_first(OUT b integer, IN a integer DEFAULT 7)
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  INSERT INTO app.sp_log (id) VALUES (a);
+  b := a;
+END;
+$$
+;;
+
+-- Two defaults of one type: nothing refuses a value bound to the wrong parameter.
+CREATE PROCEDURE app.sp_log_range(p_from integer DEFAULT 1, p_to integer DEFAULT 99)
+AS $$
+  INSERT INTO app.sp_log (id, note) VALUES (p_from, p_to);
+$$ LANGUAGE sql
+;;
+
+CREATE FUNCTION app.fn_log_range(p_from integer DEFAULT 1, p_to integer DEFAULT 99)
+RETURNS void
+AS $$
+  INSERT INTO app.sp_log (id, note) VALUES (p_from, p_to);
+$$ LANGUAGE sql
+;;
+
+-- The arguments are p_from and p_to: the schema drops the @.
+CREATE FUNCTION app.fn_log_range_at("@p_from" integer DEFAULT 1, "@p_to" integer DEFAULT 99)
+RETURNS void
+AS $$
+  INSERT INTO app.sp_log (id, note) VALUES ("@p_from", "@p_to");
+$$ LANGUAGE sql
+;;
+
+-- They log the kind of JSON each argument holds: a JSON string is what a wrong binding gives.
+CREATE PROCEDURE app.sp_log_json(p_json json, p_jsonb jsonb)
+AS $$
+  INSERT INTO app.sp_log (id, note) VALUES (1, json_typeof(p_json) || ' ' || jsonb_typeof(p_jsonb));
+$$ LANGUAGE sql
+;;
+
+CREATE FUNCTION app.fn_log_json(p_json json, p_jsonb jsonb)
+RETURNS void
+AS $$
+  INSERT INTO app.sp_log (id, note) VALUES (1, json_typeof(p_json) || ' ' || jsonb_typeof(p_jsonb));
+$$ LANGUAGE sql
+;;
+
 -- ============================================================================
 -- catalog — type coverage and hostile identifiers
 -- ============================================================================

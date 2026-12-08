@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 
 import type { VariableDefinition } from "../../analyzeQuery/types";
 import type { QuerySource, SlowQueryRecord } from "../../logging/slowQuery";
@@ -7,10 +7,17 @@ import type { ProcedureResolver } from "../../types/db";
 
 import { dbMSSQL, dbMySQL, dbPostgreSQL } from "../../__test/dbMocks";
 import { attributeOf, installSpanSink, stringAttribute } from "../../__test/spanSink";
+import { logger } from "../../logging";
 import { startSpan, withActiveSpan } from "../../observability/tracing";
 import { setSlowQueryLog, setSlowQueryMs } from "../../logging/slowQuery";
 import { callStoredProcedure, executeQuery, executeQueryJSON } from "./executor";
 import { databaseAdapters } from "./function-mapping";
+import {
+  PROCEDURE_ERROR_CODES,
+  PROCEDURE_ERROR_MESSAGES,
+  ProcedureCallError,
+  unsafeProcedureError,
+} from "./procedureErrors";
 
 type EngineKey = "pg" | "mssql" | "mysql";
 
@@ -179,14 +186,13 @@ describe("callStoredProcedure", () => {
           params: Record<string, unknown>,
         ) => {
           recorded.push({ sp, params });
-          return { engine };
         }) as (typeof databaseAdapters)[EngineKey]["callStoredProcedure"]),
       );
 
       const sp = buildSP(db);
       const result = await callStoredProcedure(sp, { p: 1 });
 
-      expect(result).toEqual({ engine });
+      expect(result).toEqual({ ok: true });
       expect(recorded[0].sp).toBe(sp);
       expect(recorded[0].params).toEqual({ p: 1 });
     });
@@ -215,6 +221,177 @@ describe("callStoredProcedure", () => {
     await callStoredProcedure(buildSP(dbPostgreSQL));
 
     expect(recorded[0]).toEqual({});
+  });
+
+  describe("failures", () => {
+    const driverError = new Error("SELECT secret FROM t");
+    let nameCounter = 0;
+
+    type LogCall = { level: string; object: Record<string, unknown>; message: string };
+    const calls: LogCall[] = [];
+    const recorder = Object.fromEntries(
+      ["debug", "warn", "error"].map((level) => [
+        level,
+        (object: Record<string, unknown>, message: string) =>
+          calls.push({ level, object, message }),
+      ]),
+    );
+
+    // The executor caches one logger child per procedure name, so a test that
+    // watches the child needs a name no earlier test used.
+    const buildNamedSP = () => {
+      const dottedName = `dbo.sp_failure_${nameCounter++}`;
+      return { db: dbPostgreSQL, name: "sp_x", dottedName } as unknown as ProcedureResolver;
+    };
+
+    const failWith = (error: unknown) =>
+      restorers.push(
+        stub("pg", "callStoredProcedure", (async () => {
+          throw error;
+        }) as (typeof databaseAdapters)[EngineKey]["callStoredProcedure"]),
+      );
+
+    beforeEach(() => {
+      calls.length = 0;
+    });
+
+    it("answers a coded failure with its sanitized message", async () => {
+      failWith(
+        new ProcedureCallError("UNIQUE_VIOLATION", PROCEDURE_ERROR_MESSAGES.UNIQUE_VIOLATION, {
+          cause: driverError,
+        }),
+      );
+
+      expect(await callStoredProcedure(buildNamedSP(), {})).toEqual({
+        ok: false,
+        error: {
+          code: "UNIQUE_VIOLATION",
+          message: "Stored procedure failed: a record with this value already exists.",
+        },
+      });
+    });
+
+    const OTHER_FAILURES: [string, unknown][] = [
+      ["an Error", driverError],
+      ["a string", "boom"],
+      ["null", null],
+      ["undefined", undefined],
+      ["a plain object", {}],
+    ];
+
+    for (const [label, failure] of OTHER_FAILURES) {
+      it(`wraps ${label} as an internal error without its text`, async () => {
+        failWith(failure);
+
+        expect(await callStoredProcedure(buildNamedSP(), {})).toEqual({
+          ok: false,
+          error: { code: "INTERNAL_ERROR", message: "Stored procedure failed" },
+        });
+      });
+    }
+
+    it("rethrows an unsafe failure", async () => {
+      failWith(unsafeProcedureError(driverError));
+
+      const failure = await callStoredProcedure(buildNamedSP(), {}).catch((e) => e);
+
+      expect(failure).toBeInstanceOf(ProcedureCallError);
+      expect(failure.unsafe).toBe(true);
+      expect(failure.message).toBe("Stored procedure transaction could not be completed");
+    });
+
+    const WARNED = [
+      "UNIQUE_VIOLATION",
+      "FOREIGN_KEY_VIOLATION",
+      "NOT_NULL_VIOLATION",
+      "CHECK_VIOLATION",
+      "INVALID_INPUT",
+      "PROCEDURE_ERROR",
+    ];
+
+    for (const code of PROCEDURE_ERROR_CODES) {
+      const level = WARNED.includes(code) ? "warn" : "error";
+
+      it(`logs ${code} at ${level} with the driver error`, async () => {
+        const child = spyOn(logger("db"), "child").mockReturnValue(recorder as never);
+        restorers.push(() => child.mockRestore());
+        failWith(
+          new ProcedureCallError(code, PROCEDURE_ERROR_MESSAGES[code], { cause: driverError }),
+        );
+        const sp = buildNamedSP();
+
+        await callStoredProcedure(sp, {});
+
+        expect(child).toHaveBeenCalledWith(expect.objectContaining({ procedure: sp.dottedName }));
+        expect(calls).toHaveLength(1);
+        expect(calls[0]!.level).toBe(level);
+        expect(calls[0]!.message).toBe("stored procedure failed");
+        expect(calls[0]!.object).toMatchObject({ err: driverError, code });
+        expect(typeof calls[0]!.object.durationMs).toBe("number");
+        expect(calls[0]!.object).not.toHaveProperty("procedure");
+      });
+    }
+
+    it("logs an unsafe failure at error as an unknown transaction outcome", async () => {
+      const child = spyOn(logger("db"), "child").mockReturnValue(recorder as never);
+      restorers.push(() => child.mockRestore());
+      failWith(unsafeProcedureError(driverError));
+
+      await callStoredProcedure(buildNamedSP(), {}).catch(() => {});
+
+      expect(calls).toHaveLength(1);
+      expect(calls[0]!.level).toBe("error");
+      expect(calls[0]!.message).toBe("transaction outcome unknown");
+      expect(calls[0]!.object).toMatchObject({ err: driverError, code: "INTERNAL_ERROR" });
+    });
+
+    it("reports a failed call to the slow query log as an error", async () => {
+      const records: SlowQueryRecord[] = [];
+      setSlowQueryLog({ emit: (record) => records.push(record) });
+      setSlowQueryMs(1);
+      restorers.push(() => {
+        setSlowQueryLog(null);
+        setSlowQueryMs(0);
+      });
+      restorers.push(
+        stub("pg", "callStoredProcedure", (async () => {
+          await Bun.sleep(10);
+          throw new ProcedureCallError("TIMEOUT", PROCEDURE_ERROR_MESSAGES.TIMEOUT);
+        }) as (typeof databaseAdapters)[EngineKey]["callStoredProcedure"]),
+      );
+
+      await callStoredProcedure(buildNamedSP(), {});
+
+      expect(records).toHaveLength(1);
+      expect(records[0]!.outcome).toBe("error");
+    });
+
+    describe("span", () => {
+      let sink: ReturnType<typeof installSpanSink>;
+      beforeEach(() => {
+        sink = installSpanSink();
+      });
+      afterEach(() => sink.restore());
+
+      it("records the sanitized message and the error code, never the driver text", async () => {
+        failWith(
+          new ProcedureCallError("UNIQUE_VIOLATION", PROCEDURE_ERROR_MESSAGES.UNIQUE_VIOLATION, {
+            cause: driverError,
+          }),
+        );
+
+        await callStoredProcedure(buildNamedSP(), {});
+
+        const [span] = await sink.spans();
+        expect(span!.name).toBe("db.procedure");
+        expect(span!.status).toEqual({
+          code: 2,
+          message: "Stored procedure failed: a record with this value already exists.",
+        });
+        expect(stringAttribute(span!, "graphoria.procedure.error_code")).toBe("UNIQUE_VIOLATION");
+        expect(JSON.stringify(span)).not.toContain("SELECT secret FROM t");
+      });
+    });
   });
 });
 
