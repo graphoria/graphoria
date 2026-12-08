@@ -29,6 +29,7 @@ const known = (partial: Partial<KnownEntities> = {}): KnownEntities => ({
   tables: [],
   storedProcedures: [],
   tableNamesByDatabase: {},
+  storedProcedureNamesByDatabase: {},
   ...partial,
 });
 
@@ -472,7 +473,10 @@ describe("collectCrossReferenceErrors", () => {
         config({
           databases: [],
           enabledDatabases: [
-            { name: "main", schema: { database: {}, excludedTables: ["public_secrts"] } },
+            {
+              name: "main",
+              schema: { database: {}, excludedTables: ["public_secrts"], storedProcedures: {} },
+            },
           ],
         } as never),
         known({ tableNamesByDatabase: { main: ["public_secrets", "public_orders"] } }),
@@ -487,7 +491,10 @@ describe("collectCrossReferenceErrors", () => {
       const errors = collectCrossReferenceErrors(
         config({
           enabledDatabases: [
-            { name: "main", schema: { database: {}, excludedTables: ["public_secrets"] } },
+            {
+              name: "main",
+              schema: { database: {}, excludedTables: ["public_secrets"], storedProcedures: {} },
+            },
           ],
         } as never),
         known({ tables: [], tableNamesByDatabase: { main: ["public_secrets"] } }),
@@ -500,7 +507,10 @@ describe("collectCrossReferenceErrors", () => {
       const errors = collectCrossReferenceErrors(
         config({
           enabledDatabases: [
-            { name: "main", schema: { database: {}, excludedTables: ["Public_Secrets"] } },
+            {
+              name: "main",
+              schema: { database: {}, excludedTables: ["Public_Secrets"], storedProcedures: {} },
+            },
           ],
         } as never),
         known({ tableNamesByDatabase: { main: ["public_secrets"] } }),
@@ -515,7 +525,11 @@ describe("collectCrossReferenceErrors", () => {
           enabledDatabases: [
             {
               name: "main",
-              schema: { database: { Public_Orders: { columns: [] } }, excludedTables: [] },
+              schema: {
+                database: { Public_Orders: { columns: [] } },
+                excludedTables: [],
+                storedProcedures: {},
+              },
             },
           ],
         } as never),
@@ -533,7 +547,11 @@ describe("collectCrossReferenceErrors", () => {
           enabledDatabases: [
             {
               name: "main",
-              schema: { database: { public_ordrs: { columns: [] } }, excludedTables: [] },
+              schema: {
+                database: { public_ordrs: { columns: [] } },
+                excludedTables: [],
+                storedProcedures: {},
+              },
             },
           ],
         } as never),
@@ -542,6 +560,57 @@ describe("collectCrossReferenceErrors", () => {
 
       expect(errors).toEqual([
         'databases[0].schema.database.public_ordrs — no table or view named "public_ordrs" (did you mean "public_orders"?)',
+      ]);
+    });
+  });
+
+  describe("stored procedure settings", () => {
+    const errorsFor = (storedProcedures: Record<string, object>) =>
+      collectCrossReferenceErrors(
+        config({
+          enabledDatabases: [
+            { name: "default", schema: { database: {}, excludedTables: [], storedProcedures } },
+          ],
+        } as never),
+        known({ storedProcedureNamesByDatabase: { default: ["app.rebuild_stats"] } }),
+      );
+
+    it("reports a key that names no stored procedure of its database", () => {
+      expect(errorsFor({ "app.rebuild_stat": {} })).toEqual([
+        'databases[0].schema.storedProcedures["app.rebuild_stat"] — no stored procedure named "app.rebuild_stat" (did you mean "app.rebuild_stats"?)',
+      ]);
+    });
+
+    it("resolves a key whatever case the config names it in", () => {
+      expect(errorsFor({ "app.rebuild_stats": {} })).toEqual([]);
+      expect(errorsFor({ "APP.Rebuild_Stats": {} })).toEqual([]);
+    });
+
+    it("resolves a key against its own database only", () => {
+      const errors = collectCrossReferenceErrors(
+        config({
+          enabledDatabases: [
+            {
+              name: "other",
+              schema: {
+                database: {},
+                excludedTables: [],
+                storedProcedures: { "app.rebuild_stats": {} },
+              },
+            },
+          ],
+        } as never),
+        known({ storedProcedureNamesByDatabase: { default: ["app.rebuild_stats"] } }),
+      );
+
+      expect(errors).toEqual([
+        'databases[0].schema.storedProcedures["app.rebuild_stats"] — no stored procedure named "app.rebuild_stats"',
+      ]);
+    });
+
+    it("reports two keys that differ only in case, since one would silently win", () => {
+      expect(errorsFor({ "App.Rebuild_Stats": {}, "app.rebuild_stats": {} })).toEqual([
+        'databases[0].schema.storedProcedures — "App.Rebuild_Stats" and "app.rebuild_stats" name the same stored procedure',
       ]);
     });
   });

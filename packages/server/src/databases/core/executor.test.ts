@@ -391,6 +391,18 @@ describe("callStoredProcedure", () => {
         expect(stringAttribute(span!, "graphoria.procedure.error_code")).toBe("UNIQUE_VIOLATION");
         expect(JSON.stringify(span)).not.toContain("SELECT secret FROM t");
       });
+
+      it("says whether the call ran in a transaction, on a success and on a failure", async () => {
+        restorers.push(stub("pg", "callStoredProcedure", (async () => undefined) as never));
+        await callStoredProcedure({ ...buildNamedSP(), transactional: true }, {});
+        failWith(new ProcedureCallError("TIMEOUT", PROCEDURE_ERROR_MESSAGES.TIMEOUT));
+        await callStoredProcedure({ ...buildNamedSP(), transactional: false }, {});
+
+        const spans = await sink.spans();
+        expect(spans.map((span) => attributeOf(span, "graphoria.procedure.transactional"))).toEqual(
+          [{ boolValue: true }, { boolValue: false }],
+        );
+      });
     });
   });
 });

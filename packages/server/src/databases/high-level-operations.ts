@@ -33,6 +33,7 @@ export const getDatabasesStructure = async (
   // only point where a name the config excludes is still visible. Resolving
   // `schema.excludedTables` against `entities` could never succeed.
   const tableNamesByDatabase: Record<string, string[]> = {};
+  const storedProcedureNamesByDatabase: Record<string, string[]> = {};
 
   // The auth user table holds the password hash and must never be served via
   // the generated API. Its resolver key matches t.schemaName, which is always
@@ -88,6 +89,7 @@ export const getDatabasesStructure = async (
     };
 
     tableNamesByDatabase[db.name] = tables.map((t) => t.schemaName);
+    storedProcedureNamesByDatabase[db.name] = storedProcedures.map((sp) => sp.dottedName);
 
     const tablesToAdd = tables
       .reduce<Tables>((acc, t) => {
@@ -198,13 +200,20 @@ export const getDatabasesStructure = async (
       }, [])
       .map((t) => buildTableResolver(tables, t, db));
 
-    const storedProceduresToAdd = storedProcedures.map((sp) => buildProcedureResolver(sp, db));
+    const storedProceduresToAdd = storedProcedures.map((sp) =>
+      buildProcedureResolver(sp, db, db.schema?.storedProcedures ?? {}),
+    );
 
     entities.push(...tablesToAdd);
     enhancedStoredProcedures.push(...storedProceduresToAdd);
   }
 
-  return { tables: entities, storedProcedures: enhancedStoredProcedures, tableNamesByDatabase };
+  return {
+    tables: entities,
+    storedProcedures: enhancedStoredProcedures,
+    tableNamesByDatabase,
+    storedProcedureNamesByDatabase,
+  };
 };
 
 export type EntitiesOfRole = {

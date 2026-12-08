@@ -1,3 +1,6 @@
+import type { z } from "zod";
+
+import type { StoredProcedureConfigZod } from "../../config/types/db";
 import type { Database, Relationships } from "../../types/configuration";
 import type { RelationshipResolver, StoredProcedure, Table, Tables } from "../../types/db";
 
@@ -112,13 +115,21 @@ export const buildTableResolver = (tables: Tables, table: Table, db: Database) =
   };
 };
 
-export const buildProcedureResolver = (sp: StoredProcedure, db: Database) => {
+export const buildProcedureResolver = (
+  sp: StoredProcedure,
+  db: Database,
+  config: Record<string, z.output<typeof StoredProcedureConfigZod>>,
+) => {
   const internalName = genResolverName(sp.schema, sp.name, "sp", db.fieldNaming, db.name);
   const dottedName = `${sp.schema}.${sp.name}`;
 
   const resolverName = !db.fieldNaming
     ? internalName
     : genResolverName(sp.schema, sp.name, "sp", db.fieldNaming, db.name);
+
+  const settings = Object.entries(config).find(
+    ([key]) => key.toLowerCase() === dottedName.toLowerCase(),
+  )?.[1];
 
   return {
     ...sp,
@@ -127,5 +138,7 @@ export const buildProcedureResolver = (sp: StoredProcedure, db: Database) => {
     resolverName,
     dottedName,
     dottedQuotedName: qualifiedNameFp(db.type)(sp),
+    transactional: settings?.transaction ?? true,
+    timeoutMs: settings?.timeout,
   };
 };

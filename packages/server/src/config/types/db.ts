@@ -118,6 +118,20 @@ export const TableSchemaConfigZod = z.strictObject({
 export type TableSchemaConfig = z.input<typeof TableSchemaConfigZod>;
 
 // ============================================================================
+// Stored Procedure Config
+// ============================================================================
+
+export const StoredProcedureConfigZod = z.strictObject({
+  /** Run the call inside a transaction. Defaults to true */
+  transaction: z.boolean().optional(),
+  /**
+   * Deadline of one call in milliseconds, in place of every other bound. The
+   * maximum is the longest delay a timer takes: one set for longer fires at once.
+   */
+  timeout: z.number().int().positive().max(2_147_483_647).optional(),
+});
+
+// ============================================================================
 // Database Schema Config
 // ============================================================================
 
@@ -140,6 +154,8 @@ export const DatabaseSchemaConfigZod = z.strictObject({
     .optional()
     .default({}),
   excludedTables: z.array(z.string()).optional().default([]),
+  /** Per-procedure settings, keyed by "schema.name" (case-insensitive) */
+  storedProcedures: z.record(z.string(), StoredProcedureConfigZod).optional().default({}),
 });
 
 export type DatabaseSchemaConfig = z.input<typeof DatabaseSchemaConfigZod>;

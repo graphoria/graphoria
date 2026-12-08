@@ -19,6 +19,8 @@ export type KnownEntities = {
    * `tables` by construction, so they cannot be resolved against it.
    */
   tableNamesByDatabase: Record<string, string[]>;
+  /** Every stored procedure a database reported, as `schema.name`, keyed by database name. */
+  storedProcedureNamesByDatabase: Record<string, string[]>;
 };
 
 const OPERATORS = new Set<string>(FILTER_OPERATORS);
@@ -365,6 +367,33 @@ export const collectCrossReferenceErrors = (
             tableKey,
             introspected,
           ),
+        );
+      }
+    }
+
+    const procedureKeys = Object.keys(database.schema.storedProcedures);
+
+    errors.push(
+      ...collectListErrors(
+        `${base}.storedProcedures`,
+        "stored procedure",
+        procedureKeys,
+        known.storedProcedureNamesByDatabase[database.name] ?? [],
+      ),
+    );
+
+    // A procedure reads the first key that matches its name, whatever the case,
+    // so the second of two such keys would never apply.
+    const firstKeyByName = new Map<string, string>();
+
+    for (const key of procedureKeys) {
+      const first = firstKeyByName.get(key.toLowerCase());
+
+      if (first === undefined) {
+        firstKeyByName.set(key.toLowerCase(), key);
+      } else {
+        errors.push(
+          `${base}.storedProcedures — ${JSON.stringify(first)} and ${JSON.stringify(key)} name the same stored procedure`,
         );
       }
     }

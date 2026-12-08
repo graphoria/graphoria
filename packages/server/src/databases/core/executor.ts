@@ -194,6 +194,7 @@ export const callStoredProcedure = async (
       "db.system": sp.db!.type,
       "db.name": sp.db!.name,
       "db.operation": sp.dottedName,
+      "graphoria.procedure.transactional": sp.transactional,
       ...sourceAttributes(source),
     },
   });
