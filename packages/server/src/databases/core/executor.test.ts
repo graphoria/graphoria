@@ -423,20 +423,45 @@ describe("tracing", () => {
     expect(attributeOf(span!, "db.statement")).toBeUndefined();
   });
 
-  it("marks a failed statement errored and still rethrows", async () => {
+  it("marks a failed statement errored, with the database's code, and still rethrows", async () => {
+    const refused = (extra: object) => async () => {
+      throw Object.assign(new Error('invalid input: "ana@acme.test"'), extra);
+    };
+    restorers.push(
+      stub("pg", "executeJson", refused({ errno: "22P02" }) as never),
+      stub("mssql", "execute", refused({ number: 245 }) as never),
+    );
+
+    await expect(
+      executeQueryJSON("SELECT 3", dbPostgreSQL, variableDefs, {}, undefined, source),
+    ).rejects.toThrow("invalid input");
+    await expect(
+      executeQuery("SELECT 3", dbMSSQL, variableDefs, {}, undefined, source),
+    ).rejects.toThrow("invalid input");
+
+    const spans = await sink.spans();
+
+    expect(spans.map((span) => span.status)).toEqual([{ code: 2 }, { code: 2 }]);
+    expect(spans.map((span) => stringAttribute(span, "db.response.status_code"))).toEqual([
+      "22P02",
+      "245",
+    ]);
+  });
+
+  it("records no database code for a failure that carries none", async () => {
     restorers.push(
       stub("pg", "executeJson", (async () => {
-        throw new Error("statement timeout");
+        throw new Error("connection closed");
       }) as never),
     );
 
     await expect(
       executeQueryJSON("SELECT 3", dbPostgreSQL, variableDefs, {}, undefined, source),
-    ).rejects.toThrow("statement timeout");
+    ).rejects.toThrow("connection closed");
 
     const [span] = await sink.spans();
 
-    expect(span!.status).toEqual({ code: 2, message: "statement timeout" });
+    expect(attributeOf(span!, "db.response.status_code")).toBeUndefined();
   });
 
   it("parents the statement on whatever span is active", async () => {

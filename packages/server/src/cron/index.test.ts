@@ -381,6 +381,6 @@ describe("startCronJobs — tracing", () => {
     await waitFor(() => ticks === 1);
     await Bun.sleep(20);
 
-    expect((await sink.spans())[0]!.status).toEqual({ code: 2, message: "boom" });
+    expect((await sink.spans())[0]!.status).toEqual({ code: 2 });
   });
 });
