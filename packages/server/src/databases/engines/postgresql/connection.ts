@@ -8,7 +8,7 @@ import type { ProcedureResolver } from "../../../types/db";
 import { BunSQLConnectionOptionsZod } from "../../../config/types/db";
 import { databasesConnections } from "../../../singletons/databases";
 import { wrapIdentifierPG } from "../../common";
-import { orderProcedureArguments } from "../../core/procedure-arguments";
+import { argumentNameOf, orderProcedureArguments } from "../../core/procedure-arguments";
 import {
   PROCEDURE_ERROR_MESSAGES,
   ProcedureCallError,
@@ -163,13 +163,15 @@ export const callStoredProcedure = async (
     const args = orderProcedureArguments(sp, variables);
 
     const placeholders = args.map(({ name }, i) => {
-      const parameter = sp.parameters.find((p) => p.name === name);
+      const parameter = sp.parameters.find((p) => argumentNameOf(p.name) === name);
       const type = parameter?.dataType;
       // Bun encodes a string bound to a json parameter: the routine would get one JSON string.
       const value = type === "json" || type === "jsonb" ? `$${i + 1}::text::${type}` : `$${i + 1}`;
       // By position, a value fills the first parameter still free. That is its own
       // only while every parameter before it has a value: the others go by name.
-      return parameter?.ordinalPosition === i + 1 ? value : `${wrapIdentifierPG(name)} => ${value}`;
+      return parameter?.ordinalPosition === i + 1
+        ? value
+        : `${wrapIdentifierPG(parameter?.name ?? name)} => ${value}`;
     });
 
     await executeQuery(

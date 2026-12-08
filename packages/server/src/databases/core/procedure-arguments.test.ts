@@ -22,6 +22,14 @@ describe("orderProcedureArguments", () => {
     ]);
   });
 
+  // The schema drops the @ of a parameter's name from its argument.
+  it("finds the argument of a parameter named with an @", () => {
+    expect(orderProcedureArguments(sp("@a", "@b"), { b: 2, a: 1 }).map((v) => v.name)).toEqual([
+      "a",
+      "b",
+    ]);
+  });
+
   // Unnamed parameters are introspected under a synthesized name no caller can
   // match, so the metadata orders nothing and the supplied order stands.
   it("keeps arguments the metadata cannot account for", () => {

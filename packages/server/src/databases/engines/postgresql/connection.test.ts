@@ -158,6 +158,24 @@ describe("postgresql callStoredProcedure", () => {
     ]);
   });
 
+  // The schema drops the @ of a parameter's name from its argument.
+  it("finds a parameter named with an @", async () => {
+    const recorded: RecordedQuery[] = [];
+    databasesConnections.default = fakePool(
+      recorded,
+    ) as unknown as (typeof databasesConnections)[string];
+    const sp = procedure();
+    for (const parameter of sp.parameters) parameter.name = `@${parameter.name}`;
+
+    await callStoredProcedure(sp, { total: 42, customer: "acme" });
+    await callStoredProcedure(sp, { total: 42 });
+
+    expect(recorded).toEqual([
+      { query: 'SELECT * FROM "public"."create_order"($1, $2);', params: ["acme", "42"] },
+      { query: 'SELECT * FROM "public"."create_order"("@total" => $1);', params: ["42"] },
+    ]);
+  });
+
   // Bun encodes a string bound to a json parameter, so its JSON would arrive as one JSON string.
   it("binds a json or jsonb argument as text", async () => {
     const recorded: RecordedQuery[] = [];

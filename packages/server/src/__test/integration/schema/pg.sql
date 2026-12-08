@@ -176,6 +176,14 @@ AS $$
 $$ LANGUAGE sql
 ;;
 
+-- The arguments are p_from and p_to: the schema drops the @.
+CREATE FUNCTION app.fn_log_range_at("@p_from" integer DEFAULT 1, "@p_to" integer DEFAULT 99)
+RETURNS void
+AS $$
+  INSERT INTO app.sp_log (id, note) VALUES ("@p_from", "@p_to");
+$$ LANGUAGE sql
+;;
+
 -- They log the kind of JSON each argument holds: a JSON string is what a wrong binding gives.
 CREATE PROCEDURE app.sp_log_json(p_json json, p_jsonb jsonb)
 AS $$

@@ -763,7 +763,7 @@ describe.skipIf(!integrationEnabled)("query · pg", () => {
       expect(response.data?.app_sp_inout).toBe(true);
     });
 
-    it.each(["app_sp_log_range", "app_fn_log_range"])(
+    it.each(["app_sp_log_range", "app_fn_log_range", "app_fn_log_range_at"])(
       "binds each argument of %s to its own parameter when one before it is left out",
       async (field) => {
         const response = await gql<Record<string, boolean>>(`mutation { ${field}(p_to: 5) }`);
