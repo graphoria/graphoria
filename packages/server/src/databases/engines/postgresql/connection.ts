@@ -9,12 +9,10 @@ import { BunSQLConnectionOptionsZod } from "../../../config/types/db";
 import { databasesConnections } from "../../../singletons/databases";
 import { wrapIdentifierPG } from "../../common";
 import { argumentNameOf, orderProcedureArguments } from "../../core/procedure-arguments";
-import {
-  PROCEDURE_ERROR_MESSAGES,
-  ProcedureCallError,
-  toProcedureCallError,
-} from "../../core/procedureErrors";
-import { getQueryTimeoutMs } from "../../../singletons/queryTimeout";
+import { PROCEDURE_ERROR_MESSAGES, ProcedureCallError } from "../../core/procedureErrors";
+import { resolveProcedureDeadline, runProcedure } from "../../core/procedureTransaction";
+import { getProcedureTimeoutMs, getQueryTimeoutMs } from "../../../singletons/queryTimeout";
+import { openProcedureSession } from "./procedureSession";
 
 // Every pool bound comes from the schema, which is the only place they are
 // declared and documented. Repeating them here as `?? n` fallbacks let the
@@ -152,42 +150,51 @@ export const callStoredProcedure = async (
   sp: ProcedureResolver,
   variables: Record<string, unknown>,
 ): Promise<void> => {
-  try {
-    const verb = sp.type === "function" ? "SELECT * FROM" : sp.type === "procedure" ? "CALL" : null;
-    if (!verb) {
-      throw new ProcedureCallError("INTERNAL_ERROR", PROCEDURE_ERROR_MESSAGES.INTERNAL_ERROR, {
-        cause: new Error(`unsupported routine kind: ${sp.type}`),
-      });
-    }
-
-    const args = orderProcedureArguments(sp, variables);
-
-    const placeholders = args.map(({ name }, i) => {
-      const parameter = sp.parameters.find((p) => argumentNameOf(p.name) === name);
-      const type = parameter?.dataType;
-      // Bun encodes a string bound to a json parameter: the routine would get one JSON string.
-      const value = type === "json" || type === "jsonb" ? `$${i + 1}::text::${type}` : `$${i + 1}`;
-      // By position, a value fills the first parameter still free. That is its own
-      // only while every parameter before it has a value: the others go by name.
-      return parameter?.ordinalPosition === i + 1
-        ? value
-        : `${wrapIdentifierPG(parameter?.name ?? name)} => ${value}`;
+  const verb = sp.type === "function" ? "SELECT * FROM" : sp.type === "procedure" ? "CALL" : null;
+  if (!verb) {
+    throw new ProcedureCallError("INTERNAL_ERROR", PROCEDURE_ERROR_MESSAGES.INTERNAL_ERROR, {
+      cause: new Error(`unsupported routine kind: ${sp.type}`),
     });
-
-    await executeQuery(
-      `${verb} ${sp.dottedQuotedName}(${placeholders.join(", ")});`,
-      sp.db!,
-      args,
-      // As text, as when every argument was a string: Bun binds a JS integer as
-      // `integer`, which a `smallint` argument does not take, and text takes the routine's type.
-      Object.fromEntries(
-        Object.entries(variables).map(([name, value]) => [
-          name,
-          value == null ? value : String(value),
-        ]),
-      ),
-    );
-  } catch (error) {
-    throw toProcedureCallError("pg", error, false);
   }
+
+  const args = orderProcedureArguments(sp, variables);
+
+  const placeholders = args.map(({ name }, i) => {
+    const parameter = sp.parameters.find((p) => argumentNameOf(p.name) === name);
+    const type = parameter?.dataType;
+    // Bun encodes a string bound to a json parameter: the routine would get one JSON string.
+    const value = type === "json" || type === "jsonb" ? `$${i + 1}::text::${type}` : `$${i + 1}`;
+    // By position, a value fills the first parameter still free. That is its own
+    // only while every parameter before it has a value: the others go by name.
+    return parameter?.ordinalPosition === i + 1
+      ? value
+      : `${wrapIdentifierPG(parameter?.name ?? name)} => ${value}`;
+  });
+
+  const statement = {
+    text: `${verb} ${sp.dottedQuotedName}(${placeholders.join(", ")});`,
+    // As text, as when every argument was a string: Bun binds a JS integer as
+    // `integer`, which a `smallint` argument does not take, and text takes the routine's type.
+    params: args.map(({ name }) => {
+      const value = variables[name];
+      return value == null ? value : String(value);
+    }),
+  };
+
+  await runProcedure({
+    dbType: "pg",
+    transactional: sp.transactional,
+    deadlineMs: resolveProcedureDeadline(
+      sp.timeoutMs,
+      getProcedureTimeoutMs(),
+      poolStatementTimeoutMs(sp.db!),
+    ),
+    open: async (context) =>
+      openProcedureSession(
+        await getPoolSingleton(sp.db!),
+        statement,
+        { transactional: sp.transactional },
+        context,
+      ),
+  });
 };
