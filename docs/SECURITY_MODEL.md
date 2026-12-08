@@ -357,6 +357,11 @@ tRPC or GraphQL, cron jobs, the query function handed to operation hooks and a h
 `caller.gqlQuery` take their text from the configuration, never from a caller, so a limit there
 could only reject the operator's own intent.
 
+A stored procedure call is bounded apart from the statement timeout, by `PROCEDURE_TIMEOUT_MS`
+(`5000` by default) or the procedure's own `timeout`. The deadline covers the wait for a connection
+as well as the procedure, so a slow procedure holds one pooled connection for a bounded time. See
+[Statement timeout](./LIMITS.md#statement-timeout).
+
 **The query cost budget ships off too.** Depth bounds how deep a query nests and the page size
 bounds one list field; neither bounds a query that is merely wide — a hundred sibling relationships,
 each paged, is a legal eight-deep query. `MAX_QUERY_COST` is the limit that catches that shape, and
@@ -446,6 +451,22 @@ A token that expires or is revoked mid-stream does not interrupt subscriptions a
 Clients must reconnect to re-authenticate. **Deliberate**; shorten `JWT_EXPIRES_IN` if the window
 matters.
 
+### The text a stored procedure raises reaches its caller
+
+A failed stored procedure call answers one of ten codes, each with a fixed message. No message
+carries SQL text, an argument value, a schema, table, column or constraint name, or a stack: the
+driver's error stays in the server log. The one exception is an error the procedure
+raises itself — PostgreSQL `RAISE EXCEPTION`, MySQL `SIGNAL SQLSTATE '45000'`, SQL Server `THROW` or
+`RAISERROR` numbered `50000` or more. Its text is sent to the caller as `PROCEDURE_ERROR`, on one
+line, without control characters and cut at 200 characters.
+
+The procedure's author controls that text, and every role granted the procedure reads it. A handler
+that forwards the engine's own message (`SQLERRM`, `RESIGNAL`, `ERROR_MESSAGE()`) therefore hands the
+caller the constraint names and values that message holds. **Deliberate** — a procedure needs a way to
+tell its caller why it refused. Keep values, secrets and object names out of the text, and re-raise an
+engine error unchanged to pass it on. See
+[The text a procedure raises](./CONFIGURATION.md#the-text-a-procedure-raises).
+
 ### `_aggregate { items }` takes no page bound
 
 The grouped-aggregate path returns before pagination is applied, so `items` inside an aggregate is
@@ -456,9 +477,16 @@ unbounded regardless of `MAX_PAGE_SIZE`. **Open gap**, availability only.
 `QUERY_TIMEOUT_MS` reaches the connection pool on PostgreSQL and SQL Server, so every statement they
 run is bounded. On MySQL there is no pool-level route — Bun's adapter exposes no per-connection init
 hook — so the bound rides in the SQL text as a `MAX_EXECUTION_TIME` optimiser hint on the outermost
-`SELECT`. Generated read queries are covered; a stored-procedure call, an auth query, and
-introspection are not. **Open gap**, documented rather than closed because the alternative is a
-pinned connection and an extra round trip on every query.
+`SELECT`. Generated read queries are covered; an auth query and introspection are not. **Open gap**,
+documented rather than closed because the alternative is a pinned connection and an extra round trip
+on every query.
+
+A stored procedure call is not part of that gap. It pays for the pinned connection already,
+since it runs in a transaction of its own, and it has a deadline on every engine:
+`PROCEDURE_TIMEOUT_MS`, `5000` by default, or the procedure's own `timeout`. On MySQL the deadline is
+enforced by killing the call's connection from a second one. When no second connection is free within
+a second, the call's connection is closed from the client instead, and the procedure can run on until
+it next writes to the network. See [The deadline](./CONFIGURATION.md#the-deadline).
 
 ### SQLite bounds no statement
 

@@ -143,6 +143,10 @@ The record is `warn` for the codes a caller can cause: `UNIQUE_VIOLATION`, `FORE
 `error`. `err` can quote values and object names, so it belongs in the log and never reaches the
 client.
 
+A commit that got no answer, or that the database interrupted, is logged at `error` with the message
+`transaction outcome unknown`, not `stored procedure failed`: the server cannot tell whether the call
+was committed, and the request fails. See [Transactions](./CONFIGURATION.md#transactions).
+
 ## Metrics
 
 A Prometheus exposition of what the server is doing, at `/metrics`. It ships **off**: set
@@ -262,18 +266,18 @@ hand, the same way the Prometheus exposition above is.
 
 ### What is traced
 
-| Span                      | Kind     | Opened by                            | Attributes                                                                                                                        |
-| ------------------------- | -------- | ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
-| `<METHOD> <route>`        | server   | The GraphQL, REST and tRPC routes    | `http.request.method`, `http.route`, `url.scheme`, `server.address`, `http.response.status_code`                                  |
-| `graphoria.analyze`       | internal | The GraphQL handler                  | `graphoria.analysis.cached`                                                                                                       |
-| `<type> <operation>`      | internal | The GraphQL handler                  | `graphql.operation.name`, `graphql.operation.type`, `graphoria.role`                                                              |
-| `db.query`                | client   | Every statement through the executor | `db.system`, `db.name`, `db.statement`, plus the operation's name, type and role when it has one                                  |
-| `db.procedure`            | client   | A stored-procedure call              | `db.system`, `db.name`, `db.operation` — the dotted procedure name, and no statement; on failure `graphoria.procedure.error_code` |
-| `subscription.poll`       | internal | Each poll of a database subscription | `graphql.operation.name`, `graphql.operation.type`, `graphoria.role`                                                              |
-| `cron.tick`               | internal | Each cron tick                       | `graphoria.cron.job`                                                                                                              |
-| `queue.publish`           | producer | Each publish to a broker             | `messaging.system`, `messaging.destination.name`, `graphoria.queue.publisher`                                                     |
-| `graphoria.remote_schema` | client   | A remote GraphQL field               | `http.request.method`, `server.address`, `http.response.status_code`                                                              |
-| `graphoria.remote_rest`   | client   | A remote REST proxy                  | `http.request.method`, `server.address`, `http.response.status_code`                                                              |
+| Span                      | Kind     | Opened by                            | Attributes                                                                                                                                                             |
+| ------------------------- | -------- | ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `<METHOD> <route>`        | server   | The GraphQL, REST and tRPC routes    | `http.request.method`, `http.route`, `url.scheme`, `server.address`, `http.response.status_code`                                                                       |
+| `graphoria.analyze`       | internal | The GraphQL handler                  | `graphoria.analysis.cached`                                                                                                                                            |
+| `<type> <operation>`      | internal | The GraphQL handler                  | `graphql.operation.name`, `graphql.operation.type`, `graphoria.role`                                                                                                   |
+| `db.query`                | client   | Every statement through the executor | `db.system`, `db.name`, `db.statement`, plus the operation's name, type and role when it has one                                                                       |
+| `db.procedure`            | client   | A stored-procedure call              | `db.system`, `db.name`, `db.operation` — the dotted procedure name, and no statement; `graphoria.procedure.transactional`; on failure `graphoria.procedure.error_code` |
+| `subscription.poll`       | internal | Each poll of a database subscription | `graphql.operation.name`, `graphql.operation.type`, `graphoria.role`                                                                                                   |
+| `cron.tick`               | internal | Each cron tick                       | `graphoria.cron.job`                                                                                                                                                   |
+| `queue.publish`           | producer | Each publish to a broker             | `messaging.system`, `messaging.destination.name`, `graphoria.queue.publisher`                                                                                          |
+| `graphoria.remote_schema` | client   | A remote GraphQL field               | `http.request.method`, `server.address`, `http.response.status_code`                                                                                                   |
+| `graphoria.remote_rest`   | client   | A remote REST proxy                  | `http.request.method`, `server.address`, `http.response.status_code`                                                                                                   |
 
 A request roots one trace; a cron tick and a subscription poll each root their own, because neither
 sits inside one. Query operations over REST, tRPC or GraphQL, cron queries, an operation hook's
