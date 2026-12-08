@@ -15,6 +15,9 @@ DROP PROCEDURE IF EXISTS app.tasks_by_priority;
 DROP PROCEDURE IF EXISTS app.sp_log_add;
 DROP PROCEDURE IF EXISTS app.sp_log_dup;
 DROP PROCEDURE IF EXISTS app.sp_output;
+DROP PROCEDURE IF EXISTS app.sp_log_then_raise;
+DROP PROCEDURE IF EXISTS app.sp_log_then_raise_free;
+DROP PROCEDURE IF EXISTS app.sp_log_then_sleep;
 DROP TABLE IF EXISTS app.sp_log;
 DROP TABLE IF EXISTS app.task_tags;
 DROP TABLE IF EXISTS app.activity_log;
@@ -155,6 +158,36 @@ AS
 BEGIN
   SET NOCOUNT ON;
   SET @v = 1;
+END
+;;
+
+-- Writes a row, then fails.
+CREATE PROCEDURE app.sp_log_then_raise @p_id int
+AS
+BEGIN
+  SET NOCOUNT ON;
+  INSERT INTO app.sp_log (id, note) VALUES (@p_id, 'raise');
+  THROW 51000, 'Order closed', 1;
+END
+;;
+
+-- The same body, called outside a transaction (transaction: false).
+CREATE PROCEDURE app.sp_log_then_raise_free @p_id int
+AS
+BEGIN
+  SET NOCOUNT ON;
+  INSERT INTO app.sp_log (id, note) VALUES (@p_id, 'raise');
+  THROW 51000, 'Order closed', 1;
+END
+;;
+
+-- Outlives the 300 ms timeout the tests configure for it.
+CREATE PROCEDURE app.sp_log_then_sleep @p_id int
+AS
+BEGIN
+  SET NOCOUNT ON;
+  INSERT INTO app.sp_log (id, note) VALUES (@p_id, 'sleep');
+  WAITFOR DELAY '00:00:05';
 END
 ;;
 

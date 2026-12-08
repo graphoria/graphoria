@@ -3,6 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test"
 import type { IntegrationContext, StartedServer } from "./harness";
 
 import { virtualColumnExpression, virtualColumnFunction } from "../../config/types/virtual-columns";
+import { CONNECTIONS } from "./config";
 import { integrationEnabled, startServer } from "./harness";
 
 /**
@@ -908,5 +909,133 @@ describe.skipIf(!integrationEnabled)("query · pg · virtual columns", () => {
     expect(response.errors ?? []).toEqual([]);
     expect(response.data?.filtered.map((row) => row.id)).toEqual([1]);
     expect(response.data?.ordered.map((row) => row.name_length)).toEqual([19, 15, 15, 14, 13, 9]);
+  });
+});
+
+describe.skipIf(!integrationEnabled)("query · pg · procedure transactions", () => {
+  let started: StartedServer;
+  let gql: IntegrationContext["gql"];
+  let gqlRaw: IntegrationContext["gqlRaw"];
+  let sql: IntegrationContext["sql"];
+
+  beforeAll(async () => {
+    started = await startServer({
+      engine: ENGINE,
+      skipSeed: true,
+      config: {
+        databases: [
+          {
+            name: "default",
+            enabled: true,
+            type: ENGINE,
+            connection: { ...CONNECTIONS.pg },
+            schema: {
+              storedProcedures: {
+                "app.sp_log_then_raise_free": { transaction: false },
+                "app.sp_log_then_sleep": { timeout: 300 },
+              },
+            },
+          },
+        ],
+      },
+    });
+    gql = started.context.gql;
+    gqlRaw = started.context.gqlRaw;
+    sql = started.context.sql;
+  });
+
+  afterAll(async () => {
+    await started?.stop();
+  });
+
+  beforeEach(async () => {
+    await sql(`DELETE FROM app.sp_log`);
+    await sql(`DELETE FROM app.sp_child`);
+  });
+
+  it("rolls back what a procedure wrote before it raised", async () => {
+    const response = await gqlRaw(`mutation { app_sp_log_then_raise(p_id: 7) }`);
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      data: { app_sp_log_then_raise: false },
+      errors: [
+        {
+          message: "Stored procedure failed: Order closed",
+          path: ["app_sp_log_then_raise"],
+          extensions: { code: "PROCEDURE_ERROR" },
+        },
+      ],
+    });
+    expect(await sql(`SELECT id FROM app.sp_log`)).toEqual([]);
+  });
+
+  // The procedure commits its row before it raises, which the server allows
+  // only outside a transaction: inside one this call would answer INTERNAL_ERROR.
+  it("keeps what a transaction: false procedure committed before it raised", async () => {
+    const response = await gqlRaw(`mutation { app_sp_log_then_raise_free(p_id: 8) }`);
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      data: { app_sp_log_then_raise_free: false },
+      errors: [
+        {
+          message: "Stored procedure failed: Order closed",
+          path: ["app_sp_log_then_raise_free"],
+          extensions: { code: "PROCEDURE_ERROR" },
+        },
+      ],
+    });
+    expect(await sql(`SELECT id FROM app.sp_log`)).toEqual([{ id: 8 }]);
+  });
+
+  it("stops a procedure that outlives its timeout and rolls it back", async () => {
+    const before = performance.now();
+    const response = await gqlRaw(`mutation { app_sp_log_then_sleep(p_id: 9) }`);
+    const elapsed = performance.now() - before;
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      data: { app_sp_log_then_sleep: false },
+      errors: [
+        {
+          message: "Stored procedure failed: it took too long.",
+          path: ["app_sp_log_then_sleep"],
+          extensions: { code: "TIMEOUT" },
+        },
+      ],
+    });
+    expect(elapsed).toBeLessThan(1000);
+    expect(await sql(`SELECT id FROM app.sp_log`)).toEqual([]);
+    expect(
+      await sql(
+        `SELECT count(*)::int AS running FROM pg_stat_activity
+         WHERE state = 'active' AND pid <> pg_backend_pid() AND query LIKE '%sp_log_then_sleep%'`,
+      ),
+    ).toEqual([{ running: 0 }]);
+  });
+
+  // The foreign key is deferred, so the procedure succeeds and the COMMIT fails.
+  it("answers a coded error when the server refuses the commit", async () => {
+    const response = await gqlRaw(`mutation { app_sp_orphan }`);
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      data: { app_sp_orphan: false },
+      errors: [
+        {
+          message:
+            "Stored procedure failed: a referenced record does not exist or is still referenced.",
+          path: ["app_sp_orphan"],
+          extensions: { code: "FOREIGN_KEY_VIOLATION" },
+        },
+      ],
+    });
+    expect(await sql(`SELECT id FROM app.sp_child`)).toEqual([]);
+
+    const next = await gql<{ app_sp_log_add: boolean }>(`mutation { app_sp_log_add(p_id: 10) }`);
+
+    expect(next.errors ?? []).toEqual([]);
+    expect(next.data?.app_sp_log_add).toBe(true);
   });
 });

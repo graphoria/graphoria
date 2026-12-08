@@ -152,6 +152,32 @@ BEGIN
 END
 ;;
 
+-- Writes a row, then fails.
+CREATE PROCEDURE graphoria_app.sp_log_then_raise(IN p_id int)
+BEGIN
+  INSERT INTO graphoria_app.sp_log (id, note) VALUES (p_id, 'raise');
+  SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Order closed';
+END
+;;
+
+-- The same body, called outside a transaction (transaction: false).
+CREATE PROCEDURE graphoria_app.sp_log_then_raise_free(IN p_id int)
+BEGIN
+  INSERT INTO graphoria_app.sp_log (id, note) VALUES (p_id, 'raise');
+  SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Order closed';
+END
+;;
+
+-- Outlives the 300 ms timeout the tests configure for it. The second row tells
+-- a statement that was stopped from one that ran on.
+CREATE PROCEDURE graphoria_app.sp_log_then_sleep(IN p_id int)
+BEGIN
+  INSERT INTO graphoria_app.sp_log (id, note) VALUES (p_id, 'sleep');
+  DO SLEEP(5);
+  INSERT INTO graphoria_app.sp_log (id, note) VALUES (p_id + 1000, 'late');
+END
+;;
+
 -- ============================================================================
 -- graphoria_catalog — type coverage and hostile identifiers
 -- ============================================================================
