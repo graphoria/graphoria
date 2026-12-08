@@ -8,12 +8,11 @@ import type { ProcedureResolver } from "../../../types/db";
 import { BunSQLConnectionOptionsZod } from "../../../config/types/db";
 import { databasesConnections } from "../../../singletons/databases";
 import { orderProcedureArguments } from "../../core/procedure-arguments";
-import {
-  PROCEDURE_ERROR_MESSAGES,
-  ProcedureCallError,
-  toProcedureCallError,
-} from "../../core/procedureErrors";
+import { PROCEDURE_ERROR_MESSAGES, ProcedureCallError } from "../../core/procedureErrors";
+import { resolveProcedureDeadline, runProcedure } from "../../core/procedureTransaction";
+import { getProcedureTimeoutMs } from "../../../singletons/queryTimeout";
 import { toMySQLPlaceholders } from "./placeholders";
+import { openProcedureSession } from "./procedureSession";
 
 // Every pool bound comes from the schema, which is the only place they are
 // declared and documented. Repeating them here as `?? n` fallbacks let the
@@ -110,23 +109,33 @@ export const callStoredProcedure = async (
   sp: ProcedureResolver,
   variables: Record<string, unknown>,
 ): Promise<void> => {
-  try {
-    const verb = sp.type === "procedure" ? "CALL" : sp.type === "function" ? "SELECT" : null;
-    if (!verb) {
-      throw new ProcedureCallError("INTERNAL_ERROR", PROCEDURE_ERROR_MESSAGES.INTERNAL_ERROR, {
-        cause: new Error(`unsupported routine kind: ${sp.type}`),
-      });
-    }
-
-    const args = orderProcedureArguments(sp, variables);
-
-    await executeQuery(
-      `${verb} ${sp.dottedQuotedName}(${args.map((_, i) => `$${i + 1}`).join(", ")});`,
-      sp.db!,
-      args,
-      variables,
-    );
-  } catch (error) {
-    throw toProcedureCallError("mysql", error, false);
+  const verb = sp.type === "procedure" ? "CALL" : sp.type === "function" ? "SELECT" : null;
+  if (!verb) {
+    throw new ProcedureCallError("INTERNAL_ERROR", PROCEDURE_ERROR_MESSAGES.INTERNAL_ERROR, {
+      cause: new Error(`unsupported routine kind: ${sp.type}`),
+    });
   }
+
+  const args = orderProcedureArguments(sp, variables);
+
+  // Bun's MySQL adapter binds `?` positionally.
+  const bound = toMySQLPlaceholders(
+    `${verb} ${sp.dottedQuotedName}(${args.map((_, i) => `$${i + 1}`).join(", ")});`,
+    args,
+    variables,
+  );
+
+  await runProcedure({
+    dbType: "mysql",
+    transactional: sp.transactional,
+    // The pool sets no bound of its own on this engine.
+    deadlineMs: resolveProcedureDeadline(sp.timeoutMs, getProcedureTimeoutMs(), 0),
+    open: async (context) =>
+      openProcedureSession(
+        await getPoolSingleton(sp.db!),
+        { text: bound.query, params: bound.params },
+        { transactional: sp.transactional },
+        context,
+      ),
+  });
 };
