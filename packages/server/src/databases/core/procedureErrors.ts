@@ -175,8 +175,12 @@ const classifyMysql = (error: object): Classified | undefined => {
 const classifyMssqlEntry = (entry: unknown): Classified | undefined => {
   if (typeof entry !== "object" || entry === null) return undefined;
   const { name, code, number } = entry as { name?: unknown; code?: unknown; number?: unknown };
-  if (entry.constructor?.name === "TimeoutError") return fixed("DATABASE_UNAVAILABLE");
-  if (name === "RequestError" && typeof number === "number") {
+  const raisedAs = entry.constructor?.name;
+  if (raisedAs === "TimeoutError") return fixed("DATABASE_UNAVAILABLE");
+  // `mssql` names its RequestError. tedious names its own by its class alone,
+  // and that is the one `mssql` hands over for a commit the server refused.
+  const fromServer = name === "RequestError" || raisedAs === "RequestError";
+  if (fromServer && typeof number === "number") {
     if (number >= MSSQL_PROCEDURE_NUMBER) return procedureError(entry);
     const mapped = Object.hasOwn(MSSQL_NUMBER, number) ? MSSQL_NUMBER[number] : undefined;
     if (mapped) return fixed(mapped);

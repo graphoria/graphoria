@@ -7,7 +7,7 @@ import type { ConnectionPool, Request } from "mssql";
 
 import type { ProcedureRunContext } from "../../core/procedureTransaction";
 
-import { ProcedureCallError } from "../../core/procedureErrors";
+import { ProcedureCallError, serverErrorOf } from "../../core/procedureErrors";
 import { openProcedureSession } from "./procedureSession";
 
 const noDeadline: ProcedureRunContext = { signal: undefined, remaining: () => undefined };
@@ -403,8 +403,9 @@ describe("mssql openProcedureSession", () => {
     };
 
     it("rejects a commit the server rolled back with what the server answered", async () => {
-      const refused = Object.assign(new Error("serializable validation failure"), {
-        name: "RequestError",
+      // tedious names the error it raises by its class alone.
+      class RequestError extends Error {}
+      const refused = Object.assign(new RequestError("serializable validation failure"), {
         code: "EREQUEST",
         number: 41325,
         class: 16,
@@ -419,6 +420,7 @@ describe("mssql openProcedureSession", () => {
 
       expect(thrown).toEqual([]);
       expect(failure).toMatchObject({ code: "EREQUEST", originalError: refused });
+      expect(serverErrorOf("mssql", failure)).toBe(refused);
       expect(released).toEqual([connection]);
     });
   });

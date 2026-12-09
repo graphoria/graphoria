@@ -28,6 +28,16 @@ const mssql = (number: number, message = "driver text", precedingErrors: unknown
   });
 const mssqlCode = (name: string, code: string) =>
   Object.assign(new Error("driver text"), { name, code });
+// What tedious raises itself, and `mssql` hands over as it is under the error of
+// a commit: named by its class alone, with the server's severity in `class`.
+const tedious = (number: number, severity?: number) => {
+  class RequestError extends Error {}
+  return Object.assign(
+    new RequestError("driver text"),
+    { code: "EREQUEST", number },
+    severity === undefined ? {} : { class: severity },
+  );
+};
 
 const connectionNames = [
   "CONNECTION_CLOSED",
@@ -143,6 +153,15 @@ describe("classifyProcedureError", () => {
     expect(
       classifyProcedureError("mssql", mssql(547, "x", [mssql(266), mssql(2601)]), false).code,
     ).toBe("UNIQUE_VIOLATION");
+  });
+
+  it("reads the error tedious raises itself, which mssql hands over for a refused commit", () => {
+    expect(tedious(1205, 13).name).toBe("Error");
+    expect(classifyProcedureError("mssql", tedious(1205, 13), false).code).toBe("CONFLICT");
+    expect(classifyProcedureError("mssql", tedious(547, 16), false).code).toBe(
+      "FOREIGN_KEY_VIOLATION",
+    );
+    expect(classifyProcedureError("mssql", tedious(3930, 16), false).code).toBe("INTERNAL_ERROR");
   });
 
   it("answers app text for PROCEDURE_ERROR only", () => {
@@ -283,20 +302,17 @@ describe("serverErrorOf", () => {
 
   const wrapped = (originalError: unknown) =>
     Object.assign(new Error("x"), { name: "TransactionError", code: "EREQUEST", originalError });
-  // tedious keeps the severity the server gave an error in `class`.
-  const answered = (number: number, severity: number) =>
-    Object.assign(mssql(number), { class: severity });
 
   it("reads the server's error out of the one mssql wraps it in", () => {
-    const original = answered(41325, 16);
+    const original = tedious(41325, 16);
     expect(serverErrorOf("mssql", wrapped(original))).toBe(original);
   });
 
   it("finds no refusal in an answer that ends the session: the commit may have gone through", () => {
     expect(serverErrorOf("pg", pg("57P01", "driver text", "FATAL"))).toBeUndefined();
     expect(serverErrorOf("pg", pg("XX000", "driver text", "PANIC"))).toBeUndefined();
-    expect(serverErrorOf("mssql", wrapped(answered(596, 21)))).toBeUndefined();
-    expect(serverErrorOf("mssql", wrapped(answered(3930, 20)))).toBeUndefined();
+    expect(serverErrorOf("mssql", wrapped(tedious(596, 21)))).toBeUndefined();
+    expect(serverErrorOf("mssql", wrapped(tedious(3930, 20)))).toBeUndefined();
   });
 
   it("finds none in an interrupt the session survives", () => {
@@ -311,7 +327,7 @@ describe("serverErrorOf", () => {
       errno: "23503",
     });
     expect(serverErrorOf("pg", unrated)).toBeUndefined();
-    expect(serverErrorOf("mssql", wrapped(mssql(3930)))).toBeUndefined();
+    expect(serverErrorOf("mssql", wrapped(tedious(3930)))).toBeUndefined();
   });
 
   it("finds no server answer in a lost connection or a client timeout", () => {
