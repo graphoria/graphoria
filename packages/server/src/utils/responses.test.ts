@@ -11,6 +11,7 @@ import {
   S409,
   S429,
   S500,
+  S504,
 } from "./responses";
 
 describe("ClientResponse", () => {
@@ -42,6 +43,7 @@ describe("status helpers", () => {
     ["S404", S404, 404],
     ["S409", S409, 409],
     ["S500", S500, 500],
+    ["S504", S504, 504],
   ];
 
   for (const [name, Cls, status] of cases) {

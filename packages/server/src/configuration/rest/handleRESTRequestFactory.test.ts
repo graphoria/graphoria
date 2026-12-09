@@ -1,9 +1,10 @@
-import { beforeAll, describe, expect, it } from "bun:test";
+import { beforeAll, describe, expect, it, mock } from "bun:test";
 import { buildSchema } from "graphql";
 import { z } from "zod";
 
 import type { BunRequest } from "bun";
 
+import { PROCEDURE_HTTP_STATUS, unsafeProcedureError } from "../../databases/core/procedureErrors";
 import { claimsDigestOf } from "../../utils/sessionVariables";
 
 // `singletons/env` parses process.env at module load. Ensure required vars exist
@@ -978,6 +979,98 @@ describe("handleRESTRequestFactory afterRequest (query operations)", () => {
 
     await Bun.sleep(0);
     expect(await first.keys()).toHaveLength(1);
+  });
+});
+
+describe("handleRESTRequestFactory stored procedure errors", () => {
+  const failed = (code: string) => ({
+    data: { run_job: false },
+    errors: [{ message: "Stored procedure failed", path: ["run_job"], extensions: { code } }],
+  });
+  const UNSAFE = { errors: [{ message: "Stored procedure transaction could not be completed" }] };
+  const call = (
+    operation: Parameters<typeof stubEntities>[1],
+    operatorQuery: () => Promise<unknown>,
+  ) =>
+    handleRESTRequestFactory(stubEntities("op", operation), {
+      ...stubGql(),
+      operatorQuery,
+    } as never).handler(new URL("http://x/test"), "/test", "GET", fakeReq());
+
+  it.each(Object.entries(PROCEDURE_HTTP_STATUS))(
+    "answers %s as %i, with the errors",
+    async (code, status) => {
+      const afterRequest = mock(() => "replaced");
+      const res = await call({ query: "query { ping }", hooks: { afterRequest } }, async () =>
+        failed(code),
+      );
+      expect(res.status).toBe(status);
+      expect(await res.json()).toEqual(failed(code));
+      expect(afterRequest).not.toHaveBeenCalled();
+    },
+  );
+
+  it("answers 500 for an unsafe state, from a query and from a handler", async () => {
+    const lost = () => {
+      throw unsafeProcedureError(new Error("lost"));
+    };
+    for (const res of [
+      await call({ query: "query { ping }" }, async () => lost()),
+      await call({ handler: lost }, async () => ({ data: null })),
+    ]) {
+      expect(res.status).toBe(500);
+      expect(await res.json()).toEqual(UNSAFE);
+    }
+  });
+
+  it("keeps a handler's other throws at 401, and lets a query's other throws out", async () => {
+    const res = await call(
+      {
+        handler: () => {
+          throw new Error("nope");
+        },
+      },
+      async () => ({ data: null }),
+    );
+    expect(res.status).toBe(401);
+    expect(await res.json()).toEqual({ errors: ["nope"] });
+    await expect(
+      call({ query: "query { ping }" }, async () => {
+        throw new Error("boom");
+      }),
+    ).rejects.toThrow("boom");
+  });
+
+  it("answers 500 for an unsafe state met by init", async () => {
+    const res = await call(
+      {
+        query: "query { ping }",
+        hooks: {
+          init: () => {
+            throw unsafeProcedureError(new Error("lost"));
+          },
+        },
+      },
+      async () => ({ data: null }),
+    );
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual(UNSAFE);
+  });
+
+  it("lets init's other throws out", async () => {
+    await expect(
+      call(
+        {
+          query: "query { ping }",
+          hooks: {
+            init: () => {
+              throw new Error("boom");
+            },
+          },
+        },
+        async () => ({ data: null }),
+      ),
+    ).rejects.toThrow("boom");
   });
 });
 

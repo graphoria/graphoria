@@ -15,6 +15,11 @@ import type { SessionContext } from "../../utils/sessionVariables";
 import type { HandleGraphQLRequest } from "../gql/handleGraphQLRequestFactory";
 
 import { checkUserCredentials } from "../../databases";
+import {
+  PROCEDURE_HTTP_STATUS,
+  ProcedureCallError,
+  UNSAFE_PROCEDURE_MESSAGE,
+} from "../../databases/core/procedureErrors";
 import { proxyRemoteRESTRequest } from "../../remoteREST/proxy";
 import { actorFromSession, audit } from "../../logging/audit";
 import { getTokenService } from "../../singletons/authentication";
@@ -22,7 +27,18 @@ import { getCache } from "../../singletons/cache";
 import type { CacheStore } from "../../singletons/cache";
 import { databasesConnections, repositoryMap } from "../../singletons/databases";
 import { queueManager } from "../../singletons/queues";
-import { S200, S200Serialized, S304, S401, S404 } from "../../utils/responses";
+import {
+  S200,
+  S200Serialized,
+  S304,
+  S400,
+  S401,
+  S404,
+  S409,
+  S500,
+  S503,
+  S504,
+} from "../../utils/responses";
 import { claimsDigestOf } from "../../utils/sessionVariables";
 import { buildApiRoutes } from "../rest";
 import { parseStringParams } from "./parseStringParams";
@@ -37,6 +53,14 @@ type RemoteRouteEntry = {
 
 // The ETag of a serialized body, derived from the exact stored text.
 const etagFor = (text: string): string => `"${Bun.hash(text).toString(36)}"`;
+
+const PROCEDURE_FAILURE_RESPONSES = { 400: S400, 409: S409, 500: S500, 503: S503, 504: S504 };
+
+// A commit whose outcome is unknown: nothing of the operation's answer can be trusted.
+const unsafeProcedureAnswer = (error: unknown) =>
+  error instanceof ProcedureCallError && error.unsafe
+    ? new S500({ errors: [{ message: UNSAFE_PROCEDURE_MESSAGE }] })
+    : undefined;
 
 /** The request behind a handler's call, on whichever surface. */
 export type CallerContext = { session: SessionContext | undefined; req: BunRequest | undefined };
@@ -229,7 +253,13 @@ export const handleRESTRequestFactory = (
       if (route.hasError) return new S401({ error: "You are not authorized" });
 
       if (routesInitDataPromises[route.routeKey] === undefined) {
-        routesInitDataPromises[route.routeKey] = await route.hooks?.init?.(handlerOptions());
+        try {
+          routesInitDataPromises[route.routeKey] = await route.hooks?.init?.(handlerOptions());
+        } catch (error: unknown) {
+          const unsafe = unsafeProcedureAnswer(error);
+          if (unsafe) return unsafe;
+          throw error;
+        }
       }
 
       // Validate and parse each REST parameter source with Zod. A source is
@@ -425,6 +455,9 @@ export const handleRESTRequestFactory = (
             ? new S200()
             : new S200Serialized(JSON.stringify(finalResult));
         } catch (error: unknown) {
+          const unsafe = unsafeProcedureAnswer(error);
+          if (unsafe) return unsafe;
+
           const message = error instanceof Error ? error.message : String(error);
           return new S401({ errors: [message] });
         }
@@ -522,11 +555,24 @@ export const handleRESTRequestFactory = (
         }
       } else if (queryAnalysis) {
         // No caching for this route, execute normally
-        return new S200(
-          await applyAfterRequest(
-            await gql.operatorQuery(queryAnalysis, variables, req, session, route.timeout),
-          ),
-        );
+        let result: Awaited<ReturnType<typeof gql.handler>>;
+        try {
+          result = await gql.operatorQuery(queryAnalysis, variables, req, session, route.timeout);
+        } catch (error: unknown) {
+          const unsafe = unsafeProcedureAnswer(error);
+          if (unsafe) return unsafe;
+          throw error;
+        }
+
+        // A stored procedure failed: the answer as it is, with its code's status, and no afterRequest.
+        const failure = result.errors?.[0];
+        if (failure) {
+          return new PROCEDURE_FAILURE_RESPONSES[PROCEDURE_HTTP_STATUS[failure.extensions.code]](
+            result,
+          );
+        }
+
+        return new S200(await applyAfterRequest(result));
       }
 
       // Fallback - should not reach here if endpoint is properly configured

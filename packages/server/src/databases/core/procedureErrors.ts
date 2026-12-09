@@ -29,6 +29,20 @@ export const PROCEDURE_ERROR_MESSAGES: Record<ProcedureErrorCode, string> = {
   INTERNAL_ERROR: "Stored procedure failed",
 };
 
+// The HTTP status a REST operation answers for a code, and the one tRPC's code carries.
+export const PROCEDURE_HTTP_STATUS: Record<ProcedureErrorCode, 400 | 409 | 500 | 503 | 504> = {
+  UNIQUE_VIOLATION: 409,
+  FOREIGN_KEY_VIOLATION: 400,
+  NOT_NULL_VIOLATION: 400,
+  CHECK_VIOLATION: 400,
+  INVALID_INPUT: 400,
+  CONFLICT: 409,
+  TIMEOUT: 504,
+  PROCEDURE_ERROR: 400,
+  DATABASE_UNAVAILABLE: 503,
+  INTERNAL_ERROR: 500,
+};
+
 export const UNSAFE_PROCEDURE_MESSAGE = "Stored procedure transaction could not be completed";
 
 export class ProcedureCallError extends Error {
