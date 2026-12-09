@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, describe, expect, it } from "bun:test";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
 
 import type { Database } from "../../../types/configuration";
 
@@ -15,11 +15,13 @@ let poolOptions: (
 let callStoredProcedure: typeof import("./connection").callStoredProcedure;
 let databasesConnections: typeof import("../../../singletons/databases").databasesConnections;
 let ProcedureCallError: typeof import("../../core/procedureErrors").ProcedureCallError;
+let timeouts: typeof import("../../../singletons/queryTimeout");
 
 beforeAll(async () => {
   ({ poolOptions, callStoredProcedure } = await import("./connection"));
   ({ ProcedureCallError } = await import("../../core/procedureErrors"));
   ({ databasesConnections } = await import("../../../singletons/databases"));
+  timeouts = await import("../../../singletons/queryTimeout");
 });
 
 const db = (connectionOptions?: unknown): Database =>
@@ -68,19 +70,39 @@ describe("postgresql poolOptions statement_timeout", () => {
   });
 });
 
-type RecordedQuery = { query: string; params: unknown[] };
+type RecordedQuery = { query: string; params: unknown[] | undefined };
 
-const fakePool = (recorded: RecordedQuery[]) => ({
-  unsafe: async (query: string, params: unknown[]) => {
-    recorded.push({ query, params });
-    return [];
-  },
+// `recorded` takes every statement the reserved connection is sent, `ends`
+// every `release` or `close`. A statement listed in `answers` settles as its
+// entry does; any other resolves.
+const fakePool = (
+  recorded: RecordedQuery[],
+  answers: Record<string, () => Promise<unknown>> = {},
+  ends: string[] = [],
+) => ({
+  reserve: async () => ({
+    unsafe: (query: string, params?: unknown[]) => {
+      recorded.push({ query, params });
+      return (answers[query] ?? (async () => []))();
+    },
+    release: async () => {
+      ends.push("release");
+    },
+    close: async () => {
+      ends.push("close");
+    },
+  }),
 });
+
+/** The routine's own statements, without the transaction's around them. */
+const calls = (recorded: RecordedQuery[]) =>
+  recorded.filter(({ query }) => /^(SELECT \* FROM|CALL) /.test(query));
 
 const procedure = (type = "function", positions = [1, 2], dataTypes = ["text", "text"]) =>
   ({
     db: db(),
     type,
+    transactional: true,
     dottedQuotedName: '"public"."create_order"',
     parameters: ["customer", "total"].map((name, i) => ({
       name,
@@ -92,10 +114,30 @@ const procedure = (type = "function", positions = [1, 2], dataTypes = ["text", "
     })),
   }) as unknown as Parameters<typeof callStoredProcedure>[0];
 
-describe("postgresql callStoredProcedure", () => {
+// A booted server leaves both bounds set for the rest of the process.
+const pinTimeouts = () => {
+  let procedureTimeoutMs = 0;
+  let queryTimeoutMs = 0;
+
+  beforeEach(() => {
+    procedureTimeoutMs = timeouts.getProcedureTimeoutMs();
+    queryTimeoutMs = timeouts.getQueryTimeoutMs();
+    timeouts.setProcedureTimeoutMs(0);
+    timeouts.setQueryTimeoutMs(0);
+  });
+
   afterEach(() => {
+    timeouts.setProcedureTimeoutMs(procedureTimeoutMs);
+    timeouts.setQueryTimeoutMs(queryTimeoutMs);
     delete databasesConnections.default;
   });
+};
+
+const SELECT = 'SELECT * FROM "public"."create_order"($1, $2);';
+const CALL = 'CALL "public"."create_order"($1, $2);';
+
+describe("postgresql callStoredProcedure", () => {
+  pinTimeouts();
 
   // The placeholders are positional, so the list that numbers them has to be
   // the list that orders the values. The caller's argument object is neither:
@@ -108,9 +150,9 @@ describe("postgresql callStoredProcedure", () => {
 
     await callStoredProcedure(procedure(), { total: 42, customer: "acme" });
 
-    expect(recorded).toHaveLength(1);
-    expect(recorded[0]!.query).toBe('SELECT * FROM "public"."create_order"($1, $2);');
-    expect(recorded[0]!.params).toEqual(["acme", "42"]);
+    expect(calls(recorded)).toEqual([
+      { query: 'SELECT * FROM "public"."create_order"($1, $2);', params: ["acme", "42"] },
+    ]);
   });
   it("calls a function with SELECT and a procedure with CALL", async () => {
     const recorded: RecordedQuery[] = [];
@@ -121,7 +163,7 @@ describe("postgresql callStoredProcedure", () => {
     await callStoredProcedure(procedure("function"), { customer: "acme", total: 42 });
     await callStoredProcedure(procedure("procedure"), { customer: "acme", total: 42 });
 
-    expect(recorded.map((r) => r.query)).toEqual([
+    expect(calls(recorded).map((r) => r.query)).toEqual([
       'SELECT * FROM "public"."create_order"($1, $2);',
       'CALL "public"."create_order"($1, $2);',
     ]);
@@ -138,7 +180,7 @@ describe("postgresql callStoredProcedure", () => {
     await callStoredProcedure(procedure("procedure"), { total: 42 });
     await callStoredProcedure(procedure("procedure"), { customer: "acme" });
 
-    expect(recorded).toEqual([
+    expect(calls(recorded)).toEqual([
       { query: 'SELECT * FROM "public"."create_order"("total" => $1);', params: ["42"] },
       { query: 'CALL "public"."create_order"("total" => $1);', params: ["42"] },
       { query: 'CALL "public"."create_order"($1);', params: ["acme"] },
@@ -153,7 +195,7 @@ describe("postgresql callStoredProcedure", () => {
 
     await callStoredProcedure(procedure("procedure", [1, 3]), { customer: "acme", total: 42 });
 
-    expect(recorded).toEqual([
+    expect(calls(recorded)).toEqual([
       { query: 'CALL "public"."create_order"($1, "total" => $2);', params: ["acme", "42"] },
     ]);
   });
@@ -170,7 +212,7 @@ describe("postgresql callStoredProcedure", () => {
     await callStoredProcedure(sp, { total: 42, customer: "acme" });
     await callStoredProcedure(sp, { total: 42 });
 
-    expect(recorded).toEqual([
+    expect(calls(recorded)).toEqual([
       { query: 'SELECT * FROM "public"."create_order"($1, $2);', params: ["acme", "42"] },
       { query: 'SELECT * FROM "public"."create_order"("@total" => $1);', params: ["42"] },
     ]);
@@ -187,7 +229,7 @@ describe("postgresql callStoredProcedure", () => {
     await callStoredProcedure(sp, { customer: '{"id":1}', total: "[2]" });
     await callStoredProcedure(sp, { total: "[2]" });
 
-    expect(recorded).toEqual([
+    expect(calls(recorded)).toEqual([
       {
         query: 'CALL "public"."create_order"($1::text::json, $2::text::jsonb);',
         params: ['{"id":1}', "[2]"],
@@ -219,19 +261,167 @@ describe("postgresql callStoredProcedure", () => {
   });
 
   it("rejects a failed call with its mapped code", async () => {
-    databasesConnections.default = {
-      unsafe: async () => {
+    databasesConnections.default = fakePool([], {
+      [SELECT]: async () => {
         throw Object.assign(new Error("dup"), {
           code: "ERR_POSTGRES_SERVER_ERROR",
           errno: "23505",
         });
       },
-    } as unknown as (typeof databasesConnections)[string];
+    }) as unknown as (typeof databasesConnections)[string];
 
     const failure = await callStoredProcedure(procedure(), { customer: "acme", total: 42 }).catch(
       (e) => e,
     );
     expect(failure).toBeInstanceOf(ProcedureCallError);
     expect(failure.code).toBe("UNIQUE_VIOLATION");
+  });
+});
+
+const boundOf = (statement: string) => Number(statement.slice(statement.lastIndexOf(" ") + 1));
+
+// The bound is the time left when the step starts, so a little under the deadline.
+const expectBound = (statement: string, prefix: string, deadlineMs: number) => {
+  expect(statement).toStartWith(`${prefix} = `);
+  expect(boundOf(statement)).toBeGreaterThan(deadlineMs - 500);
+  expect(boundOf(statement)).toBeLessThanOrEqual(deadlineMs);
+};
+
+describe("postgresql callStoredProcedure transaction", () => {
+  pinTimeouts();
+
+  const ARGUMENTS = { customer: "acme", total: 42 };
+
+  const connect = (answers: Record<string, () => Promise<unknown>> = {}) => {
+    const recorded: RecordedQuery[] = [];
+    const ends: string[] = [];
+    databasesConnections.default = fakePool(
+      recorded,
+      answers,
+      ends,
+    ) as unknown as (typeof databasesConnections)[string];
+
+    return { recorded, ends, texts: () => recorded.map((r) => r.query) };
+  };
+
+  it("commits a call that succeeds and gives the connection back", async () => {
+    const { recorded, ends } = connect();
+
+    await callStoredProcedure(procedure("procedure"), ARGUMENTS);
+
+    expect(recorded).toEqual([
+      { query: "BEGIN", params: undefined },
+      { query: CALL, params: ["acme", "42"] },
+      { query: "COMMIT", params: undefined },
+    ]);
+    expect(ends).toEqual(["release"]);
+  });
+
+  it("bounds the call by PROCEDURE_TIMEOUT_MS", async () => {
+    const { recorded, texts } = connect();
+    timeouts.setProcedureTimeoutMs(5000);
+
+    await callStoredProcedure(procedure("procedure"), ARGUMENTS);
+
+    expect(texts()).toEqual(["BEGIN", expect.any(String), CALL, "COMMIT"]);
+    expectBound(texts()[1]!, "SET LOCAL statement_timeout", 5000);
+    expect(recorded[2]!.params).toEqual(["acme", "42"]);
+  });
+
+  it("takes the pool's statement timeout when it is the shorter bound", async () => {
+    const { texts } = connect();
+    timeouts.setProcedureTimeoutMs(5000);
+    timeouts.setQueryTimeoutMs(2000);
+
+    await callStoredProcedure(procedure("procedure"), ARGUMENTS);
+
+    expectBound(texts()[1]!, "SET LOCAL statement_timeout", 2000);
+  });
+
+  it("lets the procedure's own timeout replace both bounds", async () => {
+    const { texts } = connect();
+    timeouts.setProcedureTimeoutMs(5000);
+    timeouts.setQueryTimeoutMs(2000);
+
+    await callStoredProcedure({ ...procedure("procedure"), timeoutMs: 60_000 }, ARGUMENTS);
+
+    expectBound(texts()[1]!, "SET LOCAL statement_timeout", 60_000);
+  });
+
+  it("opens no transaction for a procedure marked transaction: false", async () => {
+    const { texts, ends } = connect();
+    timeouts.setProcedureTimeoutMs(5000);
+
+    await callStoredProcedure({ ...procedure("procedure"), transactional: false }, ARGUMENTS);
+
+    expect(texts()).toEqual([expect.any(String), CALL, "RESET statement_timeout"]);
+    expectBound(texts()[0]!, "SET statement_timeout", 5000);
+    expect(ends).toEqual(["release"]);
+  });
+
+  it("rolls back a call that fails and gives the connection back", async () => {
+    const { texts, ends } = connect({
+      [CALL]: async () => {
+        throw Object.assign(new Error("dup"), { errno: "23505" });
+      },
+    });
+
+    const failure = await callStoredProcedure(procedure("procedure"), ARGUMENTS).catch((e) => e);
+
+    expect(failure.code).toBe("UNIQUE_VIOLATION");
+    expect(texts()).toEqual(["BEGIN", CALL, "ROLLBACK"]);
+    expect(ends).toEqual(["release"]);
+  });
+
+  // Nothing was committed, so the outcome is known. The connection is closed
+  // all the same: its transaction is not known to be over.
+  it("answers the mapped code when the server refuses the commit", async () => {
+    const { ends } = connect({
+      COMMIT: async () => {
+        throw Object.assign(new Error("violates foreign key constraint"), {
+          code: "ERR_POSTGRES_SERVER_ERROR",
+          errno: "23503",
+          severity: "ERROR",
+        });
+      },
+    });
+
+    const failure = await callStoredProcedure(procedure("procedure"), ARGUMENTS).catch((e) => e);
+
+    expect(failure).toBeInstanceOf(ProcedureCallError);
+    expect(failure.code).toBe("FOREIGN_KEY_VIOLATION");
+    expect(failure.unsafe).toBe(false);
+    expect(ends).toEqual(["close"]);
+  });
+
+  it("reports an unsafe state when the commit gets no answer from the server", async () => {
+    const { ends } = connect({
+      COMMIT: async () => {
+        throw Object.assign(new Error("Connection closed"), {
+          code: "ERR_POSTGRES_CONNECTION_CLOSED",
+        });
+      },
+    });
+
+    const failure = await callStoredProcedure(procedure("procedure"), ARGUMENTS).catch((e) => e);
+
+    expect(failure).toBeInstanceOf(ProcedureCallError);
+    expect(failure.unsafe).toBe(true);
+    expect(ends).toEqual(["close"]);
+  });
+
+  it("answers DATABASE_UNAVAILABLE when no connection can be reserved", async () => {
+    databasesConnections.default = {
+      reserve: async () => {
+        throw Object.assign(new Error("Connection closed"), {
+          code: "ERR_POSTGRES_CONNECTION_CLOSED",
+        });
+      },
+    } as unknown as (typeof databasesConnections)[string];
+
+    const failure = await callStoredProcedure(procedure("procedure"), ARGUMENTS).catch((e) => e);
+
+    expect(failure).toBeInstanceOf(ProcedureCallError);
+    expect(failure.code).toBe("DATABASE_UNAVAILABLE");
   });
 });

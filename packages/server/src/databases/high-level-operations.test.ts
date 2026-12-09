@@ -646,6 +646,54 @@ describe("getDatabasesStructure", () => {
     });
   });
 
+  it("reports every introspected procedure with its settings key, and gives each procedure its database's settings", async () => {
+    const withSettings = {
+      name: "main",
+      type: "pg",
+      fieldNaming: "{schema}_{name}",
+      schema: {
+        excludedTables: [],
+        database: {},
+        storedProcedures: { app_rebuild_stats: { transaction: false, timeout: 60_000 } },
+      },
+    } as unknown as Database;
+    const procedure = (name: string) => ({
+      schema: "app",
+      name,
+      dottedName: `app.${name}`,
+      parameters: [],
+    });
+
+    const result = await getDatabasesStructure(
+      [withSettings, { ...withSettings, name: "bare", schema: undefined }],
+      undefined,
+      (async () => ({
+        tables: [],
+        storedProcedures: [procedure("rebuild_stats"), procedure("place_order")],
+      })) as unknown as Parameters<typeof getDatabasesStructure>[2],
+    );
+
+    const reported = [
+      { key: "app_rebuild_stats", dottedName: "app.rebuild_stats" },
+      { key: "app_place_order", dottedName: "app.place_order" },
+    ];
+
+    expect(result.storedProceduresByDatabase).toEqual({ main: reported, bare: reported });
+    expect(
+      result.storedProcedures.map((sp) => [
+        sp.db.name,
+        sp.dottedName,
+        sp.transactional,
+        sp.timeoutMs,
+      ]),
+    ).toEqual([
+      ["main", "app.rebuild_stats", false, 60_000],
+      ["main", "app.place_order", true, undefined],
+      ["bare", "app.rebuild_stats", true, undefined],
+      ["bare", "app.place_order", true, undefined],
+    ]);
+  });
+
   describe("schema overrides", () => {
     // Fills the four keys getDatabasesStructure reads off each table override so
     // tests only spell out the one they exercise.

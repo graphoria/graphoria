@@ -16,13 +16,13 @@ change with it.
 
 ## At a glance
 
-| Limit             | Variable                                      | Default        | Ships   | Override                                                      |
-| ----------------- | --------------------------------------------- | -------------- | ------- | ------------------------------------------------------------- |
-| Query depth       | `MAX_QUERY_DEPTH`                             | `8`            | **on**  | `AI_MCP_MAX_QUERY_DEPTH` for MCP; `0` disables                |
-| Page size         | `DEFAULT_PAGE_SIZE` / `MAX_PAGE_SIZE`         | `100` / `1000` | **on**  | per-field `limit` / `offset`; `0` on either opts out          |
-| Statement timeout | `QUERY_TIMEOUT_MS`                            | `10000`        | **on**  | per-operation `timeout`; MSSQL `requestTimeout`; `0` disables |
-| Request rate      | `RATE_LIMIT_MAX` / `RATE_LIMIT_ANONYMOUS_MAX` | `0`            | **off** | per-role `rateLimit`; `RATE_LIMIT_WINDOW_MS` moves the window |
-| Query cost        | `MAX_QUERY_COST`                              | `0`            | **off** | none — one global budget                                      |
+| Limit             | Variable                                      | Default          | Ships   | Override                                                                               |
+| ----------------- | --------------------------------------------- | ---------------- | ------- | -------------------------------------------------------------------------------------- |
+| Query depth       | `MAX_QUERY_DEPTH`                             | `8`              | **on**  | `AI_MCP_MAX_QUERY_DEPTH` for MCP; `0` disables                                         |
+| Page size         | `DEFAULT_PAGE_SIZE` / `MAX_PAGE_SIZE`         | `100` / `1000`   | **on**  | per-field `limit` / `offset`; `0` on either opts out                                   |
+| Statement timeout | `QUERY_TIMEOUT_MS` / `PROCEDURE_TIMEOUT_MS`   | `10000` / `5000` | **on**  | per-operation `timeout`; per-procedure `timeout`; MSSQL `requestTimeout`; `0` disables |
+| Request rate      | `RATE_LIMIT_MAX` / `RATE_LIMIT_ANONYMOUS_MAX` | `0`              | **off** | per-role `rateLimit`; `RATE_LIMIT_WINDOW_MS` moves the window                          |
+| Query cost        | `MAX_QUERY_COST`                              | `0`              | **off** | none — one global budget                                                               |
 
 **Operator-authored queries are exempt from depth, page size and cost.** Operations, over REST, tRPC
 or GraphQL, cron jobs, the query function handed to operation hooks and a handler's
@@ -133,25 +133,39 @@ had taken.
 
 Each engine enforces it the only way it can:
 
-| Engine   | Mechanism                                                       | Covers                                                        |
-| -------- | --------------------------------------------------------------- | ------------------------------------------------------------- |
-| `pg`     | `statement_timeout`, set on every connection in the pool        | every statement, generated queries and auth and introspection |
-| `mssql`  | `requestTimeout` on the pool, an attention packet when it fires | every request                                                 |
-| `mysql`  | a `MAX_EXECUTION_TIME` hint on the generated statement          | generated read queries only                                   |
-| `sqlite` | none: nothing can interrupt a running statement                 | nothing — see [SQLite](./CONFIGURATION.md#sqlite)             |
+| Engine   | Mechanism                                                       | Covers                                                                      |
+| -------- | --------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `pg`     | `statement_timeout`, set on every connection in the pool        | every statement, generated queries and auth and introspection               |
+| `mssql`  | `requestTimeout` on the pool, an attention packet when it fires | every request                                                               |
+| `mysql`  | a `MAX_EXECUTION_TIME` hint on the generated statement          | generated read queries only; a stored procedure call has the deadline below |
+| `sqlite` | none: nothing can interrupt a running statement                 | nothing — see [SQLite](./CONFIGURATION.md#sqlite)                           |
 
 **MySQL is bounded only where the hint reaches.** Bun's MySQL adapter offers no hook to run a setting
-when a pooled connection opens, so there is no pool-level route on that engine, and auth logins,
-schema introspection and stored-procedure calls are not bounded there. They are on `pg` and `mssql`.
+when a pooled connection opens, so there is no pool-level route on that engine, and auth logins and
+schema introspection are not bounded there. They are on `pg` and `mssql`.
 Open gap; see [Security Model](./SECURITY_MODEL.md#mysql-bounds-fewer-statements-than-the-other-two-engines).
 
 **SQLite is not bounded at all**: bun:sqlite runs a statement on the event loop and cannot interrupt it. Boot warns. See [Configuration](./CONFIGURATION.md#sqlite).
 
-Two overrides, in precedence order:
+**A stored procedure call has a deadline of its own, on `pg`, `mssql` and `mysql` alike.**
+`PROCEDURE_TIMEOUT_MS` bounds one call, from the wait for a connection to the end of the procedure,
+in milliseconds, defaulting to `5000`. On `pg` and `mssql` the bound is the shorter of it and the
+engine's own row above. A call that passes it is stopped at the database, rolled back, and answers
+`TIMEOUT`; on `mysql` that takes a `KILL CONNECTION` from a second pooled connection.
+`PROCEDURE_TIMEOUT_MS=0` sets no deadline and logs a warning at boot: a call is then bounded by the
+table above, which on `mysql` means not at all. See
+[The deadline](./CONFIGURATION.md#the-deadline).
 
-1. **Per operation.** An operation's `timeout` beats everything else for that operation, in
-   milliseconds. See [Operations](./OPERATIONS.md#statement-timeout).
-2. **Per MSSQL pool.** `connectionOptions.requestTimeout` wins over `QUERY_TIMEOUT_MS` when you set
+Three overrides, in precedence order:
+
+1. **Per stored procedure.** A procedure's `timeout`, in `schema.storedProcedures`, replaces every
+   other bound for that procedure's calls, in milliseconds: `PROCEDURE_TIMEOUT_MS`,
+   `QUERY_TIMEOUT_MS` and the MSSQL pool's `requestTimeout`. It can be longer than they are. See
+   [DatabaseSchemaConfig](./CONFIGURATION.md#databaseschemaconfig).
+2. **Per operation.** An operation's `timeout` beats everything else for that operation, in
+   milliseconds. It does not reach a stored procedure call. See
+   [Operations](./OPERATIONS.md#statement-timeout).
+3. **Per MSSQL pool.** `connectionOptions.requestTimeout` wins over `QUERY_TIMEOUT_MS` when you set
    it explicitly — the env value only fills it in when the key is absent — so a pool deliberately
    raised for a slow report keeps its bound. Note the units differ: `requestTimeout` is in **seconds**,
    `QUERY_TIMEOUT_MS` in milliseconds.

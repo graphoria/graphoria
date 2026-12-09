@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test"
 
 import type { IntegrationContext, StartedServer } from "./harness";
 
+import { CONNECTIONS } from "./config";
 import { integrationEnabled, startServer } from "./harness";
 
 /**
@@ -512,5 +513,112 @@ describe.skipIf(!integrationEnabled)("query · mssql", () => {
       expect(response.errors ?? []).toEqual([]);
       expect(response.data?.app_sp_output).toBe(true);
     });
+  });
+});
+
+describe.skipIf(!integrationEnabled)("query · mssql · procedure transactions", () => {
+  let started: StartedServer;
+  let gqlRaw: IntegrationContext["gqlRaw"];
+  let sql: IntegrationContext["sql"];
+
+  beforeAll(async () => {
+    started = await startServer({
+      engine: ENGINE,
+      skipSeed: true,
+      config: {
+        databases: [
+          {
+            name: "default",
+            enabled: true,
+            type: ENGINE,
+            connection: { ...CONNECTIONS.mssql },
+            schema: {
+              storedProcedures: {
+                app_sp_log_then_raise_free: { transaction: false },
+                app_sp_log_then_sleep: { timeout: 300 },
+              },
+            },
+          },
+        ],
+      },
+    });
+    gqlRaw = started.context.gqlRaw;
+    sql = started.context.sql;
+  });
+
+  afterAll(async () => {
+    await started?.stop();
+  });
+
+  beforeEach(async () => {
+    await sql(`DELETE FROM app.sp_log`);
+  });
+
+  const raised = (field: string) => ({
+    data: { [field]: false },
+    errors: [
+      {
+        message: "Stored procedure failed: Order closed",
+        path: [field],
+        extensions: { code: "PROCEDURE_ERROR" },
+      },
+    ],
+  });
+
+  it("rolls back what a procedure wrote before it raised", async () => {
+    const response = await gqlRaw(`mutation { app_sp_log_then_raise(p_id: 7) }`);
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(raised("app_sp_log_then_raise"));
+    expect(await sql(`SELECT id FROM app.sp_log`)).toEqual([]);
+  });
+
+  it("keeps what a transaction: false procedure wrote before it raised", async () => {
+    const response = await gqlRaw(`mutation { app_sp_log_then_raise_free(p_id: 8) }`);
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(raised("app_sp_log_then_raise_free"));
+    expect(await sql(`SELECT id FROM app.sp_log`)).toEqual([{ id: 8 }]);
+  });
+
+  it("stops a procedure that outlives its timeout and rolls it back", async () => {
+    const sleeping = async () => {
+      const [row] = await sql<{ running: number }>(
+        `SELECT COUNT(*) AS running
+         FROM sys.dm_exec_requests AS r CROSS APPLY sys.dm_exec_sql_text(r.sql_handle) AS t
+         WHERE r.session_id <> @@SPID AND t.text LIKE '%sp_log_then_sleep%'`,
+      );
+
+      return Number(row?.running);
+    };
+
+    const before = performance.now();
+    let answered = false;
+    const answering = gqlRaw(`mutation { app_sp_log_then_sleep(p_id: 9) }`).finally(() => {
+      answered = true;
+    });
+
+    // Without this, a count of 0 afterwards would say nothing.
+    let seen = false;
+    while (!seen && !answered) seen = (await sleeping()) > 0;
+
+    const response = await answering;
+    const elapsed = performance.now() - before;
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      data: { app_sp_log_then_sleep: false },
+      errors: [
+        {
+          message: "Stored procedure failed: it took too long.",
+          path: ["app_sp_log_then_sleep"],
+          extensions: { code: "TIMEOUT" },
+        },
+      ],
+    });
+    expect(seen).toBe(true);
+    expect(elapsed).toBeLessThan(1000);
+    expect(await sleeping()).toBe(0);
+    expect(await sql(`SELECT id FROM app.sp_log`)).toEqual([]);
   });
 });

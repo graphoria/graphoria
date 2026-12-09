@@ -31,6 +31,7 @@ All secrets and runtime knobs are set via environment variables. Bun auto-loads 
 | `SHUTDOWN_HANDLE_SIGNALS`      | `boolean` | `true`                        | `createBunServer` drains and exits on SIGTERM / SIGINT, and exits 0 at once on one received during boot. `false` leaves the signals to your own code                                         |
 | `DB_CONNECT_RETRY_MS`          | `number`  | `60000`                       | How long boot keeps retrying a database it cannot connect to, in ms, before it exits 1. `0` tries once — see [Waiting for the database at boot](#waiting-for-the-database-at-boot)           |
 | `MAX_QUERY_COST`               | `number`  | `0`                           | Estimated cost ceiling for a caller's query. `0` is off — see [Bounding how much one query asks for](#bounding-how-much-one-query-asks-for)                                                  |
+| `PROCEDURE_TIMEOUT_MS`         | `number`  | `5000`                        | Deadline of one stored procedure call, in ms. `0` sets none — see [The deadline](#the-deadline)                                                                                              |
 | `METRICS_ENABLED`              | `boolean` | `false`                       | Mount the Prometheus endpoint — see [Metrics](./OBSERVABILITY.md#metrics)                                                                                                                    |
 | `METRICS_ENDPOINT`             | `string`  | `/metrics`                    | Path the exposition is served at, under `PREFIX`                                                                                                                                             |
 | `METRICS_SECRET`               | `string`  | —                             | Scoped credential for scraping, in the admin-secret header. Comma-separated for rotation                                                                                                     |
@@ -105,17 +106,18 @@ configuration points at is resolved against what exists, and any that resolve to
 nothing are reported together with their config path and the closest name that
 does exist.
 
-| Reference                                               | Resolved against                             |
-| ------------------------------------------------------- | -------------------------------------------- |
-| `auth.permissions.<role>.tables` keys                   | introspected tables and views                |
-| `…tables.<table>.columns`, `filter` keys, `orderBy`     | that table's columns, relations for nesting  |
-| `auth.permissions.<role>.storedProcedures`              | introspected stored procedures               |
-| `auth.permissions.<role>.queues`                        | `queues[].name`                              |
-| `…queues.<queue>.publishers` / `subscribers`            | that queue's publishers and subscribers      |
-| `auth.permissions.<role>.operations`                    | `operations` keys                            |
-| `auth.permissions.<role>.remoteSchemas` / `remoteREST`  | `remoteSchemas[].name` / `remoteREST[].name` |
-| `queues[].publishers` / `subscribers` `.topic`          | that queue's `topics` keys                   |
-| `databases[].schema.excludedTables` and `database` keys | that database's tables and views             |
+| Reference                                               | Resolved against                                    |
+| ------------------------------------------------------- | --------------------------------------------------- |
+| `auth.permissions.<role>.tables` keys                   | introspected tables and views                       |
+| `…tables.<table>.columns`, `filter` keys, `orderBy`     | that table's columns, relations for nesting         |
+| `auth.permissions.<role>.storedProcedures`              | introspected stored procedures                      |
+| `auth.permissions.<role>.queues`                        | `queues[].name`                                     |
+| `…queues.<queue>.publishers` / `subscribers`            | that queue's publishers and subscribers             |
+| `auth.permissions.<role>.operations`                    | `operations` keys                                   |
+| `auth.permissions.<role>.remoteSchemas` / `remoteREST`  | `remoteSchemas[].name` / `remoteREST[].name`        |
+| `queues[].publishers` / `subscribers` `.topic`          | that queue's `topics` keys                          |
+| `databases[].schema.excludedTables` and `database` keys | that database's tables and views                    |
+| `databases[].schema.storedProcedures` keys              | that database's stored procedures, as `schema_name` |
 
 ```
 Configuration references 2 names that do not exist:
@@ -279,7 +281,9 @@ Each engine enforces it the only way it can:
 | `mysql`  | a `MAX_EXECUTION_TIME` hint on the generated statement          | generated queries only — see below                            |
 | `sqlite` | none: nothing can interrupt a running statement                 | nothing — see [SQLite](#sqlite)                               |
 
-**MySQL is bounded only where the hint reaches.** Bun's MySQL adapter ignores per-connection runtime settings and offers no hook to run one when a pooled connection opens, so there is no pool-level route on that engine. Auth logins, schema introspection and stored-procedure calls do not go through query generation and are therefore **not** bounded on MySQL. They are on `pg` and `mssql`.
+**MySQL is bounded only where the hint reaches.** Bun's MySQL adapter ignores per-connection runtime settings and offers no hook to run one when a pooled connection opens, so there is no pool-level route on that engine. Auth logins and schema introspection do not go through query generation and are therefore **not** bounded on MySQL. They are on `pg` and `mssql`.
+
+A stored procedure call is bounded on every engine but SQLite, which has none, by a deadline of its own: `PROCEDURE_TIMEOUT_MS`, or the procedure's `timeout`. See [The deadline](#the-deadline).
 
 On MSSQL, `connectionOptions.requestTimeout` wins when you set it explicitly — `QUERY_TIMEOUT_MS` only fills the value in when the key is absent — so a pool deliberately raised for a slow report keeps its bound. Note that the two use different units: `requestTimeout` is in seconds, `QUERY_TIMEOUT_MS` in milliseconds.
 
@@ -355,6 +359,7 @@ Two ways out, in order of preference:
 type DatabaseSchemaConfig = {
   database?: Record<string, TableSchemaConfig>; // Key: "{schema}_{tableName}"
   excludedTables?: string[];
+  storedProcedures?: Record<string, StoredProcedureConfig>; // Key: "{schema}_{name}"
 };
 
 type TableSchemaConfig = {
@@ -363,11 +368,35 @@ type TableSchemaConfig = {
   description?: string; // Overrides the table description from the database
   columnDescriptions?: Record<string, string>; // Overrides column descriptions, keyed by column name
 };
+
+type StoredProcedureConfig = {
+  transaction?: boolean; // Default true: the call runs in a transaction of its own
+  timeout?: number; // Deadline of one call, in ms. Default: PROCEDURE_TIMEOUT_MS
+};
 ```
 
 `excludedTables` matches the table name in any case. `database` keys must match
 exactly, because two tables can differ only in case and an override has to pick
 one of them. Both are resolved at boot — see [Boot-time validation](#boot-time-validation).
+
+A `storedProcedures` key is `"<schema>_<name>"`, like a `database` key: the name of the
+procedure's GraphQL field under the default `fieldNaming`, whatever the database sets. It is
+matched in any case, and on PostgreSQL one key covers every overload of that name. The keys
+are resolved at boot too: one that matches no stored procedure of that database stops the
+server, and so do two keys that differ only in case, and a key that two procedures share, as
+`app.rebuild_stats` and `app_rebuild.stats` share `app_rebuild_stats`.
+
+```typescript
+schema: {
+  storedProcedures: {
+    app_rebuild_stats: { transaction: false, timeout: 60_000 },
+    app_place_order: { timeout: 2_000 },
+  },
+}
+```
+
+What the two settings do is under [Transactions](#transactions) and
+[The deadline](#the-deadline).
 
 #### Description overrides
 
@@ -609,18 +638,18 @@ $$;
 
 `path` is the field's alias, or its name when it has none. `extensions.code` is one of ten codes. The message is fixed for each code and never carries SQL, argument values, or schema, table, column or constraint names, except for the text a procedure raises itself, see below. The driver's own error goes to the [server log](./OBSERVABILITY.md#stored-procedure-failures).
 
-| Code                    | Message                                                                               | Answered when                                                                                                                                                                                                   |
-| ----------------------- | ------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `UNIQUE_VIOLATION`      | `Stored procedure failed: a record with this value already exists.`                   | A primary key or unique constraint refused a value.                                                                                                                                                             |
-| `FOREIGN_KEY_VIOLATION` | `Stored procedure failed: a referenced record does not exist or is still referenced.` | A foreign key refused a row, for a parent that is missing or a child that remains. SQL Server uses one error number (`547`) for foreign-key and check conflicts, and it is answered as `FOREIGN_KEY_VIOLATION`. |
-| `NOT_NULL_VIOLATION`    | `Stored procedure failed: a required value is missing.`                               | A `NULL` went into a column that does not take one.                                                                                                                                                             |
-| `CHECK_VIOLATION`       | `Stored procedure failed: a value violates a rule.`                                   | A check constraint refused a value (PostgreSQL and MySQL; on SQL Server see `FOREIGN_KEY_VIOLATION`).                                                                                                           |
-| `INVALID_INPUT`         | `Stored procedure failed: an argument has an invalid value.`                          | A value cannot be converted to its type, is out of range, or does not fit its column, or an argument the procedure needs was left out (MySQL and SQL Server; PostgreSQL answers `INTERNAL_ERROR`).              |
-| `CONFLICT`              | `Stored procedure failed: a concurrent change conflicted; retry.`                     | The database chose the call as a deadlock victim, or a serialization failure refused it. Calling again can succeed.                                                                                             |
-| `TIMEOUT`               | `Stored procedure failed: it took too long.`                                          | The call passed the [statement timeout](#bounding-how-long-a-statement-runs) (PostgreSQL and SQL Server), or waited too long for a lock (MySQL).                                                                |
-| `PROCEDURE_ERROR`       | `Stored procedure failed: <text>`                                                     | The procedure raised an error of its own, see below. `<text>` is that text, or `the procedure reported an error.` when none is left.                                                                            |
-| `DATABASE_UNAVAILABLE`  | `Stored procedure failed: the database is unavailable.`                               | The connection was refused, failed, timed out or closed, or a PostgreSQL server shut down during the call. On SQL Server, also when the pool had no free connection within `pool.acquireTimeout`.               |
-| `INTERNAL_ERROR`        | `Stored procedure failed`                                                             | Any other failure.                                                                                                                                                                                              |
+| Code                    | Message                                                                               | Answered when                                                                                                                                                                                                                             |
+| ----------------------- | ------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `UNIQUE_VIOLATION`      | `Stored procedure failed: a record with this value already exists.`                   | A primary key or unique constraint refused a value.                                                                                                                                                                                       |
+| `FOREIGN_KEY_VIOLATION` | `Stored procedure failed: a referenced record does not exist or is still referenced.` | A foreign key refused a row, for a parent that is missing or a child that remains. SQL Server uses one error number (`547`) for foreign-key and check conflicts, and it is answered as `FOREIGN_KEY_VIOLATION`.                           |
+| `NOT_NULL_VIOLATION`    | `Stored procedure failed: a required value is missing.`                               | A `NULL` went into a column that does not take one.                                                                                                                                                                                       |
+| `CHECK_VIOLATION`       | `Stored procedure failed: a value violates a rule.`                                   | A check constraint refused a value (PostgreSQL and MySQL; on SQL Server see `FOREIGN_KEY_VIOLATION`).                                                                                                                                     |
+| `INVALID_INPUT`         | `Stored procedure failed: an argument has an invalid value.`                          | A value cannot be converted to its type, is out of range, or does not fit its column, or an argument the procedure needs was left out (MySQL and SQL Server; PostgreSQL answers `INTERNAL_ERROR`).                                        |
+| `CONFLICT`              | `Stored procedure failed: a concurrent change conflicted; retry.`                     | The database chose the call as a deadlock victim, or refused it over a serialization failure (PostgreSQL), an update conflict under snapshot isolation or a conflict on a memory-optimized table (SQL Server). Calling again can succeed. |
+| `TIMEOUT`               | `Stored procedure failed: it took too long.`                                          | The call passed its [deadline](#the-deadline), the wait for a free connection included, or the engine's own statement timeout when it has no deadline. On MySQL, also when it waited too long for a lock.                                 |
+| `PROCEDURE_ERROR`       | `Stored procedure failed: <text>`                                                     | The procedure raised an error of its own, see below. `<text>` is that text, or `the procedure reported an error.` when none is left.                                                                                                      |
+| `DATABASE_UNAVAILABLE`  | `Stored procedure failed: the database is unavailable.`                               | The connection was refused, failed, timed out or closed, or a PostgreSQL server shut down during the call. Also any failure before the procedure's statement was sent: no connection could be had, or the transaction could not begin.    |
+| `INTERNAL_ERROR`        | `Stored procedure failed`                                                             | Any other failure.                                                                                                                                                                                                                        |
 
 #### The text a procedure raises
 
@@ -644,13 +673,85 @@ The procedure's author controls this text, and any role that may call the proced
 
 An error handler that forwards the engine's message sends it to the client too, with the names and values it holds. For a duplicate key, PostgreSQL's `RAISE EXCEPTION '%', SQLERRM` answers `duplicate key value violates unique constraint "users_email_key"`, and MySQL's `RESIGNAL SQLSTATE '45000'` answers `Duplicate entry 'alice@example.com' for key 'users.users_email_key'`. On SQL Server, `THROW 50000, @message, 1` and `RAISERROR(@message, 16, 1)` do the same when `@message` is `ERROR_MESSAGE()`. To pass an error on, re-raise it unchanged, with a bare `RAISE;`, `RESIGNAL;` or `THROW;`: it keeps its own code, and the client gets that code's fixed message.
 
-A SQL Server procedure that returns a non-zero value has failed too: the call answers `false` with `PROCEDURE_ERROR` and the generic text.
+A SQL Server procedure that returns a non-zero value has failed too: the call answers `false` with `PROCEDURE_ERROR` and the generic text, and what the procedure wrote is rolled back.
 
 #### A failed field stops the document
 
 A mutation document runs its root fields in order. Those after a failed one do not run and are left out of `data`; those before it stay done, and there is no entry for the fields that were skipped. A response therefore holds at most one entry. Given `mutation { first: app_archive_order(p_id: 2) second: app_archive_order(p_id: 42) third: app_archive_order(p_id: 1) }`, `data` is `{ "first": true, "second": false }`, `errors` has one entry with `path: ["second"]`, and `third` did not run. Order 2 stays archived.
 
 This holds for every mutation document, whoever sends it: a GraphQL client, an operation's `query` or a cron job.
+
+#### Transactions
+
+Each call runs in a transaction of its own. Graphoria takes one connection from the pool, begins a transaction, runs the procedure, and commits once it has succeeded. A call that fails is rolled back, so nothing it wrote stays: a procedure that raises after an `INSERT` leaves no row. The same holds for a constraint that refuses a value, a SQL Server procedure that returns a non-zero value, and a call that passes its [deadline](#the-deadline).
+
+Each field is its own transaction. In `mutation { first: app_archive_order(p_id: 2) second: app_archive_order(p_id: 42) }`, `first` is committed before `second` starts, and the failure of `second` does not undo it.
+
+The database can refuse the commit itself, as PostgreSQL does for a deferred foreign key that is still violated. Nothing was committed then, and the field answers `false` with that error's code, `FOREIGN_KEY_VIOLATION` here, like any other failure. SQL Server does the same when a memory-optimized table fails its validation at the commit, which answers `CONFLICT`.
+
+A commit that gets no answer is another matter. When the connection is lost after `COMMIT` was sent, or the database has not answered it after 5 seconds, Graphoria cannot tell whether the transaction was committed. Nor can it when the database answers the `COMMIT` with an error that ends the session or interrupts the statement, as for a killed session, a server that is shutting down or a cancelled statement: a database can report those after the commit has taken effect. The field then does not answer `false`: the whole request fails with HTTP 400 and no `data`, even when an earlier field of the document had been committed.
+
+```json
+{ "errors": [{ "message": "Stored procedure transaction could not be completed" }] }
+```
+
+The server logs that call at `error`, as `transaction outcome unknown`. Read the data before you call the procedure again.
+
+#### Without a transaction
+
+`transaction: false` runs the call as it is, with no transaction around it:
+
+```typescript
+schema: {
+  storedProcedures: {
+    app_rebuild_stats: { transaction: false },
+  },
+}
+```
+
+What such a procedure wrote before it failed stays, unless the procedure undoes it itself: `mutation { app_rebuild_stats }` can answer `false` and leave half of its rows behind. A SQL Server procedure that returns a non-zero value still answers `PROCEDURE_ERROR`, with nothing rolled back. On PostgreSQL a call is one statement, and a statement that fails undoes what it wrote, so only what the procedure committed itself stays there.
+
+Set it for a procedure that ends a transaction itself, or that runs a command its engine refuses inside one:
+
+| Engine     | The procedure runs                                                         | In the call's transaction                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| ---------- | -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| PostgreSQL | `COMMIT` or `ROLLBACK`                                                     | The call fails with `INTERNAL_ERROR`, and nothing it wrote stays. DDL needs no opt-out: it is transactional on PostgreSQL and is rolled back with the rest.                                                                                                                                                                                                                                                                                                                                                                         |
+| SQL Server | its own `ROLLBACK`, or a `COMMIT` without a `BEGIN TRANSACTION` of its own | The call fails with `INTERNAL_ERROR`, and writes can stay: after its `ROLLBACK`, what the procedure writes next, and with such a `COMMIT`, everything it wrote. The opt-out helps when the statement is guarded by `IF @@TRANCOUNT > 0`: unguarded, SQL Server refuses it outside a transaction as well. A balanced `BEGIN TRANSACTION … COMMIT` needs no opt-out. Neither does a `CATCH` block that rolls back and raises the error again (`IF @@TRANCOUNT > 0 ROLLBACK; THROW;`): the call answers that error, and nothing stays. |
+| SQL Server | a command that cannot run in a transaction, such as `BACKUP`               | The call fails with `INTERNAL_ERROR`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| MySQL      | DDL, `COMMIT`, `ROLLBACK` or `START TRANSACTION`                           | Nothing fails. A `ROLLBACK` undoes what came before it, and the other statements commit it. After DDL, `COMMIT` or `ROLLBACK`, each later statement is committed as it runs. A call that fails afterwards answers `false` and leaves rows behind, and Graphoria cannot detect it. The opt-out states how the procedure already behaves.                                                                                                                                                                                             |
+
+`VACUUM` and `CREATE INDEX CONCURRENTLY` cannot run from a PostgreSQL procedure at all, with or without the opt-out.
+
+#### The deadline
+
+Each call has one deadline. It covers the wait for a free connection, the start of the transaction and the procedure itself. A call that passes it is stopped and rolled back, and answers `TIMEOUT`.
+
+The deadline of a call is the first of these that applies:
+
+1. **The procedure's `timeout`**, in milliseconds. It replaces every other bound for that procedure's calls, `QUERY_TIMEOUT_MS` and the SQL Server pool's `requestTimeout` included, so it can be longer than they are.
+2. **None**, when `PROCEDURE_TIMEOUT_MS` is `0`, which logs a warning at boot. The call is then bounded like any other statement: by `QUERY_TIMEOUT_MS` on PostgreSQL, by the pool's `requestTimeout` on SQL Server, and by nothing on MySQL.
+3. **`PROCEDURE_TIMEOUT_MS`**, `5000` by default, or the engine's own statement bound when that one is shorter: `QUERY_TIMEOUT_MS` on PostgreSQL, the pool's `requestTimeout` on SQL Server. MySQL has no such bound, so its deadline is `PROCEDURE_TIMEOUT_MS`.
+
+A `timeout` and `PROCEDURE_TIMEOUT_MS` take `2147483647` at most, a little under 25 days: a larger value fails at boot.
+
+An operation's `timeout` does not apply to a stored procedure call.
+
+Each engine stops the call its own way:
+
+| Engine     | At the deadline                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| PostgreSQL | The transaction's `statement_timeout` is the time that was left when it began, and Graphoria cancels the statement as well. The transaction is rolled back.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| SQL Server | The request's own timeout is the time that was left when the procedure started. When it fires, an attention packet stops the procedure. The transaction is rolled back.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| MySQL      | Graphoria kills the call's connection from a second one (`KILL CONNECTION`), and the server rolls the transaction back. The second connection comes from the same pool, is waited for 1 second at most, and goes back right after the kill. When none is free within that second, or the kill fails, the call's connection is closed from the client instead: the answer is still `TIMEOUT`, but the procedure can run on until it next writes to the network, and the server rolls it back only then. The kill names the connection by the id its own server gave it, so both connections must reach the same MySQL server: behind an address that spreads connections over several servers, that id can be another session's on the server the kill lands on. |
+
+A procedure that is still running 5 seconds after its deadline is given up: its connection is closed, and the answer is `TIMEOUT`. A commit that has started is not interrupted by the deadline: a commit, like a rollback, has 5 seconds of its own.
+
+A `transaction: false` call is stopped the same way, and what it had written stays, as for any other failure of such a call. On SQL Server, one that is still waiting for a free connection at its deadline never runs, and answers `TIMEOUT` once it gets a connection, or 5 seconds after the deadline.
+
+#### What a call costs
+
+- **Statements.** A call in a transaction sends two or three statements besides the procedure: `BEGIN`, `SET LOCAL statement_timeout` (with a deadline) and `COMMIT` on PostgreSQL; `START TRANSACTION`, `SELECT CONNECTION_ID()` (with a deadline) and `COMMIT` on MySQL; a begin and a commit on SQL Server. Without a transaction, a call with a deadline sends `SET statement_timeout` and `RESET statement_timeout` on PostgreSQL, and `SELECT CONNECTION_ID()` on MySQL.
+- **A pooled connection.** A call holds one connection from the moment it gets it until it is over: for up to its deadline, plus up to 5 seconds for a commit, a rollback or a procedure that does not stop. A MySQL call that passes its deadline takes a second one for the kill. A pool holds 10 connections by default ([ConnectionOptions](#connectionoptions)), so ten slow calls on one database make every other statement there wait for a connection.
 
 ### Upgrading from 0.7
 
@@ -666,7 +767,19 @@ A PostgreSQL function called without one of its arguments now gets every value o
 
 A PostgreSQL function now gets a `json` or `jsonb` argument as the JSON its text holds. 0.7 passed the text as one JSON string, so a function sent `"{\"id\": 1}"` got a string, not an object. A call that sends plain text must now send JSON: `"\"hello\""`, not `"hello"`.
 
-A SQL Server procedure that returns a non-zero value, such as a row count, answered `false` in 0.7 and still does, now with a `PROCEDURE_ERROR` entry. A procedure that succeeded must return `0`.
+A SQL Server procedure that returns a non-zero value, such as a row count, answered `false` in 0.7 and still does, now with a `PROCEDURE_ERROR` entry, and what it wrote is now rolled back: 0.7 kept it. A procedure that succeeded must return `0`.
+
+Each call now runs in a transaction of its own. 0.7 ran the procedure with no transaction around it, so on MySQL and SQL Server each of its statements was committed as it ran. A call that fails now leaves nothing behind. A procedure that ends a transaction itself no longer behaves as it did, and needs `transaction: false` (see [Without a transaction](#without-a-transaction)):
+
+- PostgreSQL: a procedure that runs `COMMIT` or `ROLLBACK` now fails with `INTERNAL_ERROR`.
+- SQL Server: a procedure that ends the transaction it is called in, with `IF @@TRANCOUNT > 0 COMMIT` or the same `ROLLBACK`, or that runs a command such as `BACKUP`, now fails with `INTERNAL_ERROR`, and some of its writes can stay. A `CATCH` block that rolls back and then raises the error again needs no change: the call answers that error, and nothing stays.
+- MySQL: a procedure that runs DDL, `COMMIT`, `ROLLBACK` or `START TRANSACTION` does not fail, and is not atomic: that statement ends the call's transaction on the spot.
+
+Each call now has a deadline of 5 seconds, `PROCEDURE_TIMEOUT_MS`, or the engine's statement bound when that is shorter. 0.7 bounded a call by `QUERY_TIMEOUT_MS` on PostgreSQL (10 seconds by default) and by the pool's `requestTimeout` on SQL Server, and did not bound it on MySQL. A procedure that takes longer now answers `TIMEOUT` and is rolled back: give it a `timeout` of its own, or raise `PROCEDURE_TIMEOUT_MS`, where `0` sets no deadline (see [The deadline](#the-deadline)).
+
+A commit whose outcome is unknown now fails the whole request with HTTP 400, where 0.7 had no transaction to commit. A commit the database refuses is not that case: its field answers `false` with the error's code (see [Transactions](#transactions)).
+
+Graphoria now needs Bun 1.4.5 or newer.
 
 Failed calls are logged and counted differently, so check your alerts:
 

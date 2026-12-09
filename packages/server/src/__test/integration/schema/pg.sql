@@ -198,6 +198,61 @@ AS $$
 $$ LANGUAGE sql
 ;;
 
+-- Writes a row, then fails.
+CREATE PROCEDURE app.sp_log_then_raise(p_id integer)
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  INSERT INTO app.sp_log (id, note) VALUES (p_id, 'raise');
+  RAISE EXCEPTION 'Order closed';
+END;
+$$
+;;
+
+-- Called outside a transaction (transaction: false). A CALL is one statement,
+-- so the failure would still take the row with it: the procedure commits the
+-- row first, which only a call outside a transaction may do.
+CREATE PROCEDURE app.sp_log_then_raise_free(p_id integer)
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  INSERT INTO app.sp_log (id, note) VALUES (p_id, 'raise');
+  COMMIT;
+  RAISE EXCEPTION 'Order closed';
+END;
+$$
+;;
+
+-- Outlives the 300 ms timeout the tests configure for it.
+CREATE PROCEDURE app.sp_log_then_sleep(p_id integer)
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  INSERT INTO app.sp_log (id, note) VALUES (p_id, 'sleep');
+  PERFORM pg_sleep(5);
+END;
+$$
+;;
+
+CREATE TABLE app.sp_parent (
+  id integer PRIMARY KEY
+)
+;;
+
+-- The foreign key is checked at COMMIT, not when the row is written.
+CREATE TABLE app.sp_child (
+  id        integer PRIMARY KEY,
+  parent_id integer REFERENCES app.sp_parent (id) DEFERRABLE INITIALLY DEFERRED
+)
+;;
+
+-- Succeeds as a statement; the COMMIT after it is what the server refuses.
+CREATE PROCEDURE app.sp_orphan()
+AS $$
+  INSERT INTO app.sp_child (id, parent_id) VALUES (1, 999);
+$$ LANGUAGE sql
+;;
+
 -- ============================================================================
 -- catalog — type coverage and hostile identifiers
 -- ============================================================================

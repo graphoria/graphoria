@@ -111,7 +111,7 @@ export const analyzeConfiguration = async (configuration: Configuration, options
   const enabledDatabases = configuration.enabledDatabases;
 
   const [
-    { tables, storedProcedures, tableNamesByDatabase },
+    { tables, storedProcedures, tableNamesByDatabase, storedProceduresByDatabase },
     resolvedRemoteSchemas,
     resolvedRemoteREST,
   ] = await Promise.all([
@@ -124,6 +124,7 @@ export const analyzeConfiguration = async (configuration: Configuration, options
     tables,
     storedProcedures,
     tableNamesByDatabase,
+    storedProceduresByDatabase,
   });
 
   if (crossReferenceErrors.length) {

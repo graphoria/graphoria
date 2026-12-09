@@ -1,6 +1,8 @@
 import { isString } from "es-toolkit";
 import { ConnectionPool, Decimal, Int, NVarChar, Numeric, VarChar } from "mssql";
 
+import type { Request } from "mssql";
+
 import type { MSSQLConnectionOptions, ServerConnection } from "../../../config";
 import type { VariableDefinition } from "../../../analyzeQuery/types";
 import type { Database } from "../../../types/configuration";
@@ -8,12 +10,9 @@ import type { ProcedureResolver } from "../../../types/db";
 
 import { MSSQLConnectionOptionsZod } from "../../../config/types/db";
 import { databasesConnections } from "../../../singletons/databases";
-import { getQueryTimeoutMs } from "../../../singletons/queryTimeout";
-import {
-  PROCEDURE_ERROR_MESSAGES,
-  ProcedureCallError,
-  toProcedureCallError,
-} from "../../core/procedureErrors";
+import { getProcedureTimeoutMs, getQueryTimeoutMs } from "../../../singletons/queryTimeout";
+import { resolveProcedureDeadline, runProcedure } from "../../core/procedureTransaction";
+import { openProcedureSession } from "./procedureSession";
 
 // Every pool bound comes from the schema, which is the only place they are
 // declared and documented. Repeating them here as `?? n` fallbacks let the
@@ -164,47 +163,57 @@ export const executeQueryJSONFactory =
 export const executeQueryJSON = executeQueryJSONFactory();
 export const executeQueryJSONSingle = executeQueryJSONFactory(true);
 
+const bindProcedureInputs = (
+  request: Request,
+  sp: ProcedureResolver,
+  variables: Record<string, unknown>,
+) => {
+  for (const [key, value] of Object.entries(variables)) {
+    const paramFound = sp.parameters.find((p) => p.name === `@${key}`);
+
+    if (paramFound?.dataType === "varchar") {
+      request.input(key, VarChar(paramFound.maxLength), value);
+    } else if (paramFound?.dataType === "nvarchar") {
+      request.input(
+        key,
+        paramFound.maxLength > -1 ? NVarChar(paramFound.maxLength) : NVarChar(),
+        value,
+      );
+    } else if (paramFound?.dataType === "numeric") {
+      request.input(key, Numeric(paramFound.precision, paramFound.scale), value);
+    } else if (paramFound?.dataType === "decimal") {
+      request.input(key, Decimal(paramFound.precision, paramFound.scale), value);
+    } else if (paramFound?.dataType === "int") {
+      request.input(key, Int, value);
+    } else {
+      request.input(key, value);
+    }
+  }
+};
+
 export const callStoredProcedure = async (
   sp: ProcedureResolver,
   variables: Record<string, unknown> = {},
 ): Promise<void> => {
-  try {
-    const pool = await getPoolSingleton(sp.db!);
-
-    const request = pool!.request();
-
-    for (const [key, value] of Object.entries(variables)) {
-      const paramFound = sp.parameters.find((p) => p.name === `@${key}`);
-
-      if (paramFound?.dataType === "varchar") {
-        request.input(key, VarChar(paramFound.maxLength), value);
-      } else if (paramFound?.dataType === "nvarchar") {
-        request.input(
-          key,
-          paramFound.maxLength > -1 ? NVarChar(paramFound.maxLength) : NVarChar(),
-          value,
-        );
-      } else if (paramFound?.dataType === "numeric") {
-        request.input(key, Numeric(paramFound.precision, paramFound.scale), value);
-      } else if (paramFound?.dataType === "decimal") {
-        request.input(key, Decimal(paramFound.precision, paramFound.scale), value);
-      } else if (paramFound?.dataType === "int") {
-        request.input(key, Int, value);
-      } else {
-        request.input(key, value);
-      }
-    }
-
-    // Unquoted on purpose: tedious sends this as the TDS RPC procedure name,
-    // never as SQL text, so reserved words need no delimiting here.
-    const data = await request.execute(sp.dottedName);
-
-    if (data?.returnValue) {
-      throw new ProcedureCallError("PROCEDURE_ERROR", PROCEDURE_ERROR_MESSAGES.PROCEDURE_ERROR, {
-        cause: new Error(`return value ${data.returnValue}`),
-      });
-    }
-  } catch (error) {
-    throw toProcedureCallError("mssql", error, false);
-  }
+  await runProcedure({
+    dbType: "mssql",
+    transactional: sp.transactional,
+    deadlineMs: resolveProcedureDeadline(
+      sp.timeoutMs,
+      getProcedureTimeoutMs(),
+      poolRequestTimeoutMs(sp.db!),
+    ),
+    open: async (context) =>
+      openProcedureSession(
+        await getPoolSingleton(sp.db!),
+        {
+          // Unquoted on purpose: tedious sends this as the TDS RPC procedure name,
+          // never as SQL text, so reserved words need no delimiting here.
+          name: sp.dottedName,
+          bind: (request) => bindProcedureInputs(request, sp, variables),
+        },
+        { transactional: sp.transactional },
+        context,
+      ),
+  });
 };

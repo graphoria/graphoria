@@ -60,6 +60,8 @@ export const EnvZod = z
     DEFAULT_PAGE_SIZE: z.coerce.number().int().min(0).default(100),
     MAX_PAGE_SIZE: z.coerce.number().int().min(0).default(1000),
     QUERY_TIMEOUT_MS: z.coerce.number().int().min(0).default(10000),
+    // The longest delay a timer takes: one set for longer fires at once.
+    PROCEDURE_TIMEOUT_MS: z.coerce.number().int().min(0).max(2_147_483_647).default(5000),
     SLOW_QUERY_MS: z.coerce.number().int().min(0).default(1000),
     SHUTDOWN_TIMEOUT_MS: z.coerce.number().int().min(0).default(8000),
     SHUTDOWN_HANDLE_SIGNALS: z.stringbool().default(true),
@@ -126,6 +128,7 @@ export const EnvZod = z
     defaultPageSize: env.DEFAULT_PAGE_SIZE,
     maxPageSize: env.MAX_PAGE_SIZE,
     queryTimeoutMs: env.QUERY_TIMEOUT_MS,
+    procedureTimeoutMs: env.PROCEDURE_TIMEOUT_MS,
     dbConnectRetryMs: env.DB_CONNECT_RETRY_MS,
     slowQueryMs: env.SLOW_QUERY_MS,
     maxQueryCost: env.MAX_QUERY_COST,

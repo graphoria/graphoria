@@ -13,7 +13,7 @@ export const createMock =
   ({ tables, storedProcedures }: DatabaseStructure, queues: MessageQueue[] = []) => {
     const entities = mergeEntities({
       tables: tables.map((t) => buildTableResolver(tables, t, db)),
-      storedProcedures: storedProcedures.map((sp) => buildProcedureResolver(sp, db)),
+      storedProcedures: storedProcedures.map((sp) => buildProcedureResolver(sp, db, {})),
       queues,
       operations: {},
       remoteSchemas: [],

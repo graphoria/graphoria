@@ -3,6 +3,7 @@ import { describe, expect, it } from "bun:test";
 import type { Database } from "../../types/configuration";
 import type { StoredProcedure, Table, Tables } from "../../types/db";
 
+import { StoredProcedureZod } from "../../types/zod/db";
 import {
   buildProcedureResolver,
   buildRelationshipResolver,
@@ -182,26 +183,73 @@ describe("buildProcedureResolver", () => {
   } as any;
 
   it("computes internalName via genResolverName with sp entity type", () => {
-    const r = buildProcedureResolver(proc, db());
+    const r = buildProcedureResolver(proc, db(), {});
     expect(r.internalName).toBe("dbo_sp_get_users");
   });
 
   it("sets dottedName to schema.name", () => {
-    const r = buildProcedureResolver(proc, db());
+    const r = buildProcedureResolver(proc, db(), {});
     expect(r.dottedName).toBe("dbo.sp_get_users");
   });
 
   it("delimits dottedQuotedName for the procedure's own engine", () => {
     const order: StoredProcedure = { schema: "dbo", name: "order" } as never;
 
-    expect(buildProcedureResolver(order, db()).dottedQuotedName).toBe(`"dbo"."order"`);
-    expect(buildProcedureResolver(order, db({ type: "mysql" })).dottedQuotedName).toBe(
+    expect(buildProcedureResolver(order, db(), {}).dottedQuotedName).toBe(`"dbo"."order"`);
+    expect(buildProcedureResolver(order, db({ type: "mysql" }), {}).dottedQuotedName).toBe(
       "`dbo`.`order`",
     );
   });
 
   it("uses internalName as resolverName when fieldNaming is empty/falsy", () => {
-    const r = buildProcedureResolver(proc, db({ fieldNaming: "" }));
+    const r = buildProcedureResolver(proc, db({ fieldNaming: "" }), {});
     expect(r.resolverName).toBe(r.internalName);
+  });
+
+  describe("settings", () => {
+    // Parsed as introspection parses it, so an overload carries its signature
+    // in the names derived from it.
+    const rebuild = (signature?: string): StoredProcedure =>
+      StoredProcedureZod.parse({ schema: "app", name: "rebuild_stats", signature, parameters: [] });
+
+    it("runs in a transaction, with no timeout of its own, when its database sets nothing", () => {
+      expect(buildProcedureResolver(rebuild(), db(), {})).toMatchObject({
+        transactional: true,
+        timeoutMs: undefined,
+      });
+    });
+
+    it("reads its settings under schema_name, whatever the key's case", () => {
+      expect(
+        buildProcedureResolver(rebuild(), db(), {
+          APP_Rebuild_Stats: { transaction: false, timeout: 60_000 },
+        }),
+      ).toMatchObject({ transactional: false, timeoutMs: 60_000 });
+    });
+
+    it("reads the same key whatever the database's field naming", () => {
+      expect(
+        buildProcedureResolver(rebuild(), db({ fieldNaming: "{database}_{name}" }), {
+          app_rebuild_stats: { transaction: false },
+        }).transactional,
+      ).toBe(false);
+    });
+
+    it("leaves a procedure alone when the key names another one", () => {
+      expect(
+        buildProcedureResolver(rebuild(), db(), {
+          app_rebuild: { transaction: false, timeout: 60_000 },
+        }),
+      ).toMatchObject({ transactional: true, timeoutMs: undefined });
+    });
+
+    it("applies one key to every overload of a name", () => {
+      for (const overload of [rebuild("a integer"), rebuild("a integer, b text")]) {
+        expect(
+          buildProcedureResolver(overload, db(), { app_rebuild_stats: { transaction: false } })
+            .transactional,
+        ).toBe(false);
+      }
+    });
   });
 });
