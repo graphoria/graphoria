@@ -123,6 +123,12 @@ const MSSQL_NUMBER: Record<number, ProcedureErrorCode> = {
   8152: "INVALID_INPUT",
   2628: "INVALID_INPUT",
   1205: "CONFLICT",
+  // Memory-optimized tables: a write conflict, a commit refused by repeatable
+  // read or serializable validation, a commit whose dependency failed.
+  41302: "CONFLICT",
+  41305: "CONFLICT",
+  41325: "CONFLICT",
+  41301: "CONFLICT",
 };
 
 const MSSQL_UNAVAILABLE_CODES = ["ESOCKET", "ECLOSE", "ECONNCLOSED", "ENOCONN", "ENOTOPEN"];

@@ -424,6 +424,34 @@ describe("mssql callStoredProcedure transaction", () => {
     expect(log).toEqual(["begin", "commit", "close"]);
   });
 
+  it("answers CONFLICT when a memory-optimized table's validation refuses the commit", async () => {
+    // tedious names the error it raises by its class alone.
+    class RequestError extends Error {}
+    const { log } = connect(undefined, {
+      commit: rejecting(
+        Object.assign(new Error("The current transaction failed to commit"), {
+          name: "TransactionError",
+          code: "EREQUEST",
+          originalError: Object.assign(
+            new RequestError("The current transaction failed to commit"),
+            {
+              code: "EREQUEST",
+              number: 41325,
+              class: 16,
+            },
+          ),
+        }),
+      ),
+    });
+
+    const failure = await callStoredProcedure(procedure(), {}).catch((e) => e);
+
+    expect(failure).toBeInstanceOf(ProcedureCallError);
+    expect(failure.code).toBe("CONFLICT");
+    expect(failure.unsafe).toBe(false);
+    expect(log).toEqual(["begin", "commit", "close"]);
+  });
+
   it("answers DATABASE_UNAVAILABLE when the transaction cannot begin", async () => {
     const { log } = connect(undefined, {
       begin: rejecting(Object.assign(new Error("Failed to connect"), { code: "ESOCKET" })),
