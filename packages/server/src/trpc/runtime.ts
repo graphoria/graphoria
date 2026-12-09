@@ -5,9 +5,15 @@ import type { AnyTRPCProcedure, AnyTRPCRouter } from "@trpc/server";
 import type { BunRequest } from "bun";
 import type { HandleGraphQLRequest } from "../configuration/gql/handleGraphQLRequestFactory";
 import type { HandleRESTRequest } from "../configuration/rest/handleRESTRequestFactory";
+import type { ProcedureErrorCode } from "../databases/core/procedureErrors";
 import type { ConsumeResult } from "../utils/rateLimit";
 import type { SessionContext } from "../utils/sessionVariables";
 
+import {
+  PROCEDURE_HTTP_STATUS,
+  ProcedureCallError,
+  UNSAFE_PROCEDURE_MESSAGE,
+} from "../databases/core/procedureErrors";
 import { logger } from "../logging";
 import { S200, setCorsHeaders } from "../utils/responses";
 import { claimsDigestOf } from "../utils/sessionVariables";
@@ -35,8 +41,33 @@ export type CreateTRPCHandlerOptions = {
 
 const log = logger("trpc");
 
+// A failed stored procedure's code, carried as the TRPCError's cause for the formatter.
+class ProcedureReason extends Error {
+  readonly code: ProcedureErrorCode;
+
+  constructor(code: ProcedureErrorCode) {
+    super(code);
+    this.name = "ProcedureReason";
+    this.code = code;
+  }
+}
+
+const TRPC_CODE_OF_STATUS = {
+  400: "BAD_REQUEST",
+  409: "CONFLICT",
+  500: "INTERNAL_SERVER_ERROR",
+  503: "SERVICE_UNAVAILABLE",
+  504: "GATEWAY_TIMEOUT",
+} as const;
+
 // isDev false: a stack is never sent.
-const t = initTRPC.context<TRPCContext>().create({ isDev: false });
+const t = initTRPC.context<TRPCContext>().create({
+  isDev: false,
+  errorFormatter: ({ shape, error }) =>
+    error.cause instanceof ProcedureReason
+      ? { ...shape, data: { ...shape.data, reason: error.cause.code } }
+      : shape,
+});
 
 // `name` too, as tRPC itself checks: a second copy of the package still throws a TRPCError.
 const isTRPCError = (error: unknown): error is TRPCError =>
@@ -84,13 +115,23 @@ const buildRouter = (
       }
 
       // The payload itself, not REST's `{ data }` envelope: tRPC wraps it in its own.
-      const { data } = await gql.operatorQuery(
+      const { data, errors } = await gql.operatorQuery(
         route.queryStructure!,
         variables,
         ctx.req,
         ctx.session,
         route.timeout,
       );
+
+      // A stored procedure failed: REST's status as tRPC's code, and no afterRequest.
+      const failure = errors?.[0];
+      if (failure) {
+        throw new TRPCError({
+          code: TRPC_CODE_OF_STATUS[PROCEDURE_HTTP_STATUS[failure.extensions.code]],
+          message: failure.message,
+          cause: new ProcedureReason(failure.extensions.code),
+        });
+      }
 
       return route.hooks?.afterRequest ? route.hooks.afterRequest({ output: data }) : data;
     };
@@ -158,6 +199,13 @@ const buildRouter = (
         if (isTRPCError(error)) throw error;
 
         log.error({ err: error, operation: name, role }, "trpc operation failed");
+        if (error instanceof ProcedureCallError && error.unsafe) {
+          throw new TRPCError({
+            code: "INTERNAL_SERVER_ERROR",
+            message: UNSAFE_PROCEDURE_MESSAGE,
+            cause: new ProcedureReason("INTERNAL_ERROR"),
+          });
+        }
         throw internalError();
       }
     };

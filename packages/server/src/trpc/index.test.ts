@@ -1,7 +1,8 @@
 import { describe, expect, it } from "bun:test";
 import { createTRPCClient, httpBatchLink } from "@trpc/client";
 
-import type { TRPCRouterOf } from ".";
+import type { TRPCClientError } from "@trpc/client";
+import type { ProcedureErrorCode, TRPCRouterOf } from ".";
 import type { ConfigurationFn, ConfigurationInput } from "../config";
 
 import { operation } from "../config";
@@ -55,6 +56,8 @@ const erased = {
 
 const links = [httpBatchLink({ url: "http://localhost/trpc" })];
 
+declare const failure: TRPCClientError<TRPCRouterOf<typeof configure>>;
+
 // Type-checked, never called: every assertion below is the compiler's.
 const typeChecks = async () => {
   const client = createTRPCClient<TRPCRouterOf<typeof configure>>({ links });
@@ -91,11 +94,14 @@ const typeChecks = async () => {
   // @ts-expect-error an operation that declares no trpc is no procedure
   await client.restOnly.query();
 
+  const reason = failure.data?.reason;
+  const reasonTyped: Equal<typeof reason, ProcedureErrorCode | undefined> = true;
+
   const erasedClient = createTRPCClient<TRPCRouterOf<typeof erased>>({ links });
   // @ts-expect-error a cast to ConfigurationInput erases every procedure
   await erasedClient.ping.query();
 
-  return [ordersTyped, pongTyped, taskTyped];
+  return [ordersTyped, pongTyped, taskTyped, reasonTyped];
 };
 
 describe("TRPCRouterOf", () => {
