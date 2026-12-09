@@ -104,6 +104,7 @@ const rows: Row[] = [
   ["mssql", mssql(8152), "INVALID_INPUT"],
   ["mssql", mssql(2628), "INVALID_INPUT"],
   ["mssql", mssql(1205), "CONFLICT"],
+  ["mssql", mssql(3960), "CONFLICT"],
   ["mssql", mssql(41302), "CONFLICT"],
   ["mssql", mssql(41305), "CONFLICT"],
   ["mssql", mssql(41325), "CONFLICT"],
