@@ -700,4 +700,33 @@ describe("runProcedure", () => {
       expect(run.calls).toEqual(["begin", "execute", "rollback", "discard"]);
     });
   });
+
+  describe("giving the connection back", () => {
+    it("answers one grace after a release that never settles", async () => {
+      const run = start({ session: { release: never } });
+      await run.advance(COMMIT_GRACE_MS - 1);
+
+      expect(run.seen.state).toBe("pending");
+
+      await run.advance(1);
+
+      expectResolved(run);
+      expect(run.calls).toEqual(["begin", "execute", "commit", "release"]);
+    });
+
+    it("answers the code it had one grace after a discard that never settles", async () => {
+      const run = start({
+        session: { commit: () => Promise.reject(pg("23503")), discard: never },
+      });
+      await run.advance(COMMIT_GRACE_MS - 1);
+
+      expect(run.seen.state).toBe("pending");
+
+      await run.advance(1);
+
+      const failure = failureOf(run);
+      expect([failure.code, failure.unsafe]).toEqual(["FOREIGN_KEY_VIOLATION", false]);
+      expect(run.calls).toEqual(["begin", "execute", "commit", "discard"]);
+    });
+  });
 });

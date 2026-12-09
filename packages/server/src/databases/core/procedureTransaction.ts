@@ -67,8 +67,9 @@ export type ProcedureRun = {
 };
 
 /**
- * How long a `COMMIT` or a `ROLLBACK` may take, and how long a step the
- * deadline interrupted is waited for. No deadline shortens it.
+ * How long a `COMMIT` or a `ROLLBACK` may take, how long a step the deadline
+ * interrupted is waited for, and how long the answer waits for the connection
+ * to be given back. No deadline shortens it.
  */
 export const COMMIT_GRACE_MS = 5000;
 
@@ -248,7 +249,9 @@ export const runProcedure = async (run: ProcedureRun): Promise<void> => {
         ? unsafeProcedureError(committed.error)
         : toProcedureCallError(dbType, refusal, false);
     } finally {
-      await attempt(() => (end === "release" ? session.release() : session.discard()));
+      // The answer is settled by now, and waits no longer than this for the
+      // connection: the session still gives it back, or closes it, after that.
+      await withinGrace(attempt(() => (end === "release" ? session.release() : session.discard())));
     }
   };
 
