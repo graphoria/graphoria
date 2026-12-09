@@ -368,6 +368,13 @@ export const operationDataSchema = (
   };
 };
 
+const OPERATION_ERRORS = { $ref: "#/components/schemas/OperationErrors" };
+
+const operationErrorsResponse = (description: string) => ({
+  description,
+  content: { "application/json": { schema: OPERATION_ERRORS } },
+});
+
 export const generateOpenAPI = ({
   title = "REST API",
   version = "1.0.0",
@@ -452,6 +459,8 @@ export const generateOpenAPI = ({
           : operationDataSchema(value, role);
 
         const hasParameters = value.input;
+        // Only a query can run a stored procedure that fails; a handler answers what it returns.
+        const answersProcedureErrors = !value.handler && value.type === "mutation";
 
         const pathParametersPOJO = convertFromZod(value.rest!.pathParams!);
         const queryParametersPOJO = convertFromZod(value.rest!.queryParams!);
@@ -537,17 +546,28 @@ export const generateOpenAPI = ({
                 ...(hasParameters
                   ? {
                       "400": {
-                        description: "Validation error",
+                        description: answersProcedureErrors
+                          ? "Validation error, or a stored procedure rejected the request"
+                          : "Validation error",
                         content: {
                           "application/json": {
-                            schema: {
-                              $ref: "#/components/schemas/ValidationError",
-                            },
+                            schema: answersProcedureErrors
+                              ? {
+                                  anyOf: [
+                                    { $ref: "#/components/schemas/ValidationError" },
+                                    OPERATION_ERRORS,
+                                  ],
+                                }
+                              : {
+                                  $ref: "#/components/schemas/ValidationError",
+                                },
                           },
                         },
                       },
                     }
-                  : {}),
+                  : answersProcedureErrors
+                    ? { "400": operationErrorsResponse("A stored procedure rejected the request") }
+                    : {}),
                 "401": {
                   description: "Unauthorized",
                   content: {
@@ -574,6 +594,14 @@ export const generateOpenAPI = ({
                     },
                   },
                 },
+                ...(answersProcedureErrors
+                  ? {
+                      "409": operationErrorsResponse("A stored procedure hit a conflict"),
+                      "500": operationErrorsResponse("A stored procedure failed"),
+                      "503": operationErrorsResponse("The database is unavailable"),
+                      "504": operationErrorsResponse("A stored procedure took too long"),
+                    }
+                  : {}),
               },
             },
           },
