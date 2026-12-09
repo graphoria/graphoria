@@ -154,7 +154,7 @@ export const DatabaseSchemaConfigZod = z.strictObject({
     .optional()
     .default({}),
   excludedTables: z.array(z.string()).optional().default([]),
-  /** Per-procedure settings, keyed by "schema.name" (case-insensitive) */
+  /** Per-procedure settings, keyed by "schema_name" (case-insensitive) */
   storedProcedures: z.record(z.string(), StoredProcedureConfigZod).optional().default({}),
 });
 

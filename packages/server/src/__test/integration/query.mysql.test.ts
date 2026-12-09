@@ -543,8 +543,8 @@ describe.skipIf(!integrationEnabled)("query · mysql · procedure transactions",
             connectionOptions: MYSQL_CONNECTION_OPTIONS,
             schema: {
               storedProcedures: {
-                [`${APP}.sp_log_then_raise_free`]: { transaction: false },
-                [`${APP}.sp_log_then_sleep`]: { timeout: 300 },
+                [`${APP}_sp_log_then_raise_free`]: { transaction: false },
+                [`${APP}_sp_log_then_sleep`]: { timeout: 300 },
               },
             },
           },

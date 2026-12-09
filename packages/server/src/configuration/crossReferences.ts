@@ -19,8 +19,11 @@ export type KnownEntities = {
    * `tables` by construction, so they cannot be resolved against it.
    */
   tableNamesByDatabase: Record<string, string[]>;
-  /** Every stored procedure a database reported, as `schema.name`, keyed by database name. */
-  storedProcedureNamesByDatabase: Record<string, string[]>;
+  /**
+   * Every stored procedure a database reported, keyed by database name: the key of
+   * its settings (`schema_name`) and its `schema.name`.
+   */
+  storedProceduresByDatabase: Record<string, { key: string; dottedName: string }[]>;
 };
 
 const OPERATORS = new Set<string>(FILTER_OPERATORS);
@@ -372,13 +375,14 @@ export const collectCrossReferenceErrors = (
     }
 
     const procedureKeys = Object.keys(database.schema.storedProcedures);
+    const procedures = known.storedProceduresByDatabase[database.name] ?? [];
 
     errors.push(
       ...collectListErrors(
         `${base}.storedProcedures`,
         "stored procedure",
         procedureKeys,
-        known.storedProcedureNamesByDatabase[database.name] ?? [],
+        procedures.map((procedure) => procedure.key),
       ),
     );
 
@@ -394,6 +398,26 @@ export const collectCrossReferenceErrors = (
       } else {
         errors.push(
           `${base}.storedProcedures — ${JSON.stringify(first)} and ${JSON.stringify(key)} name the same stored procedure`,
+        );
+      }
+    }
+
+    // `_` joins the schema to the name and can sit inside either, so two
+    // procedures can share a key, and its settings would apply to both. The
+    // overloads of a name share theirs by design, and keys ignore case.
+    for (const key of procedureKeys) {
+      const named = new Map<string, string>();
+
+      for (const { key: own, dottedName } of procedures) {
+        if (own.toLowerCase() !== key.toLowerCase()) continue;
+        if (!named.has(dottedName.toLowerCase())) named.set(dottedName.toLowerCase(), dottedName);
+      }
+
+      if (named.size > 1) {
+        const names = [...named.values()].map((name) => JSON.stringify(name)).join(", ");
+
+        errors.push(
+          `${base}.storedProcedures[${JSON.stringify(key)}] — names more than one stored procedure: ${names}`,
         );
       }
     }

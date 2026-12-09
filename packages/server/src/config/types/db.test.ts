@@ -4,7 +4,7 @@ import { DatabaseSchemaConfigZod } from "./db";
 
 describe("DatabaseSchemaConfigZod storedProcedures", () => {
   const parse = (value: unknown) =>
-    DatabaseSchemaConfigZod.safeParse({ storedProcedures: { "app.p": value } });
+    DatabaseSchemaConfigZod.safeParse({ storedProcedures: { app_p: value } });
 
   it("accepts a transaction switch and a timeout, both optional", () => {
     expect(parse({ transaction: false, timeout: 60_000 }).success).toBe(true);

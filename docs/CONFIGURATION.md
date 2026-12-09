@@ -117,7 +117,7 @@ does exist.
 | `auth.permissions.<role>.remoteSchemas` / `remoteREST`  | `remoteSchemas[].name` / `remoteREST[].name`        |
 | `queues[].publishers` / `subscribers` `.topic`          | that queue's `topics` keys                          |
 | `databases[].schema.excludedTables` and `database` keys | that database's tables and views                    |
-| `databases[].schema.storedProcedures` keys              | that database's stored procedures, as `schema.name` |
+| `databases[].schema.storedProcedures` keys              | that database's stored procedures, as `schema_name` |
 
 ```
 Configuration references 2 names that do not exist:
@@ -359,7 +359,7 @@ Two ways out, in order of preference:
 type DatabaseSchemaConfig = {
   database?: Record<string, TableSchemaConfig>; // Key: "{schema}_{tableName}"
   excludedTables?: string[];
-  storedProcedures?: Record<string, StoredProcedureConfig>; // Key: "{schema}.{name}"
+  storedProcedures?: Record<string, StoredProcedureConfig>; // Key: "{schema}_{name}"
 };
 
 type TableSchemaConfig = {
@@ -379,16 +379,18 @@ type StoredProcedureConfig = {
 exactly, because two tables can differ only in case and an override has to pick
 one of them. Both are resolved at boot — see [Boot-time validation](#boot-time-validation).
 
-A `storedProcedures` key is `"<schema>.<name>"`, the procedure's schema and name as the
-database reports them, matched in any case. On PostgreSQL one key covers every overload of
-that name. The keys are resolved at boot too: one that matches no stored procedure of that
-database stops the server, and so do two keys that differ only in case.
+A `storedProcedures` key is `"<schema>_<name>"`, like a `database` key: the name of the
+procedure's GraphQL field under the default `fieldNaming`, whatever the database sets. It is
+matched in any case, and on PostgreSQL one key covers every overload of that name. The keys
+are resolved at boot too: one that matches no stored procedure of that database stops the
+server, and so do two keys that differ only in case, and a key that two procedures share, as
+`app.rebuild_stats` and `app_rebuild.stats` share `app_rebuild_stats`.
 
 ```typescript
 schema: {
   storedProcedures: {
-    "app.rebuild_stats": { transaction: false, timeout: 60_000 },
-    "app.place_order": { timeout: 2_000 },
+    app_rebuild_stats: { transaction: false, timeout: 60_000 },
+    app_place_order: { timeout: 2_000 },
   },
 }
 ```
@@ -702,7 +704,7 @@ The server logs that call at `error`, as `transaction outcome unknown`. Read the
 ```typescript
 schema: {
   storedProcedures: {
-    "app.rebuild_stats": { transaction: false },
+    app_rebuild_stats: { transaction: false },
   },
 }
 ```

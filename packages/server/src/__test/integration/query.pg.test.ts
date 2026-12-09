@@ -931,8 +931,8 @@ describe.skipIf(!integrationEnabled)("query · pg · procedure transactions", ()
             connection: { ...CONNECTIONS.pg },
             schema: {
               storedProcedures: {
-                "app.sp_log_then_raise_free": { transaction: false },
-                "app.sp_log_then_sleep": { timeout: 300 },
+                app_sp_log_then_raise_free: { transaction: false },
+                app_sp_log_then_sleep: { timeout: 300 },
               },
             },
           },

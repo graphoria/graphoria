@@ -29,7 +29,7 @@ const known = (partial: Partial<KnownEntities> = {}): KnownEntities => ({
   tables: [],
   storedProcedures: [],
   tableNamesByDatabase: {},
-  storedProcedureNamesByDatabase: {},
+  storedProceduresByDatabase: {},
   ...partial,
 });
 
@@ -565,25 +565,27 @@ describe("collectCrossReferenceErrors", () => {
   });
 
   describe("stored procedure settings", () => {
-    const errorsFor = (storedProcedures: Record<string, object>) =>
+    const rebuildStats = { key: "app_rebuild_stats", dottedName: "app.rebuild_stats" };
+
+    const errorsFor = (storedProcedures: Record<string, object>, procedures = [rebuildStats]) =>
       collectCrossReferenceErrors(
         config({
           enabledDatabases: [
             { name: "default", schema: { database: {}, excludedTables: [], storedProcedures } },
           ],
         } as never),
-        known({ storedProcedureNamesByDatabase: { default: ["app.rebuild_stats"] } }),
+        known({ storedProceduresByDatabase: { default: procedures } }),
       );
 
     it("reports a key that names no stored procedure of its database", () => {
-      expect(errorsFor({ "app.rebuild_stat": {} })).toEqual([
-        'databases[0].schema.storedProcedures["app.rebuild_stat"] — no stored procedure named "app.rebuild_stat" (did you mean "app.rebuild_stats"?)',
+      expect(errorsFor({ app_rebuild_stat: {} })).toEqual([
+        'databases[0].schema.storedProcedures["app_rebuild_stat"] — no stored procedure named "app_rebuild_stat" (did you mean "app_rebuild_stats"?)',
       ]);
     });
 
     it("resolves a key whatever case the config names it in", () => {
-      expect(errorsFor({ "app.rebuild_stats": {} })).toEqual([]);
-      expect(errorsFor({ "APP.Rebuild_Stats": {} })).toEqual([]);
+      expect(errorsFor({ app_rebuild_stats: {} })).toEqual([]);
+      expect(errorsFor({ APP_Rebuild_Stats: {} })).toEqual([]);
     });
 
     it("resolves a key against its own database only", () => {
@@ -595,23 +597,41 @@ describe("collectCrossReferenceErrors", () => {
               schema: {
                 database: {},
                 excludedTables: [],
-                storedProcedures: { "app.rebuild_stats": {} },
+                storedProcedures: { app_rebuild_stats: {} },
               },
             },
           ],
         } as never),
-        known({ storedProcedureNamesByDatabase: { default: ["app.rebuild_stats"] } }),
+        known({ storedProceduresByDatabase: { default: [rebuildStats] } }),
       );
 
       expect(errors).toEqual([
-        'databases[0].schema.storedProcedures["app.rebuild_stats"] — no stored procedure named "app.rebuild_stats"',
+        'databases[0].schema.storedProcedures["app_rebuild_stats"] — no stored procedure named "app_rebuild_stats"',
       ]);
     });
 
     it("reports two keys that differ only in case, since one would silently win", () => {
-      expect(errorsFor({ "App.Rebuild_Stats": {}, "app.rebuild_stats": {} })).toEqual([
-        'databases[0].schema.storedProcedures — "App.Rebuild_Stats" and "app.rebuild_stats" name the same stored procedure',
+      expect(errorsFor({ App_Rebuild_Stats: {}, app_rebuild_stats: {} })).toEqual([
+        'databases[0].schema.storedProcedures — "App_Rebuild_Stats" and "app_rebuild_stats" name the same stored procedure',
       ]);
+    });
+
+    it("reports a key that two stored procedures share, since it would set both", () => {
+      const rebuildDotStats = { key: "app_rebuild_stats", dottedName: "app_rebuild.stats" };
+
+      expect(errorsFor({ app_rebuild_stats: {} }, [rebuildStats, rebuildDotStats])).toEqual([
+        'databases[0].schema.storedProcedures["app_rebuild_stats"] — names more than one stored procedure: "app.rebuild_stats", "app_rebuild.stats"',
+      ]);
+    });
+
+    it("accepts a key that only the overloads of one procedure share", () => {
+      expect(errorsFor({ app_rebuild_stats: {} }, [rebuildStats, rebuildStats])).toEqual([]);
+    });
+
+    it("accepts a key that procedures named alike but for case share, as keys ignore case", () => {
+      const capitalised = { key: "App_rebuild_stats", dottedName: "App.rebuild_stats" };
+
+      expect(errorsFor({ app_rebuild_stats: {} }, [rebuildStats, capitalised])).toEqual([]);
     });
   });
 

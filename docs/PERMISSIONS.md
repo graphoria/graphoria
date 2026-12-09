@@ -79,7 +79,7 @@ auth: {
 `storedProcedures` lists procedures by their bare name, without the schema, in any case:
 `"get_user_stats"` grants `app.get_user_stats`, and any other procedure of that name, whatever its
 schema or database. The per-procedure settings of a database are keyed differently, by
-`"<schema>.<name>"` under `schema.storedProcedures`: see
+`"<schema>_<name>"` under `schema.storedProcedures`: see
 [DatabaseSchemaConfig](./CONFIGURATION.md#databaseschemaconfig).
 
 ### The AI agent

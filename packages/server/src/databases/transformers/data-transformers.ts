@@ -115,6 +115,14 @@ export const buildTableResolver = (tables: Tables, table: Table, db: Database) =
   };
 };
 
+/**
+ * The key of a procedure's settings under `schema.storedProcedures`: `{schema}_{name}`,
+ * like a table's under `schema.database`, whatever the database's `fieldNaming`. The
+ * overloads of a name share it.
+ */
+export const storedProcedureKey = (sp: { schema: string; name: string }) =>
+  genResolverName(sp.schema, sp.name, "sp");
+
 export const buildProcedureResolver = (
   sp: StoredProcedure,
   db: Database,
@@ -127,9 +135,8 @@ export const buildProcedureResolver = (
     ? internalName
     : genResolverName(sp.schema, sp.name, "sp", db.fieldNaming, db.name);
 
-  const settings = Object.entries(config).find(
-    ([key]) => key.toLowerCase() === dottedName.toLowerCase(),
-  )?.[1];
+  const settingsKey = storedProcedureKey(sp).toLowerCase();
+  const settings = Object.entries(config).find(([key]) => key.toLowerCase() === settingsKey)?.[1];
 
   return {
     ...sp,

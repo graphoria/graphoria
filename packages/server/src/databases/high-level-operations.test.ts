@@ -646,7 +646,7 @@ describe("getDatabasesStructure", () => {
     });
   });
 
-  it("reports every introspected procedure name, and gives each procedure its database's settings", async () => {
+  it("reports every introspected procedure with its settings key, and gives each procedure its database's settings", async () => {
     const withSettings = {
       name: "main",
       type: "pg",
@@ -654,7 +654,7 @@ describe("getDatabasesStructure", () => {
       schema: {
         excludedTables: [],
         database: {},
-        storedProcedures: { "app.rebuild_stats": { transaction: false, timeout: 60_000 } },
+        storedProcedures: { app_rebuild_stats: { transaction: false, timeout: 60_000 } },
       },
     } as unknown as Database;
     const procedure = (name: string) => ({
@@ -673,10 +673,12 @@ describe("getDatabasesStructure", () => {
       })) as unknown as Parameters<typeof getDatabasesStructure>[2],
     );
 
-    expect(result.storedProcedureNamesByDatabase).toEqual({
-      main: ["app.rebuild_stats", "app.place_order"],
-      bare: ["app.rebuild_stats", "app.place_order"],
-    });
+    const reported = [
+      { key: "app_rebuild_stats", dottedName: "app.rebuild_stats" },
+      { key: "app_place_order", dottedName: "app.place_order" },
+    ];
+
+    expect(result.storedProceduresByDatabase).toEqual({ main: reported, bare: reported });
     expect(
       result.storedProcedures.map((sp) => [
         sp.db.name,

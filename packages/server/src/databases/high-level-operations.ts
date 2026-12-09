@@ -15,7 +15,11 @@ import type {
 import type { ProcedureResolver, TableColumn, TableResolver, Tables } from "../types/db";
 
 import { getDatabaseStructure } from "./metadata/structure";
-import { buildProcedureResolver, buildTableResolver } from "./transformers/data-transformers";
+import {
+  buildProcedureResolver,
+  buildTableResolver,
+  storedProcedureKey,
+} from "./transformers/data-transformers";
 import { genResolverName } from "./transformers/genResolverName";
 
 /**
@@ -33,7 +37,7 @@ export const getDatabasesStructure = async (
   // only point where a name the config excludes is still visible. Resolving
   // `schema.excludedTables` against `entities` could never succeed.
   const tableNamesByDatabase: Record<string, string[]> = {};
-  const storedProcedureNamesByDatabase: Record<string, string[]> = {};
+  const storedProceduresByDatabase: Record<string, { key: string; dottedName: string }[]> = {};
 
   // The auth user table holds the password hash and must never be served via
   // the generated API. Its resolver key matches t.schemaName, which is always
@@ -89,7 +93,10 @@ export const getDatabasesStructure = async (
     };
 
     tableNamesByDatabase[db.name] = tables.map((t) => t.schemaName);
-    storedProcedureNamesByDatabase[db.name] = storedProcedures.map((sp) => sp.dottedName);
+    storedProceduresByDatabase[db.name] = storedProcedures.map((sp) => ({
+      key: storedProcedureKey(sp),
+      dottedName: sp.dottedName,
+    }));
 
     const tablesToAdd = tables
       .reduce<Tables>((acc, t) => {
@@ -212,7 +219,7 @@ export const getDatabasesStructure = async (
     tables: entities,
     storedProcedures: enhancedStoredProcedures,
     tableNamesByDatabase,
-    storedProcedureNamesByDatabase,
+    storedProceduresByDatabase,
   };
 };
 
