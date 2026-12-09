@@ -123,7 +123,9 @@ Errors arrive as a `TRPCClientError`; `error.data.code` names the cause.
 | `BAD_REQUEST`           | `400` | The input fails the `input` schema, or the batch is over `TRPC_MAX_BATCH_SIZE`                                |
 | `UNAUTHORIZED`          | `401` | The role is granted the operation but not what its query reads (`You are not authorized`, REST's `401`)       |
 | `TOO_MANY_REQUESTS`     | `429` | The caller is over its [rate limit](./LIMITS.md#request-rate). The response carries `Retry-After`, in seconds |
-| `INTERNAL_SERVER_ERROR` | `500` | A hook, a handler or a query threw. The message is always `Internal server error`; the real error is logged   |
+| `INTERNAL_SERVER_ERROR` | `500` | A hook, a handler or a query threw. The message is `Internal server error`; the real error is logged          |
+
+A query whose stored procedure fails throws with codes and messages of its own: see [Stored procedure errors](#stored-procedure-errors).
 
 A role's router holds only the operations the role is granted, as its GraphQL schema does. An ungranted operation therefore answers exactly as a name that does not exist, whatever the method or the input, so a caller cannot list what it is not granted.
 
@@ -135,6 +137,45 @@ To answer a specific error, throw a `TRPCError` from a hook or a handler: it rea
 import { TRPCError } from "@trpc/server";
 
 throw new TRPCError({ code: "CONFLICT", message: "That title is taken" });
+```
+
+### Stored procedure errors
+
+A query operation whose stored procedure fails throws, and its `afterRequest` does not run (see [Operations](./OPERATIONS.md#when-a-stored-procedure-fails)). The error's message is the one the procedure's field reports, `data.code` is the tRPC code of the status a REST route answers, and `data.reason` is the procedure's own code:
+
+| `data.reason`                                                                                        | `data.code`             | HTTP  |
+| ---------------------------------------------------------------------------------------------------- | ----------------------- | ----- |
+| `UNIQUE_VIOLATION`, `CONFLICT`                                                                       | `CONFLICT`              | `409` |
+| `TIMEOUT`                                                                                            | `GATEWAY_TIMEOUT`       | `504` |
+| `DATABASE_UNAVAILABLE`                                                                               | `SERVICE_UNAVAILABLE`   | `503` |
+| `INTERNAL_ERROR`                                                                                     | `INTERNAL_SERVER_ERROR` | `500` |
+| `FOREIGN_KEY_VIOLATION`, `NOT_NULL_VIOLATION`, `CHECK_VIOLATION`, `INVALID_INPUT`, `PROCEDURE_ERROR` | `BAD_REQUEST`           | `400` |
+
+The messages and codes are those of [Stored procedures](./CONFIGURATION.md#failures): a message never carries SQL, argument values or object names, except the text a procedure raises itself. A commit whose outcome is unknown throws `INTERNAL_SERVER_ERROR` with the message `Stored procedure transaction could not be completed` and `data.reason` `INTERNAL_ERROR`, a handler operation's too when its `gqlQuery` meets one and the handler lets it through. No other error carries `data.reason`.
+
+`TRPCRouterOf` types `data.reason` as `ProcedureErrorCode | undefined`, and `@graphoria/server/trpc` exports `ProcedureErrorCode`. With the `archiveOrder` operation of [Operations](./OPERATIONS.md#when-a-stored-procedure-fails):
+
+```typescript
+import { TRPCClientError } from "@trpc/client";
+
+import type { TRPCRouterOf } from "@graphoria/server/trpc";
+import type config from "../graphoria";
+
+type Failure = TRPCClientError<TRPCRouterOf<typeof config>>;
+
+try {
+  await client.archiveOrder.mutate({ id: 42 });
+} catch (error) {
+  if (!(error instanceof TRPCClientError)) throw error;
+  const { data, message } = error as Failure;
+  if (data?.reason === "CONFLICT") {
+    // A concurrent change won: call again.
+  } else if (data?.reason === "PROCEDURE_ERROR") {
+    console.warn(message); // "Stored procedure failed: Order 42 does not exist"
+  } else {
+    throw error;
+  }
+}
 ```
 
 ## Limits

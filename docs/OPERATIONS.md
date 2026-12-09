@@ -78,6 +78,58 @@ When this operation is registered:
 
 If `output` is omitted, the OpenAPI document describes the response from the query's own selection, typed as the server answers it, `__typename` at any level and the root `__type` and `__schema` included. Types come from the GraphQL schema, with these exceptions: a field under a transform directive types as the directive answers (`@uppercase` a string, `@round` a number, `@default` a string on a string column and untyped elsewhere); a PostgreSQL `money` or `bit` column and a MySQL `bit` column type as the strings those engines answer, and a MySQL `year` column as a number; a PostgreSQL or MySQL JSON or array column, a remote's custom scalar and an interface or union field are untyped. The `output` schema is purely descriptive — it is not used to validate the response at runtime, since the GraphQL query result already conforms to the schema's types.
 
+### When a stored procedure fails
+
+A query operation of `type: "mutation"` can call a [stored procedure](./CONFIGURATION.md#stored-procedures). When the procedure fails, its field answers `false` with one entry in `errors`, and the root fields after it do not run, as on `/graphql`. Each surface then answers the failure as an error of its own, and none of them runs `afterRequest`: the answer carries the errors, not the hook's output.
+
+Take an operation over the `app.archive_order` procedure of [Failures](./CONFIGURATION.md#failures), called for an order that does not exist:
+
+```typescript
+archiveOrder: operation({
+  type: "mutation",
+  input: z.object({ id: z.number().int() }),
+  query: "mutation ($id: Int!) { app_archive_order(p_id: $id) }",
+  rest: { path: "/orders/:id/archive", pathParams: z.object({ id: z.coerce.number().int() }) },
+  graphql: {},
+  trpc: {},
+}),
+```
+
+- **GraphQL.** The operation's field answers `false`, or `null` when it has an object `output`. The procedure's entry is copied with the field's own key as its `path`; its `message` and `extensions.code` are kept, and the procedure field's path moves to `extensions.innerPath`. The root fields after the operation's field do not run, and the status is HTTP 200. `mutation { archiveOrder(input: { id: 42 }) }` answers:
+
+  ```json
+  {
+    "data": { "archiveOrder": false },
+    "errors": [
+      {
+        "message": "Stored procedure failed: Order 42 does not exist",
+        "path": ["archiveOrder"],
+        "extensions": { "code": "PROCEDURE_ERROR", "innerPath": ["app_archive_order"] }
+      }
+    ]
+  }
+  ```
+
+  An object `output` types a non-null field unless it is `.nullable()`, so the `null` there departs from the GraphQL specification, and a client that checks nullability reports it. Declare the `output` of an operation whose procedure can fail `.nullable()`.
+
+- **REST.** The route answers the query's own `{ data, errors }` with the status of the entry's code. `POST /rest/orders/42/archive` answers `400` with `{ "data": { "app_archive_order": false }, "errors": [...] }`, the entry's `path` being `["app_archive_order"]`.
+
+  | Code                           | Status |
+  | ------------------------------ | ------ |
+  | `UNIQUE_VIOLATION`, `CONFLICT` | `409`  |
+  | `TIMEOUT`                      | `504`  |
+  | `DATABASE_UNAVAILABLE`         | `503`  |
+  | `INTERNAL_ERROR`               | `500`  |
+  | Any other code                 | `400`  |
+
+  `/openapi.json` lists these statuses for every query operation of `type: "mutation"`, with the `OperationErrors` schema as their body.
+
+- **tRPC.** The call throws a `TRPCClientError` whose code follows the same table, with the procedure's code in `data.reason`: see [tRPC](./TRPC.md#stored-procedure-errors).
+
+A commit whose outcome is unknown (see [Transactions](./CONFIGURATION.md#transactions)) fails the whole call instead: GraphQL answers HTTP 400 with `errors` and no `data`, REST answers `500` with `{ "errors": [{ "message": "Stored procedure transaction could not be completed" }] }`, and tRPC throws `INTERNAL_SERVER_ERROR` with that message and `data.reason` `INTERNAL_ERROR`.
+
+A handler operation answers what its handler returns: `gqlQuery` and `caller.gqlQuery` resolve with the procedure's `errors` next to `data`, and `afterRequest` runs on the handler's return as usual. To fail the call, throw (a `TRPCError` sets its tRPC code, see [tRPC](./TRPC.md#errors)). A commit whose outcome is unknown makes `gqlQuery` reject, and a handler that lets that through answers as above on every surface: REST's `500` too, where a handler's other throws answer `401`.
+
 ## Handler operations
 
 When the work doesn't map cleanly to a single GraphQL query — for example, multi-step orchestration, calls to external services, or fan-out via queues — write a handler:
@@ -322,6 +374,14 @@ An operation that declares no `graphql`, `rest` or `trpc` now fails the boot: on
 
 A document passed to the `gqlQuery` that handlers, `init` and `onTick` get now rejects with graphql-js's syntax error when it does not parse, and a cron job whose `query` does not parse fails the boot, naming the job: 0.7 answered `{ data: {} }` for such a document, and booted such a job. Fix the document's syntax.
 
+A query operation whose stored procedure fails now answers the failure, on each surface it declares, and no longer runs `afterRequest` (see [When a stored procedure fails](#when-a-stored-procedure-fails)). 0.7 answered such a REST call as if it had succeeded, so a client that reads `false` in its answer, or an `afterRequest` that turns that into an error of its own, now meets the error first:
+
+- A REST route answers `400`, `409`, `500`, `503` or `504` with `{ data, errors }`, where 0.7 answered `200` with `{ data }`.
+- A tRPC procedure throws a `TRPCClientError` coded by that status (`BAD_REQUEST`, `CONFLICT`, `INTERNAL_SERVER_ERROR`, `SERVICE_UNAVAILABLE` or `GATEWAY_TIMEOUT`), with the procedure's code in `data.reason`.
+- The operation's GraphQL field answers `false`, or `null` for an object `output`, with an `errors` entry, and the root fields after it do not run.
+
+A commit whose outcome is unknown fails the call: a REST route answers `500` (a handler operation's too, where its other throws answer `401`), and a tRPC procedure throws `INTERNAL_SERVER_ERROR`, both with the message `Stored procedure transaction could not be completed`. 0.7 had no transaction to commit.
+
 A cached operation whose `query` holds `"$session.jti"`, `"$session.iat"`, `"$session.exp"` or `"$session.nbf"` now fails the boot, naming the string: cache keys leave those claims out, which each token carries afresh, so one token's answer would serve the caller's other tokens. 0.7 bound such a string as text. Remove `cache`, or the string.
 
 ## Hooks lifecycle
@@ -357,7 +417,7 @@ operation({
 
 `beforeRequest` is a transform from the validated `input` to the actual variables (or handler input). Alongside the merged `input`, the context exposes each REST source separately — `pathParams`, `queryParams`, and `body`, each parsed with its own `rest.*` schema (or `undefined` when that schema is omitted). Use it to inject server-side context, normalize input, or short-circuit the request by throwing. Over tRPC and GraphQL the three REST sources are always `undefined` and `input` is the parsed input, so a hook that serves every surface reads `input`.
 
-`afterRequest` runs only on success, for both query- and handler-based operations. Throw to convert a successful response into an error. Its `output` is the operation's output payload: for query operations the unwrapped GraphQL `data` — the value you return replaces `data` in the response envelope (other fields are preserved); for handler operations it's whatever the handler returned. When a query operation is cached, `afterRequest` runs on the cache miss and its transformed result is what gets cached, so cache hits reuse it without re-invoking the hook — avoid per-request values (e.g. timestamps) there if the route is cached.
+`afterRequest` runs only on success, for both query- and handler-based operations; a query whose stored procedure failed is not one (see [When a stored procedure fails](#when-a-stored-procedure-fails)). Throw to convert a successful response into an error. Its `output` is the operation's output payload: for query operations the unwrapped GraphQL `data` — the value you return replaces `data` in the response envelope (other fields are preserved); for handler operations it's whatever the handler returned. When a query operation is cached, `afterRequest` runs on the cache miss and its transformed result is what gets cached, so cache hits reuse it without re-invoking the hook — avoid per-request values (e.g. timestamps) there if the route is cached.
 
 ### Typing `afterRequest` with gql.tada
 
