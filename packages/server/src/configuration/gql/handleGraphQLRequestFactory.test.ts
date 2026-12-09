@@ -1,5 +1,15 @@
 import { CookieMap } from "bun";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  mock,
+  spyOn,
+} from "bun:test";
 import { buildSchema, introspectionFromSchema } from "graphql";
 
 import type { BunRequest } from "bun";
@@ -51,6 +61,7 @@ const sdl = `
     remote_mutation_field(value: String): String
     make_thing: Thing
     run_job(id: Int, note: String): Boolean!
+    close_job: Boolean!
     orphan: Boolean
   }
   type Thing {
@@ -104,6 +115,7 @@ const sourceMap: Record<string, EntitySource> = {
   auth_logout: EntitySource.AUTH,
   remote_mutation_field: EntitySource.REMOTE_SCHEMA,
   make_thing: EntitySource.OPERATION,
+  close_job: EntitySource.OPERATION,
   run_job: EntitySource.STORED_PROCEDURE,
 };
 
@@ -1028,6 +1040,84 @@ describe("handleGraphQLRequestFactory.handler — stored procedure errors", () =
     spy.mockRejectedValueOnce(unsafeProcedureError(new Error("lost")));
 
     await expect(run("mutation { run_job }")).rejects.toThrow(
+      "Stored procedure transaction could not be completed",
+    );
+  });
+});
+
+describe("handleGraphQLRequestFactory.handler — operation field over a failed procedure", () => {
+  // oxlint-disable-next-line typescript/no-explicit-any
+  let databases: any;
+  let spy: ReturnType<typeof spyOn>;
+  const afterRequest = mock(({ output }: { output: unknown }) => output);
+
+  // One query-based route serves both operation fields: its query runs `run_job`.
+  const run = (query: string) => {
+    const entities = buildEntities();
+    const route = () => ({
+      hasError: false,
+      queryStructure: analyzeQueryModule.analyzeQuery("mutation { run_job }", entities),
+      hooks: { afterRequest },
+    });
+    const operations = () => ({
+      operationsEnhanced: { close_job: route(), make_thing: route() },
+      operationRuntime: { handlerOptions: () => ({}), initDataOf: async () => undefined },
+    });
+    return factoryFn(entities, null, operations).handler(query, {}, fakeReq, undefined);
+  };
+
+  beforeAll(async () => {
+    databases = await import("../../databases");
+  });
+
+  beforeEach(() => {
+    afterRequest.mockClear();
+    spy = spyOn(databases, "callStoredProcedure").mockResolvedValue(UNIQUE_FAILURE);
+  });
+
+  afterEach(() => {
+    spy.mockRestore();
+  });
+
+  it("answers false with the inner entry, pathed by the operation field", async () => {
+    expect(await run("mutation { close_job }")).toEqual({
+      data: { close_job: false },
+      errors: [
+        {
+          message: "Stored procedure failed: a record with this value already exists.",
+          path: ["close_job"],
+          extensions: { code: "UNIQUE_VIOLATION", innerPath: ["run_job"] },
+        },
+      ],
+    });
+    expect(afterRequest).not.toHaveBeenCalled();
+  });
+
+  it("answers null for an object output", async () => {
+    expect((await run("mutation { make_thing { id } }")).data).toEqual({ make_thing: null });
+    expect(afterRequest).not.toHaveBeenCalled();
+  });
+
+  it("paths the entry by the operation field's alias", async () => {
+    expect((await run("mutation { c: close_job }")).errors[0].path).toEqual(["c"]);
+  });
+
+  it("stops at the failed operation field and leaves the later ones out of data", async () => {
+    expect((await run("mutation { a: close_job b: close_job }")).data).toEqual({ a: false });
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it("runs afterRequest and carries no errors when the procedure succeeds", async () => {
+    spy.mockResolvedValue({ ok: true });
+
+    expect(await run("mutation { close_job }")).toEqual({ data: { close_job: true } });
+    expect(afterRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects the request when the transaction's outcome is unknown", async () => {
+    spy.mockRejectedValue(unsafeProcedureError(new Error("lost")));
+
+    await expect(run("mutation { close_job }")).rejects.toThrow(
       "Stored procedure transaction could not be completed",
     );
   });

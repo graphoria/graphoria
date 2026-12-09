@@ -175,30 +175,48 @@ export const handleGraphQLRequestFactory = (
           initData,
         )) ?? input;
 
-      const output = route.handler
-        ? await route.handler(routes.operationRuntime.handlerOptions({ session, req }), variables)
-        : (
-            await operatorQuery(
-              route.queryStructure!,
-              variables as Record<string, unknown>,
-              req,
-              session,
-              route.timeout,
-            )
-          ).data;
-
-      const result = route.hooks?.afterRequest
-        ? await route.hooks.afterRequest({ output })
-        : output;
-
       // Without an object `output` the field is `Boolean!`, whatever the handler returns.
       const isBoolean =
         getNamedType(entities.schema.getMutationType()?.getFields()[field.name]?.type)?.name ===
         "Boolean";
+      const key = field.alias || field.name;
+
+      const answer: { data: unknown; errors?: FieldError[] } = route.handler
+        ? {
+            data: await route.handler(
+              routes.operationRuntime.handlerOptions({ session, req }),
+              variables,
+            ),
+          }
+        : await operatorQuery(
+            route.queryStructure!,
+            variables as Record<string, unknown>,
+            req,
+            session,
+            route.timeout,
+          );
+
+      // A stored procedure of the query failed: afterRequest is skipped, and its entries move
+      // under this field, which stops the document as a failed procedure field does.
+      if (answer.errors?.length) {
+        return {
+          data: { [key]: isBoolean ? false : null },
+          errors: answer.errors.map((entry) => ({
+            message: entry.message,
+            path: [key],
+            extensions: { code: entry.extensions.code, innerPath: entry.path },
+          })),
+        };
+      }
+
+      const output = answer.data;
+      const result = route.hooks?.afterRequest
+        ? await route.hooks.afterRequest({ output })
+        : output;
 
       return {
         data: {
-          [field.alias || field.name]: isBoolean
+          [key]: isBoolean
             ? typeof result === "boolean"
               ? result
               : true
