@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it, spyOn } from "bun:test";
+import { beforeAll, describe, expect, it, mock, spyOn } from "bun:test";
 import { TRPCError } from "@trpc/server";
 import { buildSchema } from "graphql";
 import { z } from "zod";
@@ -6,6 +6,7 @@ import { z } from "zod";
 import type { BunRequest } from "bun";
 import type { CreateTRPCHandlerOptions } from "./runtime";
 
+import { unsafeProcedureError } from "../databases/core/procedureErrors";
 import { claimsDigestOf } from "../utils/sessionVariables";
 
 // `singletons/env` parses process.env at module load. Ensure required vars exist
@@ -260,6 +261,66 @@ describe("createTRPCHandler procedures", () => {
     expect(() => handlerFor({ user: roleOf({ then: { handler: () => "ok" } }) })).toThrow(
       "Reserved words used in `router({})` call: then",
     );
+  });
+});
+
+describe("createTRPCHandler stored procedure errors", () => {
+  const failed = (code: string, message = "Stored procedure failed") => ({
+    data: { run_job: false },
+    errors: [{ message, path: ["run_job"], extensions: { code } }],
+  });
+  // The raw response: a JSONL stream link cannot run under the unit suite.
+  const errorOf = async (operatorQuery: () => Promise<unknown>, hooks = {}) => {
+    const user = roleOf({ closeJob: { type: "mutation", query: "query { ping }", hooks } }, {
+      ...stubGql(),
+      operatorQuery,
+    } as never);
+    const response = await mutate(handlerFor({ user }), "closeJob");
+    return { status: response.status, ...(await response.json()).error };
+  };
+
+  it.each([
+    ["UNIQUE_VIOLATION", "CONFLICT", 409],
+    ["CONFLICT", "CONFLICT", 409],
+    ["TIMEOUT", "GATEWAY_TIMEOUT", 504],
+    ["DATABASE_UNAVAILABLE", "SERVICE_UNAVAILABLE", 503],
+    ["INTERNAL_ERROR", "INTERNAL_SERVER_ERROR", 500],
+    ["FOREIGN_KEY_VIOLATION", "BAD_REQUEST", 400],
+    ["NOT_NULL_VIOLATION", "BAD_REQUEST", 400],
+    ["CHECK_VIOLATION", "BAD_REQUEST", 400],
+    ["INVALID_INPUT", "BAD_REQUEST", 400],
+    ["PROCEDURE_ERROR", "BAD_REQUEST", 400],
+  ])("throws %s as %s", async (reason, code, status) => {
+    const afterRequest = mock(() => "replaced");
+    const error = await errorOf(
+      async () => failed(reason, "Stored procedure failed: Order closed"),
+      {
+        afterRequest,
+      },
+    );
+    expect(error.status).toBe(status);
+    expect(error.message).toBe("Stored procedure failed: Order closed");
+    expect(error.data.code).toBe(code);
+    expect(error.data.reason).toBe(reason);
+    expect(error.data.stack).toBeUndefined();
+    expect(afterRequest).not.toHaveBeenCalled();
+  });
+
+  it("answers an unsafe state as INTERNAL_SERVER_ERROR, reason INTERNAL_ERROR", async () => {
+    const error = await errorOf(async () => {
+      throw unsafeProcedureError(new Error("lost"));
+    });
+    expect(error.status).toBe(500);
+    expect(error.message).toBe("Stored procedure transaction could not be completed");
+    expect(error.data.reason).toBe("INTERNAL_ERROR");
+  });
+
+  it("adds no reason to any other error", async () => {
+    const error = await errorOf(async () => {
+      throw new Error("boom");
+    });
+    expect(error.message).toBe("Internal server error");
+    expect("reason" in error.data).toBe(false);
   });
 });
 

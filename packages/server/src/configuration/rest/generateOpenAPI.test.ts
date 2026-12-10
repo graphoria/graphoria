@@ -786,6 +786,62 @@ describe("data schema of what the server answers", () => {
     });
   });
 
+  it("documents a stored procedure's error answers on a query-based mutation", () => {
+    const { storedProcedures } = createMockPG(
+      DatabaseStructureZod.parse({
+        tables: [],
+        storedProcedures: [{ schema: "public", name: "refresh_stats", parameters: [] }],
+      }),
+    );
+    const entities = { tables: [], storedProcedures };
+    const name = Object.keys(roleWith({}, entities).schema.getMutationType()!.getFields()).find(
+      (field) => field.includes("refresh_stats"),
+    )!;
+    const ERRORS = { $ref: "#/components/schemas/OperationErrors" };
+    const VALIDATION = { $ref: "#/components/schemas/ValidationError" };
+    // oxlint-disable-next-line typescript/no-explicit-any
+    const responsesOf = (role: ReturnType<typeof roleWith>, method = "post"): any =>
+      // oxlint-disable-next-line typescript/no-explicit-any
+      (generateOpenAPI({ role, options }).paths!["/probe"] as any)[method].responses;
+    // oxlint-disable-next-line typescript/no-explicit-any
+    const schemaOf = (responses: any, status: string) =>
+      responses[status].content["application/json"].schema;
+    const id = z.object({ id: z.number().int() });
+    const rest = { path: "/probe", method: "POST", body: id };
+
+    // Without input: a 400 is added.
+    const plain = responsesOf(roleWith(probe(`mutation { ${name} }`, "POST"), entities));
+    for (const status of ["400", "409", "500", "503", "504"])
+      expect(schemaOf(plain, status)).toEqual(ERRORS);
+
+    // With input: its 400 answers either.
+    const withInput = responsesOf(
+      roleWith({ probe: { query: `mutation { ${name} }`, input: id, rest } }, entities),
+    );
+    expect(schemaOf(withInput, "400")).toEqual({ anyOf: [VALIDATION, ERRORS] });
+    expect(schemaOf(withInput, "409")).toEqual(ERRORS);
+
+    // A handler-based mutation and a query operation keep their responses.
+    const handled = responsesOf(
+      roleWith({ probe: { input: id, output: id, rest, handler: () => ({ id: 1 }) } }, entities),
+    );
+    expect(schemaOf(handled, "400")).toEqual(VALIDATION);
+    const read = responsesOf(roleWith(probe("query { dbo_addresses { address_id } }")), "get");
+    for (const responses of [handled, read])
+      for (const status of ["409", "500", "503", "504"]) expect(responses[status]).toBeUndefined();
+    expect(read["400"]).toBeUndefined();
+
+    const { schemas } = generateOpenAPI({ role: roleWith({}), options }).components!;
+    // oxlint-disable-next-line typescript/no-explicit-any
+    const component = schemas!["OperationErrors"] as any;
+    // `data` is absent from the answer for a transaction whose outcome is unknown.
+    expect(component.required).toEqual(["errors"]);
+    const item = component.properties.errors.items;
+    expect(Object.keys(item.properties)).toEqual(["message", "path", "extensions"]);
+    expect(item.required).toEqual(["message"]);
+    expect(item.properties.extensions.properties.code.type).toBe("string");
+  });
+
   it("types a queue publisher's answer", () => {
     const { queues } = ConfigurationZod.parse({
       name: "publisher-test",

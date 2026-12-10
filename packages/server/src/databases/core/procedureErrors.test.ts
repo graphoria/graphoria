@@ -4,6 +4,7 @@ import type { DatabaseType } from "../../types/configuration";
 
 import {
   PROCEDURE_ERROR_MESSAGES,
+  PROCEDURE_HTTP_STATUS,
   ProcedureCallError,
   type ProcedureErrorCode,
   UNSAFE_PROCEDURE_MESSAGE,
@@ -354,5 +355,22 @@ describe("serverErrorOf", () => {
       }
     }
     expect(serverErrorOf("sqlite", pg("23503"))).toBeUndefined();
+  });
+});
+
+describe("PROCEDURE_HTTP_STATUS", () => {
+  it("gives each code its HTTP status", () => {
+    expect(PROCEDURE_HTTP_STATUS).toEqual({
+      UNIQUE_VIOLATION: 409,
+      CONFLICT: 409,
+      TIMEOUT: 504,
+      DATABASE_UNAVAILABLE: 503,
+      INTERNAL_ERROR: 500,
+      FOREIGN_KEY_VIOLATION: 400,
+      NOT_NULL_VIOLATION: 400,
+      CHECK_VIOLATION: 400,
+      INVALID_INPUT: 400,
+      PROCEDURE_ERROR: 400,
+    });
   });
 });

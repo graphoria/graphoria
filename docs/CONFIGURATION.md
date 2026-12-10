@@ -679,7 +679,7 @@ A SQL Server procedure that returns a non-zero value has failed too: the call an
 
 A mutation document runs its root fields in order. Those after a failed one do not run and are left out of `data`; those before it stay done, and there is no entry for the fields that were skipped. A response therefore holds at most one entry. Given `mutation { first: app_archive_order(p_id: 2) second: app_archive_order(p_id: 42) third: app_archive_order(p_id: 1) }`, `data` is `{ "first": true, "second": false }`, `errors` has one entry with `path: ["second"]`, and `third` did not run. Order 2 stays archived.
 
-This holds for every mutation document, whoever sends it: a GraphQL client, an operation's `query` or a cron job.
+This holds for every mutation document, whoever sends it: a GraphQL client, an operation's `query` or a cron job. An operation then answers the failure on each of its surfaces, REST and tRPC with an error status: see [When a stored procedure fails](./OPERATIONS.md#when-a-stored-procedure-fails).
 
 #### Transactions
 
@@ -777,7 +777,7 @@ Each call now runs in a transaction of its own. 0.7 ran the procedure with no tr
 
 Each call now has a deadline of 5 seconds, `PROCEDURE_TIMEOUT_MS`, or the engine's statement bound when that is shorter. 0.7 bounded a call by `QUERY_TIMEOUT_MS` on PostgreSQL (10 seconds by default) and by the pool's `requestTimeout` on SQL Server, and did not bound it on MySQL. A procedure that takes longer now answers `TIMEOUT` and is rolled back: give it a `timeout` of its own, or raise `PROCEDURE_TIMEOUT_MS`, where `0` sets no deadline (see [The deadline](#the-deadline)).
 
-A commit whose outcome is unknown now fails the whole request with HTTP 400, where 0.7 had no transaction to commit. A commit the database refuses is not that case: its field answers `false` with the error's code (see [Transactions](#transactions)).
+A commit whose outcome is unknown now fails the whole request, where 0.7 had no transaction to commit: `/graphql` answers HTTP 400, and an operation's REST route and tRPC procedure answer 500 (see [When a stored procedure fails](./OPERATIONS.md#when-a-stored-procedure-fails)). A commit the database refuses is not that case: its field answers `false` with the error's code (see [Transactions](#transactions)).
 
 Graphoria now needs Bun 1.4.5 or newer.
 

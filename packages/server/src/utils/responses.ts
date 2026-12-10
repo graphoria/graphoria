@@ -97,3 +97,9 @@ export class S503 extends ClientResponse {
     super(body, { ...init, status: 503 });
   }
 }
+
+export class S504 extends ClientResponse {
+  constructor(body?: object | null, init?: ResponseInit) {
+    super(body, { ...init, status: 504 });
+  }
+}

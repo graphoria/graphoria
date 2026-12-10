@@ -91,6 +91,21 @@ export const NotFoundError = BaseError.meta({
   },
 }).describe("Not found error");
 
+// A query-based mutation operation whose stored procedure failed. `data` is loose: the fields
+// after the failed one are absent, and an unknown transaction outcome answers no `data` at all.
+export const OperationErrors = z
+  .object({
+    data: z.record(z.string(), z.unknown()).optional(),
+    errors: z.array(
+      z.object({
+        message: z.string(),
+        path: z.array(z.string()).optional(),
+        extensions: z.object({ code: z.string() }).optional(),
+      }),
+    ),
+  })
+  .describe("Stored procedure errors of an operation");
+
 // Union of all errors
 export const ErrorResponse = z
   .union([ValidationError, UnauthorizedError, ForbiddenError, NotFoundError])
@@ -102,5 +117,6 @@ export const errors = {
   UnauthorizedError: convertFromZod(UnauthorizedError),
   ForbiddenError: convertFromZod(ForbiddenError),
   NotFoundError: convertFromZod(NotFoundError),
+  OperationErrors: convertFromZod(OperationErrors),
   ErrorResponse: convertFromZod(ErrorResponse),
 };

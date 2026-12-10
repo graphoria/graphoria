@@ -49,6 +49,7 @@ const operations = {
     trpc: {},
     handler: async () => "for the superadmin role",
   }),
+  logDup: operation({ type: "mutation", query: "mutation { app_sp_log_dup }", trpc: {} }),
 };
 
 type Router = TRPCRouterOf<{ operations: typeof operations }>;
@@ -185,6 +186,20 @@ describe.skipIf(!integrationEnabled)("tRPC surface", () => {
     expect(error).toBeInstanceOf(TRPCClientError);
     expect((error as TRPCClientError<Router>).data?.code).toBe("NOT_FOUND");
     expect(await clientFor(false, admin()).adminOnly.query()).toBe("for the superadmin role");
+  });
+
+  it("throws a coded error with its reason when a stored procedure fails", async () => {
+    const error = await clientFor(false, admin())
+      .logDup.mutate()
+      .catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(TRPCClientError);
+    const failure = error as TRPCClientError<Router>;
+    expect(failure.data?.code).toBe("CONFLICT");
+    expect(failure.data?.httpStatus).toBe(409);
+    expect(failure.data?.reason).toBe("UNIQUE_VIOLATION");
+    expect(failure.message).toBe(
+      "Stored procedure failed: a record with this value already exists.",
+    );
   });
 
   it("answers TOO_MANY_REQUESTS past the ceiling, with Retry-After on a stream's head too", async () => {

@@ -24,6 +24,9 @@ import type {
   TRPCQueryProcedure,
 } from "@trpc/server";
 import type { OperationTypes } from "../config";
+import type { ProcedureErrorCode } from "../databases/core/procedureErrors";
+
+export type { ProcedureErrorCode } from "../databases/core/procedureErrors";
 
 declare global {
   /**
@@ -68,7 +71,13 @@ type ProcedureOf<TName, TOperation> =
  * `satisfies ConfigurationFn`.
  */
 export type TRPCRouterOf<TConfig> = TRPCBuiltRouter<
-  { ctx: object; meta: object; errorShape: TRPCDefaultErrorShape; transformer: false },
+  {
+    ctx: object;
+    meta: object;
+    // `data.reason`: the code of the stored procedure whose failure the error reports.
+    errorShape: TRPCDefaultErrorShape & { data: { reason?: ProcedureErrorCode } };
+    transformer: false;
+  },
   {
     [
       TName in keyof OperationsOf<TConfig> as [
