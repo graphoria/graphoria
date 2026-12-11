@@ -175,6 +175,20 @@ export const selectOperation = (
   return named;
 };
 
+// A meta field is answered apart, and a field a fragment carried has no
+// source yet.
+const asRootFields = (
+  fields: SelectionAnalysis[],
+  entities: Pick<MergedEntities, "getResolverSource">,
+): SelectionAnalysis[] =>
+  fields
+    .filter((field) => !META_FIELDS.has(field.name))
+    .map((field) =>
+      field.source === undefined
+        ? { ...field, source: entities.getResolverSource(field.name) }
+        : field,
+    );
+
 // An analysis is cached per query text, and most documents hold nothing to
 // resolve: they should not pay for a walk on every request.
 const verdicts = new WeakMap<OperationAnalysis, boolean>();
@@ -201,17 +215,34 @@ export const resolveOperationSelections = (
 
   return {
     ...operation,
-    fields: resolveSelections(
-      operation.fields,
-      fragments,
-      (selection) => filterBasedOnDirective(selection, definitions, variables),
-      definitions,
-    )
-      .filter((field) => !META_FIELDS.has(field.name))
-      .map((field) =>
-        field.source === undefined
-          ? { ...field, source: entities.getResolverSource(field.name) }
-          : field,
+    fields: asRootFields(
+      resolveSelections(
+        operation.fields,
+        fragments,
+        (selection) => filterBasedOnDirective(selection, definitions, variables),
+        definitions,
       ),
+      entities,
+    ),
   };
 };
+
+/**
+ * The root fields an operation runs whatever its variables: fragments
+ * expanded, meta fields dropped, and every entry that carries @skip, @include
+ * or @when left out, whatever its arguments.
+ */
+export const fixedOperationFields = (
+  operation: OperationAnalysis,
+  fragments: FragmentAnalysis[],
+  entities: Pick<MergedEntities, "getResolverSource">,
+): SelectionAnalysis[] =>
+  asRootFields(
+    resolveSelections(
+      operation.fields,
+      fragments,
+      (selection) => !hasControlFlow(selection),
+      operation.variables ?? [],
+    ),
+    entities,
+  );

@@ -113,6 +113,7 @@ export const buildScenarios = async (store: Store): Promise<Scenario[]> => {
           return { data };
         },
         hasErrors: () => ({ hasErrors: false, errors: [] }),
+        assertProcedureBlock: () => {},
       } as never,
     );
 

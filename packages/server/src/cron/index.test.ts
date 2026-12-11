@@ -4,11 +4,12 @@ import { scheduledJobs } from "croner";
 import type { GqlQueryFn } from "../types/common";
 import type { CronJob } from "../types/configuration";
 import type { TickContext } from "../types/zod/cron";
-import type { StartCronJobsReturn } from "./index";
+import type { AssertQuery, StartCronJobsReturn } from "./index";
 
 import { installSpanSink, stringAttribute } from "../__test/spanSink";
 import { configureMetrics, createRegistry, setMetricsRegistry } from "../observability/metrics";
 import { activeSpanContext } from "../observability/tracing";
+import { procedureBlockMessage } from "../configuration/gql/procedureBlock";
 import { logger } from "../logging";
 
 // `singletons/env` parses process.env at module load. Ensure required vars exist
@@ -16,7 +17,11 @@ import { logger } from "../logging";
 process.env.ADMIN_SECRET ??= "test-admin-secret";
 process.env.JWT_SECRET ??= "test-jwt-secret";
 
-let startCronJobs: (jobs: CronJob[], gqlQuery: GqlQueryFn<true>) => Promise<StartCronJobsReturn>;
+let startCronJobs: (
+  jobs: CronJob[],
+  gqlQuery: GqlQueryFn<true>,
+  assertQuery: AssertQuery,
+) => Promise<StartCronJobsReturn>;
 
 beforeAll(async () => {
   ({ startCronJobs } = await import("./index"));
@@ -28,8 +33,12 @@ const gqlQuery = (async () => ({ data: {} })) as GqlQueryFn<true>;
 // with a name already taken, so every manager has to be torn down.
 let manager: StartCronJobsReturn | undefined;
 
-const start = async (jobs: CronJob[], query: GqlQueryFn<true> = gqlQuery) => {
-  manager = await startCronJobs(jobs, query);
+const start = async (
+  jobs: CronJob[],
+  query: GqlQueryFn<true> = gqlQuery,
+  assertQuery: AssertQuery = () => {},
+) => {
+  manager = await startCronJobs(jobs, query, assertQuery);
   return manager;
 };
 
@@ -169,6 +178,7 @@ describe("startCronJobs", () => {
             } as CronJob,
           ],
           gqlQuery,
+          () => {},
         ),
       ).rejects.toThrow('Cron job "unparsable" has a query that does not parse');
 
@@ -177,6 +187,99 @@ describe("startCronJobs", () => {
       // Nothing holds a job the boot scheduled before it failed: no manager came back.
       scheduledJobs.find((job) => job.name === "kept_before_refusal")?.stop();
     }
+  });
+
+  describe("the check of a job's query", () => {
+    const refusal = procedureBlockMessage("notify");
+    const nightly = {
+      name: "nightly",
+      pattern: "0 0 1 1 *",
+      catchErrors: true,
+      query: "mutation { a notify b }",
+    } as CronJob;
+    const MESSAGE = `Cron job "nightly" has an invalid query: ${refusal}`;
+    const refuse = () => {
+      throw new Error(refusal);
+    };
+    const yearly = (name: string, extra: Partial<CronJob> = {}) =>
+      ({ name, pattern: "0 0 1 1 *", catchErrors: true, ...extra }) as CronJob;
+
+    it("fails the boot for a job whose query the check refuses, naming the job", async () => {
+      await expect(startCronJobs([nightly], gqlQuery, refuse)).rejects.toThrow(MESSAGE);
+    });
+
+    it("schedules no job when the check refuses a later one", async () => {
+      const kept = yearly("kept_before_check", { query: "query { ping }" });
+      const refuseNightly = (query: string) => {
+        if (query === nightly.query) refuse();
+      };
+
+      try {
+        await expect(startCronJobs([kept, nightly], gqlQuery, refuseNightly)).rejects.toThrow(
+          MESSAGE,
+        );
+
+        expect(scheduledJobs.some((job) => job.name === kept.name)).toBe(false);
+      } finally {
+        scheduledJobs.find((job) => job.name === kept.name)?.stop();
+      }
+    });
+
+    it("hands the check the job's query and variables", async () => {
+      const seen: unknown[][] = [];
+      const record = (...given: unknown[]) => {
+        seen.push(given);
+      };
+      const split = "mutation($notify: Boolean!) { a }";
+
+      const cron = await start(
+        [
+          yearly("checked_with_variables", { query: split, variables: { notify: true } }),
+          yearly("checked_without_variables", { query: "mutation { b }" }),
+        ],
+        gqlQuery,
+        record,
+      );
+      cron.schedule(yearly("added_with_variables", { query: split, variables: { notify: false } }));
+      cron.schedule(yearly("added_without_variables", { query: "mutation { c }" }));
+
+      expect(seen).toEqual([
+        [split, { notify: true }],
+        ["mutation { b }", {}],
+        [split, { notify: false }],
+        ["mutation { c }", {}],
+      ]);
+    });
+
+    it("refuses such a job in schedule()", async () => {
+      const cron = await start([], gqlQuery, refuse);
+
+      expect(() => cron.schedule(nightly)).toThrow(MESSAGE);
+      expect(cron.getJob("nightly")).toBeUndefined();
+    });
+
+    it("does not check a job without a query", async () => {
+      const check = mock(() => {});
+
+      const cron = await start([yearly("unchecked_at_boot")], gqlQuery, check);
+      cron.schedule(yearly("unchecked_when_added"));
+
+      expect(check).not.toHaveBeenCalled();
+    });
+
+    it("checks a query only once it parses", async () => {
+      const unparsable = { ...nightly, query: "mutation {" };
+
+      await expect(startCronJobs([unparsable], gqlQuery, refuse)).rejects.toThrow(
+        'Cron job "nightly" has a query that does not parse',
+      );
+
+      const cron = await start([], gqlQuery, refuse);
+
+      expect(() => cron.schedule(unparsable)).toThrow(
+        'Cron job "nightly" has a query that does not parse',
+      );
+    });
   });
 
   describe("a query that returns errors", () => {

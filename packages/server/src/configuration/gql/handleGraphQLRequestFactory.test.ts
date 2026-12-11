@@ -1469,6 +1469,121 @@ describe("handleGraphQLRequestFactory.handler — a mutation's stored procedures
   });
 });
 
+describe("handleGraphQLRequestFactory — an operator document's procedures at boot", () => {
+  const check = (query: string, variables?: Record<string, unknown>) => () =>
+    factoryFn(buildEntities()).assertProcedureBlock(query, variables);
+
+  const between = (publisher: string) =>
+    `mutation($notify: Boolean!) { a: run_job ${publisher} b: run_other }`;
+  const PUBLISH = 'queue_publish(data: "x")';
+  const REFUSAL = procedureBlockMessage("queue_publish");
+
+  it("refuses a fixed layout with a field of another kind between two procedure fields", () => {
+    expect(check(`mutation { a: run_job ${PUBLISH} b: run_other }`)).toThrow(REFUSAL);
+  });
+
+  it("passes a document whose procedure fields are consecutive", () => {
+    expect(check(`mutation { ${PUBLISH} a: run_job b: run_other }`)).not.toThrow();
+  });
+
+  it.each(["@skip(if: false)", "@include(if: $notify)", '@when(and: ["$notify"])'])(
+    "passes a field that %s can leave out, whatever its arguments",
+    (directive) => {
+      expect(check(between(`${PUBLISH} ${directive}`))).not.toThrow();
+    },
+  );
+
+  it("expands fragments", () => {
+    const spread = (block: string) => `mutation($notify: Boolean!) { ...Block } ${block}`;
+
+    expect(
+      check(spread(`fragment Block on Mutation { a: run_job ${PUBLISH} b: run_other }`)),
+    ).toThrow(REFUSAL);
+    expect(
+      check(
+        spread(
+          `fragment Block on Mutation { a: run_job ... on Mutation @include(if: $notify) { ${PUBLISH} } b: run_other }`,
+        ),
+      ),
+    ).not.toThrow();
+  });
+
+  it("does not count __typename", () => {
+    expect(check("mutation { a: run_job __typename b: run_other }")).not.toThrow();
+    expect(
+      check(
+        "mutation { a: run_job ...Meta b: run_other } fragment Meta on Mutation { __typename }",
+      ),
+    ).not.toThrow();
+  });
+
+  it("checks only a mutation, the document's first operation", () => {
+    const split = `mutation Split { a: run_job ${PUBLISH} b: run_other }`;
+
+    expect(check("query { users { id } }")).not.toThrow();
+    expect(check(`query First { users { id } } ${split}`)).not.toThrow();
+    expect(check(`${split} query Second { users { id } }`)).toThrow(REFUSAL);
+  });
+
+  it("reads no field of an operation that is not a mutation", () => {
+    const analysis = analyzeQueryModule.analyzeQuery(
+      `mutation { a: run_job ${PUBLISH} b: run_other }`,
+      buildEntities(),
+    );
+    const asQuery = {
+      ...analysis,
+      operations: [{ ...analysis.operations[0], operation: "query" }],
+    };
+
+    expect(() => factoryFn(buildEntities()).assertProcedureBlock(asQuery)).not.toThrow();
+  });
+
+  it("passes a document it cannot analyze", () => {
+    expect(check("mutation {")).not.toThrow();
+    expect(check("mutation {", {})).not.toThrow();
+  });
+
+  it("passes a document it cannot resolve with its variables", () => {
+    expect(
+      check(`mutation { a: run_job ${PUBLISH} @include(if: $undeclared) b: run_other }`, {}),
+    ).not.toThrow();
+  });
+
+  it("checks a document that is already analyzed", () => {
+    const analysis = analyzeQueryModule.analyzeQuery(
+      `mutation { a: run_job ${PUBLISH} b: run_other }`,
+      buildEntities(),
+    );
+
+    expect(() => factoryFn(buildEntities()).assertProcedureBlock(analysis)).toThrow(REFUSAL);
+  });
+
+  describe("given variables, it reads the layout they run", () => {
+    it.each([
+      ["@include(if: $notify)", true],
+      ["@skip(if: $notify)", false],
+      ['@when(and: ["$notify"])', true],
+    ])("under %s", (directive, kept) => {
+      const split = between(`${PUBLISH} ${directive}`);
+
+      expect(check(split, { notify: kept })).toThrow(REFUSAL);
+      expect(check(split, { notify: !kept })).not.toThrow();
+      expect(check(split)).not.toThrow();
+    });
+
+    it("keeps a field its directive's literal keeps", () => {
+      const split = between(`${PUBLISH} @skip(if: false)`);
+
+      expect(check(split, {})).toThrow(REFUSAL);
+      expect(check(split)).not.toThrow();
+    });
+
+    it("refuses a document with no directive, as it does with no variables", () => {
+      expect(check(`mutation { a: run_job ${PUBLISH} b: run_other }`, {})).toThrow(REFUSAL);
+    });
+  });
+});
+
 describe("handleGraphQLRequestFactory.handler — operation field over a failed procedure", () => {
   // oxlint-disable-next-line typescript/no-explicit-any
   let databases: any;

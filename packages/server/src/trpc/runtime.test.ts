@@ -45,6 +45,7 @@ const stubGql = (data: unknown = null, hasErrors = false) => ({
   operatorQuery: async (..._args: any[]) => ({ data }),
   sessionlessQuery: async () => ({ data }),
   hasErrors: () => ({ hasErrors, errors: [] }),
+  assertProcedureBlock: () => {},
 });
 
 // A role's real REST factory over stub entities: the router is built from the

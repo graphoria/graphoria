@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { BunRequest } from "bun";
 
 import { PROCEDURE_HTTP_STATUS, unsafeProcedureError } from "../../databases/core/procedureErrors";
+import { procedureBlockMessage } from "../gql/procedureBlock";
 import { claimsDigestOf } from "../../utils/sessionVariables";
 
 // `singletons/env` parses process.env at module load. Ensure required vars exist
@@ -30,6 +31,7 @@ const stubGql = () =>
     handler: async () => ({ data: null }),
     operatorQuery: async () => ({ data: null }),
     hasErrors: () => ({ hasErrors: false, errors: [] }),
+    assertProcedureBlock: () => {},
   }) as const;
 
 // oxlint-disable-next-line typescript/no-explicit-any
@@ -38,6 +40,7 @@ const stubGqlWithData = (data: any) =>
     handler: async () => ({ data }),
     operatorQuery: async () => ({ data }),
     hasErrors: () => ({ hasErrors: false, errors: [] }),
+    assertProcedureBlock: () => {},
   }) as const;
 
 const stubEntities = (
@@ -361,6 +364,53 @@ describe("handleRESTRequestFactory query validation", () => {
     );
 
     expect(factory.operationsEnhanced.hidden.hasError).toBe(true);
+  });
+
+  describe("the order of a mutation's stored procedures", () => {
+    const refusing = () => ({
+      ...stubGql(),
+      assertProcedureBlock: mock(() => {
+        throw new Error(procedureBlockMessage("notify"));
+      }),
+    });
+
+    it("fails the boot for an operation whose query the superadmin's handler refuses", () => {
+      expect(() =>
+        handleRESTRequestFactory(stubEntities("archive_order", operation), refusing()),
+      ).toThrow(`Endpoint archive_order has invalid query: ${procedureBlockMessage("notify")}`);
+    });
+
+    it("hands the check the operation's analyzed query, and no variables", () => {
+      const gql = { ...stubGql(), assertProcedureBlock: mock((..._given: unknown[]) => {}) };
+
+      handleRESTRequestFactory(stubEntities("archive_order", operation), gql);
+
+      expect(gql.assertProcedureBlock.mock.calls).toEqual([
+        [
+          expect.objectContaining({
+            operations: [expect.objectContaining({ operation: "query" })],
+          }),
+        ],
+      ]);
+    });
+
+    it("checks an operation's query only on the superadmin's pass", () => {
+      const role = refusing();
+      const superadmin = refusing();
+
+      handleRESTRequestFactory(stubEntities("archive_order", operation), role, null, superadmin);
+
+      expect(role.assertProcedureBlock).not.toHaveBeenCalled();
+      expect(superadmin.assertProcedureBlock).not.toHaveBeenCalled();
+    });
+
+    it("does not check an operation without a query", () => {
+      const gql = refusing();
+
+      handleRESTRequestFactory(stubEntities("custom", { handler: async () => null }), gql);
+
+      expect(gql.assertProcedureBlock).not.toHaveBeenCalled();
+    });
   });
 });
 
@@ -1085,6 +1135,7 @@ describe("handleRESTRequestFactory statement timeout", () => {
         return { data: { ping: true } };
       },
       hasErrors: () => ({ hasErrors: false, errors: [] }),
+      assertProcedureBlock: () => {},
     }) as const;
 
   it("passes the operation's timeout to the query", async () => {

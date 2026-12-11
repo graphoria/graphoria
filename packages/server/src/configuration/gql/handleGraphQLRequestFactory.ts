@@ -38,7 +38,11 @@ import { depthLimitRule, isDepthLimitError } from "../../analyzeQuery/depthLimit
 import { CONTROL_FLOW_DIRECTIVES } from "../../analyzeQuery/directiveUtils";
 import { introspectionLimitRule } from "../../analyzeQuery/introspectionLimit";
 import { reservedVariableNamesRule } from "../../analyzeQuery/reservedVariables";
-import { resolveOperationSelections, selectOperation } from "../../analyzeQuery/resolveSelections";
+import {
+  fixedOperationFields,
+  resolveOperationSelections,
+  selectOperation,
+} from "../../analyzeQuery/resolveSelections";
 import { resolveVariables } from "../../analyzeQuery/resolveVariables";
 import {
   operatorValuesRule,
@@ -1061,7 +1065,37 @@ export const handleGraphQLRequestFactory = (
     return operatorQuery(query, variables, req);
   };
 
-  return { ...gql, operatorQuery, sessionlessQuery };
+  /**
+   * Throws the refusal when an operator document's layout splits its unit fields.
+   * Without `variables` (an operation) it reads the fixed layout. With them (a
+   * cron job) it reads the layout a request with those variables runs. Passes a
+   * document it cannot analyze, expand or resolve.
+   */
+  const assertProcedureBlock = (
+    query: string | AnalysisResult,
+    variables?: Record<string, unknown>,
+  ) => {
+    let fields: SelectionAnalysis[];
+
+    try {
+      const analysis = isString(query) ? analyzeQuery(query, entities) : query;
+      // An operator document runs its first operation.
+      const [operation] = analysis.operations;
+
+      if (operation?.operation !== "mutation") return;
+
+      fields = variables
+        ? resolveOperationSelections(operation, analysis.fragments, variables, entities).fields
+        : fixedOperationFields(operation, analysis.fragments, entities);
+    } catch {
+      // Left to fail when it runs, as it does without this check.
+      return;
+    }
+
+    findProcedureBlock(fields, isUnitField, keyOf);
+  };
+
+  return { ...gql, operatorQuery, sessionlessQuery, assertProcedureBlock };
 };
 
 export type HandleGraphQLRequest = ReturnType<typeof handleGraphQLRequestFactory>;

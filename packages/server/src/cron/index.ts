@@ -58,6 +58,18 @@ const assertSessionless = (config: CronJob) => {
   }
 };
 
+export type AssertQuery = (query: string, variables: Record<string, unknown>) => void;
+
+// Read with the variables every tick runs it with.
+const assertProcedureBlockOf = (config: CronJob, assertQuery: AssertQuery) => {
+  if (config.query === undefined) return;
+  try {
+    assertQuery(config.query, config.variables ?? {});
+  } catch (error) {
+    throw new Error(`Cron job "${config.name}" has an invalid query: ${(error as Error).message}`);
+  }
+};
+
 /**
  * Create a scheduled cron job
  */
@@ -201,7 +213,11 @@ const createScheduledJob = (config: CronJob, gqlQuery: GqlQueryFn<true>): Schedu
 /**
  * Start cron connections and return management functions
  */
-export const startCronJobs = async (jobs: CronJob[], gqlQuery: GqlQueryFn<true>) => {
+export const startCronJobs = async (
+  jobs: CronJob[],
+  gqlQuery: GqlQueryFn<true>,
+  assertQuery: AssertQuery,
+) => {
   const log = logger("cron");
   const scheduledJobs = new Map<string, ScheduledCronJob>();
 
@@ -211,6 +227,7 @@ export const startCronJobs = async (jobs: CronJob[], gqlQuery: GqlQueryFn<true>)
   for (const jobConfig of jobs) {
     assertParses(jobConfig);
     assertSessionless(jobConfig);
+    assertProcedureBlockOf(jobConfig, assertQuery);
   }
 
   // Schedule all jobs
@@ -309,6 +326,7 @@ export const startCronJobs = async (jobs: CronJob[], gqlQuery: GqlQueryFn<true>)
       }
       assertParses(config);
       assertSessionless(config);
+      assertProcedureBlockOf(config, assertQuery);
       const scheduled = createScheduledJob(config, gqlQuery);
       scheduledJobs.set(config.name, scheduled);
       return scheduled;
