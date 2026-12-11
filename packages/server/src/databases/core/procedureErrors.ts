@@ -119,6 +119,7 @@ const MYSQL_ERRNO: Record<number, ProcedureErrorCode> = {
   1366: "INVALID_INPUT",
   1406: "INVALID_INPUT",
   1213: "CONFLICT",
+  3101: "CONFLICT",
   1205: "TIMEOUT",
   3024: "TIMEOUT",
   1317: "TIMEOUT",

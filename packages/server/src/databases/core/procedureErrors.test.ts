@@ -82,6 +82,7 @@ const rows: Row[] = [
   ["mysql", mysql(1366), "INVALID_INPUT"],
   ["mysql", mysql(1406), "INVALID_INPUT"],
   ["mysql", mysql(1213), "CONFLICT"],
+  ["mysql", mysql(3101, "40000"), "CONFLICT"],
   ["mysql", mysql(1205), "TIMEOUT"],
   ["mysql", mysql(3024), "TIMEOUT"],
   ["mysql", mysql(1317), "TIMEOUT"],
