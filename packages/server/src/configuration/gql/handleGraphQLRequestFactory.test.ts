@@ -1486,6 +1486,13 @@ describe("handleGraphQLRequestFactory — an operator document's procedures at b
     expect(check(`mutation { ${PUBLISH} a: run_job b: run_other }`)).not.toThrow();
   });
 
+  it("refuses a plain document that repeats a procedure's key around a field of another kind", () => {
+    const repeated = `mutation { a: run_job ${PUBLISH} a: run_job }`;
+
+    expect(check(repeated)).toThrow(REFUSAL);
+    expect(check(repeated, {})).toThrow(REFUSAL);
+  });
+
   it.each(["@skip(if: false)", "@include(if: $notify)", '@when(and: ["$notify"])'])(
     "passes a field that %s can leave out, whatever its arguments",
     (directive) => {

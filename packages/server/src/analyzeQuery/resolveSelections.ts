@@ -230,7 +230,9 @@ export const resolveOperationSelections = (
 /**
  * The root fields an operation runs whatever its variables: fragments
  * expanded, meta fields dropped, and every entry that carries @skip, @include
- * or @when left out, whatever its arguments.
+ * or @when left out, whatever its arguments. A document with nothing to
+ * resolve is read field by field, as a request reads it: merging a key it
+ * repeats would check a layout no request runs.
  */
 export const fixedOperationFields = (
   operation: OperationAnalysis,
@@ -238,11 +240,13 @@ export const fixedOperationFields = (
   entities: Pick<MergedEntities, "getResolverSource">,
 ): SelectionAnalysis[] =>
   asRootFields(
-    resolveSelections(
-      operation.fields,
-      fragments,
-      (selection) => !hasControlFlow(selection),
-      operation.variables ?? [],
-    ),
+    needsResolution(operation.fields)
+      ? resolveSelections(
+          operation.fields,
+          fragments,
+          (selection) => !hasControlFlow(selection),
+          operation.variables ?? [],
+        )
+      : operation.fields,
     entities,
   );

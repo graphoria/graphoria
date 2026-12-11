@@ -497,6 +497,16 @@ describe("fixedOperationFields", () => {
     expect(names(fields)).toEqual(["a"]);
   });
 
+  it("keeps both occurrences of a repeated key in a plain document, as a request runs them", () => {
+    const fields = fixedOperationFields(
+      operation([field("a"), field("q"), field("a")]),
+      [],
+      entities,
+    );
+
+    expect(names(fields)).toEqual(["a", "q", "a"]);
+  });
+
   it("gives a field without a source its resolver's", () => {
     const tagged = { name: "x", source: EntitySource.TABLE };
     const fields = fixedOperationFields(
