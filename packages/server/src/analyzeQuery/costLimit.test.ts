@@ -35,6 +35,10 @@ const schema = buildSchema(`
   type Viewer {
     task: Task!
   }
+
+  type Mutation {
+    app_archive_order(p_id: Int!): Boolean
+  }
 `);
 
 const pageLimits = { defaultPageSize: 100, maxPageSize: 1000 };
@@ -164,5 +168,19 @@ describe("checkQueryCost", () => {
 
     expect(check(query, 10_000, { n: 1 })).toBeNull();
     expect(check(query, 10_000, { n: 1000 })).not.toBeNull();
+  });
+
+  it("charges a mutation 1 per stored procedure call, so the budget caps the calls of one document", () => {
+    const calls = Array.from(
+      { length: 50 },
+      (_, index) => `c${index + 1}: app_archive_order(p_id: ${index + 1})`,
+    );
+    const mutation = `mutation Many { ${calls.join(" ")} }`;
+
+    expect(cost(mutation)).toBe(50);
+    expect(check(mutation, 50)).toBeNull();
+    expect(check(mutation, 10)?.message).toContain(
+      "Estimated query cost of 50 exceeds the maximum allowed cost of 10",
+    );
   });
 });
