@@ -148,12 +148,15 @@ Open gap; see [Security Model](./SECURITY_MODEL.md#mysql-bounds-fewer-statements
 **SQLite is not bounded at all**: bun:sqlite runs a statement on the event loop and cannot interrupt it. Boot warns. See [Configuration](./CONFIGURATION.md#sqlite).
 
 **A stored procedure call has a deadline of its own, on `pg`, `mssql` and `mysql` alike.**
-`PROCEDURE_TIMEOUT_MS` bounds one call, from the wait for a connection to the end of the procedure,
-in milliseconds, defaulting to `5000`. On `pg` and `mssql` the bound is the shorter of it and the
-engine's own row above. A call that passes it is stopped at the database, rolled back, and answers
-`TIMEOUT`; on `mysql` that takes a `KILL CONNECTION` from a second pooled connection.
-`PROCEDURE_TIMEOUT_MS=0` sets no deadline and logs a warning at boot: a call is then bounded by the
-table above, which on `mysql` means not at all. See
+`PROCEDURE_TIMEOUT_MS` bounds one call, in milliseconds, defaulting to `5000`: from the wait for a
+connection to the end of the procedure for a mutation's first call on a database, and the procedure
+alone for its later calls there, which run on the same connection. On `pg` and `mssql` the bound is
+the shorter of it and the engine's own row above. A call that passes it is stopped at the database
+and answers `TIMEOUT`, and the mutation's other stored procedure calls are rolled back with it; on
+`mysql` that takes a `KILL CONNECTION` from a second pooled connection. The deadline is per call,
+not per mutation: [`MAX_QUERY_COST`](#query-cost) bounds how many calls a caller's document makes,
+at 1 per root field. `PROCEDURE_TIMEOUT_MS=0` sets no deadline and logs a warning at boot: a call is
+then bounded by the table above, which on `mysql` means not at all. See
 [The deadline](./CONFIGURATION.md#the-deadline).
 
 Three overrides, in precedence order:

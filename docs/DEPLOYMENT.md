@@ -325,6 +325,12 @@ detail.
   plus `SHUTDOWN_TIMEOUT_MS`, plus one second of teardown. Docker waits 10 seconds by default
   (8 + 1 fits); Kubernetes 30 (5 + 8 + 1 fits). Past the grace period the process is killed
   mid-drain, so raising `SHUTDOWN_TIMEOUT_MS` means raising the grace period too.
+- **Stored procedures can outlast the drain.** A mutation that calls several stored procedures takes
+  up to the sum of their deadlines, then up to 5 seconds per PostgreSQL constraint check and per
+  commit. When the drain ends first, a database whose `COMMIT` was not sent rolls back, and one
+  whose `COMMIT` is in flight has an unknown outcome: its caller gets no answer.
+  `SHUTDOWN_TIMEOUT_MS` should cover the longest such mutation. See
+  [Transactions](./CONFIGURATION.md#transactions).
 - **Kubernetes needs a `preStop` delay.** The listener closes the moment SIGTERM arrives, and
   `/health/ready` keeps answering `200` until then; it is removing the pod's endpoint that takes it
   out of rotation, and that reaches the gateway a little after SIGTERM does. A `preStop` sleep

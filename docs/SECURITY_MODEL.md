@@ -359,7 +359,9 @@ could only reject the operator's own intent.
 
 A stored procedure call is bounded apart from the statement timeout, by `PROCEDURE_TIMEOUT_MS`
 (`5000` by default) or the procedure's own `timeout`. The deadline covers the wait for a connection
-as well as the procedure, so a slow procedure holds one pooled connection for a bounded time. See
+as well as the procedure, so a slow procedure holds one pooled connection for a bounded time. It
+bounds one call, not a mutation that makes several: see
+[The deadline](./CONFIGURATION.md#the-deadline) for what such a mutation holds, and
 [Statement timeout](./LIMITS.md#statement-timeout).
 
 **The query cost budget ships off too.** Depth bounds how deep a query nests and the page size
@@ -481,12 +483,22 @@ hook — so the bound rides in the SQL text as a `MAX_EXECUTION_TIME` optimiser 
 documented rather than closed because the alternative is a pinned connection and an extra round trip
 on every query.
 
-A stored procedure call is not part of that gap. It pays for the pinned connection already,
-since it runs in a transaction of its own, and it has a deadline on every engine:
-`PROCEDURE_TIMEOUT_MS`, `5000` by default, or the procedure's own `timeout`. On MySQL the deadline is
-enforced by killing the call's connection from a second one. When no second connection is free within
-a second, the call's connection is closed from the client instead, and the procedure can run on until
-it next writes to the network. See [The deadline](./CONFIGURATION.md#the-deadline).
+A stored procedure call is not part of that gap. It pays for the pinned connection already, since it
+runs in its mutation document's transaction, and it has a deadline on every engine:
+`PROCEDURE_TIMEOUT_MS`, `5000` by default, or the procedure's own `timeout`. On MySQL the deadline
+is enforced by killing the call's connection from a second one, which also rolls back what the
+document's earlier calls wrote on that database. When no second connection is free within a second,
+the call's connection is closed from the client instead, and the procedure can run on until it next
+writes to the network. See [The deadline](./CONFIGURATION.md#the-deadline).
+
+That deadline bounds one call, not the document. A mutation document holds its transactions, and
+their locks, from its first stored procedure call until its commits: for up to the sum of its calls'
+deadlines, plus its constraint checks and commits. A caller chooses how many calls its document
+makes, so fifty aliased calls at the default deadline can hold the first call's locks for up to 250
+seconds.
+`MAX_QUERY_COST` bounds that: every root field costs 1, and a document over the budget runs nothing.
+`RATE_LIMIT_MAX` bounds how many such documents a caller sends. Both ship off, and nothing else caps
+the stored procedure fields of one document.
 
 ### SQLite bounds no statement
 
