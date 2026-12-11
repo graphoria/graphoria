@@ -62,6 +62,8 @@ const rows: Row[] = [
   ["pg", pg("40P01"), "CONFLICT"],
   ["pg", pg("57014"), "TIMEOUT"],
   ["pg", pg("57P01"), "DATABASE_UNAVAILABLE"],
+  ["pg", pg("25P03", "driver text", "FATAL"), "DATABASE_UNAVAILABLE"],
+  ["pg", pg("25P04", "driver text", "FATAL"), "DATABASE_UNAVAILABLE"],
   ["pg", pg("P0001"), "PROCEDURE_ERROR"],
   ["pg", pg("AB123"), "INTERNAL_ERROR"],
   ...connectionNames.map((name): Row => [
@@ -317,6 +319,8 @@ describe("serverErrorOf", () => {
 
   it("finds no refusal in an answer that ends the session: the commit may have gone through", () => {
     expect(serverErrorOf("pg", pg("57P01", "driver text", "FATAL"))).toBeUndefined();
+    expect(serverErrorOf("pg", pg("25P03", "driver text", "FATAL"))).toBeUndefined();
+    expect(serverErrorOf("pg", pg("25P04", "driver text", "FATAL"))).toBeUndefined();
     expect(serverErrorOf("pg", pg("XX000", "driver text", "PANIC"))).toBeUndefined();
     expect(serverErrorOf("mssql", wrapped(tedious(596, 21)))).toBeUndefined();
     expect(serverErrorOf("mssql", wrapped(tedious(3930, 20)))).toBeUndefined();
