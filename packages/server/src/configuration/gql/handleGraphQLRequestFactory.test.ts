@@ -1469,6 +1469,110 @@ describe("handleGraphQLRequestFactory.handler — a mutation's stored procedures
   });
 });
 
+describe("handleGraphQLRequestFactory.handler — a mutation's stored procedures on their sessions", () => {
+  type Engine = "pg" | "mysql";
+  type CallStoredProcedure = (typeof databaseAdapters)[Engine]["callStoredProcedure"];
+
+  const originals = {
+    pg: databaseAdapters.pg.callStoredProcedure,
+    mysql: databaseAdapters.mysql.callStoredProcedure,
+  };
+  // `<database>.<step>`, written as the unit asks a session for each step.
+  let log: string[];
+  // What a database's statement rejects with.
+  let failing: Record<string, unknown>;
+
+  // Stands in for an engine only: the executor and the unit are the real ones,
+  // and the session a call opens records what the unit asks of it.
+  const engine =
+    (dbType: Engine): CallStoredProcedure =>
+    async (sp, _variables, unit) => {
+      const database = sp.db!.name;
+      const step = (name: string, failure?: unknown) => async () => {
+        log.push(`${database}.${name}`);
+        if (failure) throw failure;
+      };
+
+      await unit.call({
+        database,
+        procedure: sp.resolverName,
+        dbType,
+        transactional: sp.transactional,
+        deadlineMs: undefined,
+        statement: sp.resolverName,
+        open: async () => ({
+          begin: step("begin"),
+          execute: step("execute", failing[database]),
+          commit: step("commit"),
+          rollback: step("rollback"),
+          cancel: step("cancel"),
+          release: step("release"),
+          discard: step("discard"),
+          ...(dbType === "pg" && { checkConstraints: step("check") }),
+        }),
+      });
+    };
+
+  const run = (query: string) => factoryFn(buildEntities()).handler(query, {}, fakeReq, undefined);
+
+  const givenBack = (entry: string) => entry.endsWith(".release") || entry.endsWith(".discard");
+
+  beforeEach(() => {
+    log = [];
+    failing = {};
+    databaseAdapters.pg.callStoredProcedure = engine("pg");
+    databaseAdapters.mysql.callStoredProcedure = engine("mysql");
+  });
+
+  afterEach(() => {
+    databaseAdapters.pg.callStoredProcedure = originals.pg;
+    databaseAdapters.mysql.callStoredProcedure = originals.mysql;
+  });
+
+  it("runs the fields in one transaction per database and commits each after the last field", async () => {
+    expect(await run("mutation { a: run_job b: run_other c: run_job }")).toEqual({
+      data: { a: true, b: true, c: true },
+    });
+
+    expect(log.filter((entry) => !givenBack(entry))).toEqual([
+      "one.begin",
+      "one.execute",
+      "two.begin",
+      "two.execute",
+      "one.execute",
+      "one.check",
+      "one.commit",
+      "two.commit",
+    ]);
+    expect(log.filter(givenBack).sort()).toEqual(["one.release", "two.release"]);
+  });
+
+  it("rolls every database back and commits none when a later field's procedure fails", async () => {
+    failing.two = Object.assign(new Error("Duplicate entry 'x' for key 'jobs.code'"), {
+      errno: 1062,
+    });
+
+    expect(await run("mutation { a: run_job b: run_other c: run_job }")).toEqual({
+      data: { a: false, b: false },
+      errors: [
+        {
+          message: UNIQUE_FAILURE.error.message,
+          path: ["b"],
+          extensions: { code: "UNIQUE_VIOLATION" },
+        },
+      ],
+    });
+
+    expect(log.slice(0, 4)).toEqual(["one.begin", "one.execute", "two.begin", "two.execute"]);
+    expect(log.slice(4).sort()).toEqual([
+      "one.release",
+      "one.rollback",
+      "two.release",
+      "two.rollback",
+    ]);
+  });
+});
+
 describe("handleGraphQLRequestFactory — an operator document's procedures at boot", () => {
   const check = (query: string, variables?: Record<string, unknown>) => () =>
     factoryFn(buildEntities()).assertProcedureBlock(query, variables);
