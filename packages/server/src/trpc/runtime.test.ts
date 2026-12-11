@@ -307,6 +307,30 @@ describe("createTRPCHandler stored procedure errors", () => {
     expect(afterRequest).not.toHaveBeenCalled();
   });
 
+  it("throws the code's error for a failed two-procedure unit", async () => {
+    const afterRequest = mock(() => "replaced");
+
+    const error = await errorOf(
+      async () => ({
+        data: { a: false, b: false },
+        errors: [
+          {
+            message: "Stored procedure failed: a record with this value already exists.",
+            path: ["b"],
+            extensions: { code: "UNIQUE_VIOLATION" },
+          },
+        ],
+      }),
+      { afterRequest },
+    );
+
+    expect(error.status).toBe(409);
+    expect(error.message).toBe("Stored procedure failed: a record with this value already exists.");
+    expect(error.data.code).toBe("CONFLICT");
+    expect(error.data.reason).toBe("UNIQUE_VIOLATION");
+    expect(afterRequest).not.toHaveBeenCalled();
+  });
+
   it("answers an unsafe state as INTERNAL_SERVER_ERROR, reason INTERNAL_ERROR", async () => {
     const error = await errorOf(async () => {
       throw unsafeProcedureError(new Error("lost"));

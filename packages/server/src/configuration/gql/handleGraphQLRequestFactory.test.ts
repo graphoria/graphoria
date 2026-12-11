@@ -1590,12 +1590,12 @@ describe("handleGraphQLRequestFactory.handler — operation field over a failed 
   let spy: ReturnType<typeof spyOn>;
   const afterRequest = mock(({ output }: { output: unknown }) => output);
 
-  // One query-based route serves both operation fields: its query runs `run_job`.
-  const run = (query: string) => {
+  // One query-based route serves both operation fields: its query is `inner`.
+  const run = (query: string, inner = "mutation { run_job }") => {
     const entities = buildEntities();
     const route = () => ({
       hasError: false,
-      queryStructure: analyzeQueryModule.analyzeQuery("mutation { run_job }", entities),
+      queryStructure: analyzeQueryModule.analyzeQuery(inner, entities),
       hooks: { afterRequest },
     });
     const operations = () => ({
@@ -1629,6 +1629,23 @@ describe("handleGraphQLRequestFactory.handler — operation field over a failed 
         },
       ],
     });
+    expect(afterRequest).not.toHaveBeenCalled();
+  });
+
+  it("answers false for an operation whose two-procedure query fails", async () => {
+    spy.mockResolvedValueOnce({ ok: true }).mockResolvedValueOnce(UNIQUE_FAILURE);
+
+    expect(await run("mutation { close_job }", "mutation { a: run_job b: run_other }")).toEqual({
+      data: { close_job: false },
+      errors: [
+        {
+          message: "Stored procedure failed: a record with this value already exists.",
+          path: ["close_job"],
+          extensions: { code: "UNIQUE_VIOLATION", innerPath: ["b"] },
+        },
+      ],
+    });
+    expect(spy).toHaveBeenCalledTimes(2);
     expect(afterRequest).not.toHaveBeenCalled();
   });
 

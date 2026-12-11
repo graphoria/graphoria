@@ -1060,6 +1060,26 @@ describe("handleRESTRequestFactory stored procedure errors", () => {
     },
   );
 
+  it("answers a failed two-procedure unit with its code's status, every procedure field false", async () => {
+    const unit = {
+      data: { a: false, b: false },
+      errors: [
+        {
+          message: "Stored procedure failed: a record with this value already exists.",
+          path: ["b"],
+          extensions: { code: "UNIQUE_VIOLATION" },
+        },
+      ],
+    };
+    const afterRequest = mock(() => "replaced");
+
+    const res = await call({ query: "query { ping }", hooks: { afterRequest } }, async () => unit);
+
+    expect(res.status).toBe(PROCEDURE_HTTP_STATUS.UNIQUE_VIOLATION);
+    expect(await res.json()).toEqual(unit);
+    expect(afterRequest).not.toHaveBeenCalled();
+  });
+
   it("answers 500 for an unsafe state, from a query and from a handler", async () => {
     const lost = () => {
       throw unsafeProcedureError(new Error("lost"));
