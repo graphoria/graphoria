@@ -24,15 +24,18 @@ export const resolveProcedureDeadline = (
   return engineBoundMs > 0 ? Math.min(procedureTimeoutMs, engineBoundMs) : procedureTimeoutMs;
 };
 
+/** A PostgreSQL or MySQL call, already built and bound. */
+export type SqlStatement = { text: string; params: unknown[] };
+
 /**
- * One engine's connection handling for a single call. The runner calls exactly
- * one of `release` and `discard`, once. A `ProcedureCallError` a method rejects
- * with reaches the caller as it is.
+ * One engine's connection handling. The runner calls exactly one of `release`
+ * and `discard`, once. A `ProcedureCallError` a method rejects with reaches the
+ * caller as it is.
  */
-export type ProcedureSession = {
+export type ProcedureSession<S> = {
   begin(): Promise<void>;
   /** Rejects when the procedure fails. */
-  execute(): Promise<void>;
+  execute(statement: S, context: ProcedureRunContext): Promise<void>;
   commit(): Promise<void>;
   rollback(): Promise<void>;
   /** Stops a statement that outlived the deadline. `rollback`, `release` and `discard` may still follow. */
@@ -56,12 +59,13 @@ export type ProcedureRunContext = {
   remaining(): number | undefined;
 };
 
-export type ProcedureRun = {
+export type ProcedureRun<S> = {
   dbType: DatabaseType;
   transactional: boolean;
   deadlineMs: number | undefined;
+  statement: S;
   /** Acquires the connection. */
-  open(context: ProcedureRunContext): Promise<ProcedureSession>;
+  open(context: ProcedureRunContext): Promise<ProcedureSession<S>>;
   /** The real clock when omitted. */
   timers?: ProcedureTimers;
 };
@@ -101,7 +105,7 @@ const failed = (code: "TIMEOUT" | "DATABASE_UNAVAILABLE", cause: unknown) =>
  * interrupts is waited for one grace longer, so that a connection whose
  * transaction is known to be over goes back to the pool and any other is closed.
  */
-export const runProcedure = async (run: ProcedureRun): Promise<void> => {
+export const runProcedure = async <S>(run: ProcedureRun<S>): Promise<void> => {
   const { dbType, transactional, deadlineMs } = run;
   const timers = run.timers ?? realTimers;
   const started = timers.now();
@@ -167,7 +171,7 @@ export const runProcedure = async (run: ProcedureRun): Promise<void> => {
       ? error
       : failed(expired ? "TIMEOUT" : "DATABASE_UNAVAILABLE", error);
 
-  const drive = async (session: ProcedureSession) => {
+  const drive = async (session: ProcedureSession<S>) => {
     let end: "release" | "discard" = "release";
 
     try {
@@ -192,7 +196,7 @@ export const runProcedure = async (run: ProcedureRun): Promise<void> => {
         failure = failed("TIMEOUT", new Error("the deadline passed before the procedure ran"));
       } else {
         const executed = await untilDeadline(
-          attempt(() => session.execute()),
+          attempt(() => session.execute(run.statement, context)),
           () => void attempt(() => session.cancel()),
         );
 
@@ -255,7 +259,7 @@ export const runProcedure = async (run: ProcedureRun): Promise<void> => {
     }
   };
 
-  type Opened = { ok: true; session: ProcedureSession } | { ok: false; error: unknown };
+  type Opened = { ok: true; session: ProcedureSession<S> } | { ok: false; error: unknown };
 
   const opening = (async () => run.open(context))().then(
     (session): Opened => ({ ok: true, session }),

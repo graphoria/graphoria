@@ -130,10 +130,10 @@ export const callStoredProcedure = async (
     transactional: sp.transactional,
     // The pool sets no bound of its own on this engine.
     deadlineMs: resolveProcedureDeadline(sp.timeoutMs, getProcedureTimeoutMs(), 0),
+    statement: { text: bound.query, params: bound.params },
     open: async (context) =>
       openProcedureSession(
         await getPoolSingleton(sp.db!),
-        { text: bound.query, params: bound.params },
         { transactional: sp.transactional },
         context,
       ),

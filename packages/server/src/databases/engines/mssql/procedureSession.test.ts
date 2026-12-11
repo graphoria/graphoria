@@ -105,6 +105,13 @@ const CALL = {
   },
 };
 
+const OTHER_CALL = { ...CALL, name: "app.other_job" };
+
+const timeLeft = (ms: number | undefined): ProcedureRunContext => ({
+  signal: undefined,
+  remaining: () => ms,
+});
+
 const OPENED = ["transaction", "begin"];
 const EXECUTED = ["transaction.request", "input id", "execute app.run_job"];
 
@@ -122,10 +129,10 @@ describe("mssql openProcedureSession", () => {
 
     it("begins when it opens, then executes and commits", async () => {
       const { pool, log } = fakePool();
-      const session = await openProcedureSession(pool, CALL, TRANSACTIONAL, noDeadline);
+      const session = await openProcedureSession(pool, TRANSACTIONAL, noDeadline);
 
       await session.begin();
-      await session.execute();
+      await session.execute(CALL, noDeadline);
       await session.commit();
       await session.release();
 
@@ -135,9 +142,9 @@ describe("mssql openProcedureSession", () => {
     it("rolls back after an execute that rejects", async () => {
       const failure = Object.assign(new Error("dup"), { name: "RequestError", number: 2627 });
       const { pool, log } = fakePool({ execute: rejecting(failure) });
-      const session = await openProcedureSession(pool, CALL, TRANSACTIONAL, noDeadline);
+      const session = await openProcedureSession(pool, TRANSACTIONAL, noDeadline);
 
-      expect(await failureOf(session.execute())).toBe(failure);
+      expect(await failureOf(session.execute(CALL, noDeadline))).toBe(failure);
       await session.rollback();
       await session.release();
 
@@ -146,27 +153,44 @@ describe("mssql openProcedureSession", () => {
 
     it("bounds the request by the time left", async () => {
       const { pool, overrides } = fakePool();
-      const session = await openProcedureSession(pool, CALL, TRANSACTIONAL, deadline());
+      const session = await openProcedureSession(pool, TRANSACTIONAL, deadline());
 
-      await session.execute();
+      await session.execute(CALL, deadline());
 
       expect(overrides).toEqual([[{ requestTimeout: 5000 }]]);
     });
 
+    it("gives each call its own request, with that call's time left", async () => {
+      const { pool, log, overrides } = fakePool();
+      const session = await openProcedureSession(pool, TRANSACTIONAL, noDeadline);
+
+      await session.execute(CALL, timeLeft(250));
+      await session.execute(OTHER_CALL, timeLeft(100));
+
+      expect(log).toEqual([
+        ...OPENED,
+        ...EXECUTED,
+        "transaction.request",
+        "input id",
+        "execute app.other_job",
+      ]);
+      expect(overrides).toEqual([[{ requestTimeout: 250 }], [{ requestTimeout: 100 }]]);
+    });
+
     it("leaves the request on the pool's bound when the call has no deadline", async () => {
       const { pool, overrides } = fakePool();
-      const session = await openProcedureSession(pool, CALL, TRANSACTIONAL, noDeadline);
+      const session = await openProcedureSession(pool, TRANSACTIONAL, noDeadline);
 
-      await session.execute();
+      await session.execute(CALL, noDeadline);
 
       expect(overrides).toEqual([[]]);
     });
 
     it("rejects a non-zero return value as a procedure error", async () => {
       const { pool } = fakePool({ execute: async () => ({ returnValue: 7 }) });
-      const session = await openProcedureSession(pool, CALL, TRANSACTIONAL, noDeadline);
+      const session = await openProcedureSession(pool, TRANSACTIONAL, noDeadline);
 
-      const failure = await failureOf(session.execute());
+      const failure = await failureOf(session.execute(CALL, noDeadline));
 
       expect(failure).toBeInstanceOf(ProcedureCallError);
       expect((failure as ProcedureCallError).code).toBe("PROCEDURE_ERROR");
@@ -178,9 +202,9 @@ describe("mssql openProcedureSession", () => {
     // The request's own timeout ends it at the deadline.
     it("cancels nothing at the deadline", async () => {
       const { pool, log } = fakePool();
-      const session = await openProcedureSession(pool, CALL, TRANSACTIONAL, deadline());
+      const session = await openProcedureSession(pool, TRANSACTIONAL, deadline());
 
-      await session.execute();
+      await session.execute(CALL, deadline());
       await session.cancel();
 
       expect(log).not.toContain("cancel");
@@ -190,7 +214,7 @@ describe("mssql openProcedureSession", () => {
     // back to the pool: another call may hold it by now.
     it("takes a rollback of a transaction the server ended as done, and leaves the connection alone", async () => {
       const { pool, log } = fakePool({ rollback: rejecting(abort()) });
-      const session = await openProcedureSession(pool, CALL, TRANSACTIONAL, noDeadline);
+      const session = await openProcedureSession(pool, TRANSACTIONAL, noDeadline);
 
       await session.rollback();
       await session.discard();
@@ -200,7 +224,7 @@ describe("mssql openProcedureSession", () => {
 
     it("rejects a commit of a transaction the server ended, and leaves the connection alone", async () => {
       const { pool, log } = fakePool({ commit: rejecting(abort()) });
-      const session = await openProcedureSession(pool, CALL, TRANSACTIONAL, noDeadline);
+      const session = await openProcedureSession(pool, TRANSACTIONAL, noDeadline);
 
       const failure = await failureOf(session.commit());
       await session.discard();
@@ -218,17 +242,17 @@ describe("mssql openProcedureSession", () => {
       });
       const { pool } = fakePool({ commit: rejecting(failure), rollback: rejecting(failure) });
 
-      const committing = await openProcedureSession(pool, CALL, TRANSACTIONAL, noDeadline);
+      const committing = await openProcedureSession(pool, TRANSACTIONAL, noDeadline);
       expect(await failureOf(committing.commit())).toBe(failure);
 
-      const rollingBack = await openProcedureSession(pool, CALL, TRANSACTIONAL, noDeadline);
+      const rollingBack = await openProcedureSession(pool, TRANSACTIONAL, noDeadline);
       expect(await failureOf(rollingBack.rollback())).toBe(failure);
     });
 
     // `mssql` gives the connection back when a commit settles, even a failed one.
     it("closes the connection of a failed commit, once, without rolling back", async () => {
       const { pool, log } = fakePool({ commit: rejecting(new Error("connection lost")) });
-      const session = await openProcedureSession(pool, CALL, TRANSACTIONAL, noDeadline);
+      const session = await openProcedureSession(pool, TRANSACTIONAL, noDeadline);
 
       await failureOf(session.commit());
       await session.discard();
@@ -244,7 +268,7 @@ describe("mssql openProcedureSession", () => {
       const { pool, log } = fakePool({
         rollback: rejecting(new Error("not in the LoggedIn state")),
       });
-      const session = await openProcedureSession(pool, CALL, TRANSACTIONAL, noDeadline);
+      const session = await openProcedureSession(pool, TRANSACTIONAL, noDeadline);
 
       await session.discard();
 
@@ -253,7 +277,7 @@ describe("mssql openProcedureSession", () => {
 
     it("does nothing more once the transaction has ended", async () => {
       const { pool, log } = fakePool();
-      const session = await openProcedureSession(pool, CALL, TRANSACTIONAL, noDeadline);
+      const session = await openProcedureSession(pool, TRANSACTIONAL, noDeadline);
 
       await session.commit();
       await session.release();
@@ -267,7 +291,7 @@ describe("mssql openProcedureSession", () => {
     // unused still has one open.
     it("rolls back a transaction that is given back unused", async () => {
       const { pool, log } = fakePool();
-      const session = await openProcedureSession(pool, CALL, TRANSACTIONAL, noDeadline);
+      const session = await openProcedureSession(pool, TRANSACTIONAL, noDeadline);
 
       await session.release();
 
@@ -276,7 +300,7 @@ describe("mssql openProcedureSession", () => {
 
     it("closes the connection of an unused transaction whose rollback fails", async () => {
       const { pool, log } = fakePool({ rollback: rejecting(new Error("connection lost")) });
-      const session = await openProcedureSession(pool, CALL, TRANSACTIONAL, noDeadline);
+      const session = await openProcedureSession(pool, TRANSACTIONAL, noDeadline);
 
       await session.release();
 
@@ -292,7 +316,7 @@ describe("mssql openProcedureSession", () => {
       });
 
       const failure = await failureOf(
-        openProcedureSession(pool, CALL, TRANSACTIONAL, deadline(controller.signal)),
+        openProcedureSession(pool, TRANSACTIONAL, deadline(controller.signal)),
       );
 
       expect(failure).toBeInstanceOf(Error);
@@ -303,9 +327,7 @@ describe("mssql openProcedureSession", () => {
       const failure = Object.assign(new Error("Failed to connect"), { code: "ESOCKET" });
       const { pool, log } = fakePool({ begin: rejecting(failure) });
 
-      expect(await failureOf(openProcedureSession(pool, CALL, TRANSACTIONAL, noDeadline))).toBe(
-        failure,
-      );
+      expect(await failureOf(openProcedureSession(pool, TRANSACTIONAL, noDeadline))).toBe(failure);
       expect(log).toEqual(OPENED);
     });
   });
@@ -315,9 +337,9 @@ describe("mssql openProcedureSession", () => {
 
     it("executes on a request of the pool", async () => {
       const { pool, log, overrides } = fakePool();
-      const session = await openProcedureSession(pool, CALL, FREE, noDeadline);
+      const session = await openProcedureSession(pool, FREE, noDeadline);
 
-      await session.execute();
+      await session.execute(CALL, noDeadline);
       await session.release();
       await session.discard();
 
@@ -325,20 +347,29 @@ describe("mssql openProcedureSession", () => {
       expect(overrides).toEqual([[]]);
     });
 
+    it("bounds the request by the time the call it executes has left", async () => {
+      const { pool, overrides } = fakePool();
+      const session = await openProcedureSession(pool, FREE, noDeadline);
+
+      await session.execute(CALL, timeLeft(250));
+
+      expect(overrides).toEqual([[{ requestTimeout: 250 }]]);
+    });
+
     it("bounds the request by the time left", async () => {
       const { pool, overrides } = fakePool();
-      const session = await openProcedureSession(pool, CALL, FREE, deadline());
+      const session = await openProcedureSession(pool, FREE, deadline());
 
-      await session.execute();
+      await session.execute(CALL, deadline());
 
       expect(overrides).toEqual([[{ requestTimeout: 5000 }]]);
     });
 
     it("rejects a non-zero return value as a procedure error", async () => {
       const { pool } = fakePool({ execute: async () => ({ returnValue: 7 }) });
-      const session = await openProcedureSession(pool, CALL, FREE, noDeadline);
+      const session = await openProcedureSession(pool, FREE, noDeadline);
 
-      const failure = await failureOf(session.execute());
+      const failure = await failureOf(session.execute(CALL, noDeadline));
 
       expect(failure).toBeInstanceOf(ProcedureCallError);
       expect((failure as ProcedureCallError).code).toBe("PROCEDURE_ERROR");
@@ -348,9 +379,9 @@ describe("mssql openProcedureSession", () => {
     it("cancels the request at the deadline", async () => {
       const running = Promise.withResolvers<unknown>();
       const { pool, log } = fakePool({ execute: () => running.promise });
-      const session = await openProcedureSession(pool, CALL, FREE, deadline());
+      const session = await openProcedureSession(pool, FREE, deadline());
 
-      const executing = session.execute();
+      const executing = session.execute(CALL, deadline());
       await session.cancel();
 
       expect(log).toEqual(["pool.request", "input id", "execute app.run_job", "cancel"]);
@@ -411,7 +442,7 @@ describe("mssql openProcedureSession", () => {
         class: 16,
       });
       const { pool, connection, released, thrown } = driverPool(refused);
-      const session = await openProcedureSession(pool, CALL, { transactional: true }, noDeadline);
+      const session = await openProcedureSession(pool, { transactional: true }, noDeadline);
 
       const failure = await Promise.race([
         failureOf(session.commit()),

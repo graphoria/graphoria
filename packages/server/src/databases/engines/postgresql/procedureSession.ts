@@ -1,6 +1,10 @@
 import type { SQL } from "bun";
 
-import type { ProcedureRunContext, ProcedureSession } from "../../core/procedureTransaction";
+import type {
+  ProcedureRunContext,
+  ProcedureSession,
+  SqlStatement,
+} from "../../core/procedureTransaction";
 
 import { PROCEDURE_ERROR_MESSAGES, ProcedureCallError } from "../../core/procedureErrors";
 
@@ -20,25 +24,26 @@ const boundOf = (context: ProcedureRunContext): number | undefined => {
   return ms;
 };
 
-/**
- * Reserves one connection for one stored procedure call. `statement` is the
- * call itself, already built and bound.
- */
+/** Reserves one connection for stored procedure calls. */
 export const openProcedureSession = async (
   pool: SQL,
-  statement: { text: string; params: unknown[] },
   options: { transactional: boolean },
   context: ProcedureRunContext,
-): Promise<ProcedureSession> => {
+): Promise<ProcedureSession<SqlStatement>> => {
   const reserved = await pool.reserve({ signal: context.signal });
 
   let inFlight: SQL.Query<unknown> | undefined;
   let cancelled = false;
   let ended = false;
-  // Set when the connection still carries this call's statement timeout.
+  // Set when the connection still carries a call's statement timeout.
   let bounded = false;
+  // Set while the transaction carries the bound an earlier call set.
+  let boundInTransaction = false;
+  // Set when the transaction could not be given a call's bound: the session
+  // then sends nothing more, and its connection is closed.
+  let unusable = false;
 
-  const run = async () => {
+  const run = async (statement: SqlStatement) => {
     if (cancelled) throw new Error("cancelled before the statement was sent");
 
     inFlight = reserved.unsafe(statement.text, statement.params);
@@ -50,28 +55,53 @@ export const openProcedureSession = async (
     }
   };
 
+  // Ends with the transaction, so nothing has to be reset after it. A call
+  // with no deadline gets the pool's own bound back: `DEFAULT` is the value
+  // the connection started with.
+  const boundInTransactionTo = async (ms: number | undefined) => {
+    if (ms === undefined && !boundInTransaction) return;
+
+    try {
+      await reserved.unsafe(
+        ms === undefined
+          ? "SET LOCAL statement_timeout TO DEFAULT"
+          : `SET LOCAL statement_timeout = ${ms}`,
+      );
+    } catch (cause) {
+      unusable = true;
+
+      // Not the procedure's failure: it was never sent.
+      throw new ProcedureCallError(
+        "DATABASE_UNAVAILABLE",
+        PROCEDURE_ERROR_MESSAGES.DATABASE_UNAVAILABLE,
+        { cause },
+      );
+    }
+
+    boundInTransaction = ms !== undefined;
+  };
+
   return {
     begin: async () => {
-      const ms = boundOf(context);
-
       await reserved.unsafe("BEGIN");
-
-      // Ends with the transaction, so nothing has to be reset.
-      if (ms !== undefined) await reserved.unsafe(`SET LOCAL statement_timeout = ${ms}`);
     },
 
-    execute: async () => {
-      if (options.transactional) return run();
+    execute: async (statement, callContext) => {
+      const ms = boundOf(callContext);
 
-      const ms = boundOf(context);
+      if (options.transactional) {
+        await boundInTransactionTo(ms);
 
-      if (ms === undefined) return run();
+        return run(statement);
+      }
+
+      if (ms === undefined) return run(statement);
 
       await reserved.unsafe(`SET statement_timeout = ${ms}`);
       bounded = true;
 
       try {
-        await run();
+        await run(statement);
       } finally {
         // The pool's own bound again, as on every other connection. A failure
         // here says nothing about the procedure: `release` deals with it.
@@ -89,7 +119,7 @@ export const openProcedureSession = async (
     },
 
     rollback: async () => {
-      await reserved.unsafe("ROLLBACK");
+      if (!unusable) await reserved.unsafe("ROLLBACK");
     },
 
     // `Query.cancel()` returns the query itself: awaiting it would wait for the
@@ -103,7 +133,7 @@ export const openProcedureSession = async (
       if (ended) return;
       ended = true;
 
-      await (bounded ? reserved.close() : reserved.release());
+      await (bounded || unusable ? reserved.close() : reserved.release());
     },
 
     discard: async () => {

@@ -5,6 +5,7 @@ import type {
   ProcedureRunContext,
   ProcedureSession,
   ProcedureTimers,
+  SqlStatement,
 } from "./procedureTransaction";
 
 import { ProcedureCallError, UNSAFE_PROCEDURE_MESSAGE } from "./procedureErrors";
@@ -35,7 +36,7 @@ const pg = (errno: string, severity = "ERROR") =>
   Object.assign(new Error("driver text"), { code: "ERR_POSTGRES_SERVER_ERROR", errno, severity });
 
 const never = () => new Promise<void>(() => {});
-const neverOpens = () => new Promise<ProcedureSession>(() => {});
+const neverOpens = () => new Promise<ProcedureSession<SqlStatement>>(() => {});
 
 const deferred = <T = void>() => {
   let resolve!: (value: T) => void;
@@ -96,24 +97,30 @@ const manualTimers = () => {
 
 const STEPS = ["begin", "execute", "commit", "rollback", "cancel", "release", "discard"] as const;
 
-const fakeSession = (overrides: Partial<ProcedureSession> = {}) => {
+const STATEMENT: SqlStatement = { text: "CALL p();", params: [] };
+
+type Session = ProcedureSession<SqlStatement>;
+
+const fakeSession = (overrides: Partial<Session> = {}) => {
   const calls: string[] = [];
   const session = Object.fromEntries(
     STEPS.map((step) => [
       step,
-      () => {
+      (...given: Parameters<Session["execute"]>) => {
         calls.push(step);
-        return overrides[step]?.() ?? Promise.resolve();
+        return overrides[step]?.(...given) ?? Promise.resolve();
       },
     ]),
-  ) as ProcedureSession;
+  ) as Session;
 
   return { session, calls };
 };
 
-type StartOptions = Partial<Pick<ProcedureRun, "dbType" | "transactional" | "open">> & {
+type StartOptions = Partial<
+  Pick<ProcedureRun<SqlStatement>, "dbType" | "transactional" | "open">
+> & {
   deadlineMs?: number | "none";
-  session?: Partial<ProcedureSession>;
+  session?: Partial<Session>;
 };
 
 const start = (options: StartOptions = {}) => {
@@ -129,6 +136,7 @@ const start = (options: StartOptions = {}) => {
     dbType: options.dbType ?? "pg",
     transactional: options.transactional ?? true,
     deadlineMs: options.deadlineMs === "none" ? undefined : (options.deadlineMs ?? 300),
+    statement: STATEMENT,
     open: (context) => {
       seen.context = context;
       return options.open ? options.open(context) : Promise.resolve(session);
@@ -171,6 +179,24 @@ describe("runProcedure", () => {
 
       expectResolved(run);
       expect(run.calls).toEqual(["begin", "execute", "commit", "release"]);
+    });
+
+    it("hands the session its statement and the call's context when it executes", async () => {
+      const executed: unknown[][] = [];
+      const run = start({
+        session: {
+          execute: (...given) => {
+            executed.push(given);
+            return Promise.resolve();
+          },
+        },
+      });
+      await run.advance(0);
+
+      expectResolved(run);
+      expect(executed).toHaveLength(1);
+      expect(executed[0]?.[0]).toBe(STATEMENT);
+      expect(executed[0]?.[1]).toBe(run.seen.context);
     });
 
     it("rolls back and releases a call whose statement fails, and answers its mapped code", async () => {
@@ -293,7 +319,7 @@ describe("runProcedure", () => {
     });
 
     it("releases a connection that arrives after the deadline", async () => {
-      const arrival = deferred<ProcedureSession>();
+      const arrival = deferred<Session>();
       const run = start({ open: () => arrival.promise });
       await run.advance(300);
 
@@ -306,7 +332,7 @@ describe("runProcedure", () => {
     });
 
     it("ignores a reservation that fails after the deadline", async () => {
-      const arrival = deferred<ProcedureSession>();
+      const arrival = deferred<Session>();
       const run = start({ open: () => arrival.promise });
       await run.advance(300);
       arrival.reject(new Error("aborted"));
@@ -471,7 +497,7 @@ describe("runProcedure", () => {
 
     describe("read off the clock, when the timer is late", () => {
       it("starts nothing on a connection that came too late", async () => {
-        const arrival = deferred<ProcedureSession>();
+        const arrival = deferred<Session>();
         const run = start({ open: () => arrival.promise });
         await run.advance(0);
         run.jump(300);
@@ -558,6 +584,7 @@ describe("runProcedure", () => {
         dbType: "pg",
         transactional: true,
         deadlineMs: 20,
+        statement: STATEMENT,
         open: neverOpens,
       }).catch((error: unknown) => error);
 

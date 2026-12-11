@@ -1,36 +1,60 @@
 import type { SQL } from "bun";
 
-import type { ProcedureRunContext, ProcedureSession } from "../../core/procedureTransaction";
+import type {
+  ProcedureRunContext,
+  ProcedureSession,
+  SqlStatement,
+} from "../../core/procedureTransaction";
+
+import { PROCEDURE_ERROR_MESSAGES, ProcedureCallError } from "../../core/procedureErrors";
 
 // How long the kill may wait for its connection. The call's own signal has
 // aborted by then.
 const KILL_RESERVE_MS = 1000;
 
 /**
- * Reserves one connection for one stored procedure call. `statement` is the
- * call itself, already built and bound.
+ * Reserves one connection for stored procedure calls.
  *
- * MySQL has no statement timeout that covers a `CALL`, so a call with a
- * deadline reads its thread id first, and the deadline kills that thread from
- * a second connection.
+ * MySQL has no statement timeout that covers a `CALL`, so the first call with
+ * a deadline reads the connection's thread id first, and a deadline kills that
+ * thread from a second connection.
  */
 export const openProcedureSession = async (
   pool: SQL,
-  statement: { text: string; params: unknown[] },
   options: { transactional: boolean },
   context: ProcedureRunContext,
-): Promise<ProcedureSession> => {
+): Promise<ProcedureSession<SqlStatement>> => {
   const reserved = await pool.reserve({ signal: context.signal });
 
   let threadId: unknown;
+  let threadIdRead = false;
   let cancelled = false;
   let ended = false;
+  // Set when the transaction's thread id could not be read: the session then
+  // sends nothing more, and its connection is closed.
+  let unusable = false;
 
-  const readThreadId = async () => {
-    if (context.remaining() === undefined) return;
+  const readThreadId = async (callContext: ProcedureRunContext) => {
+    if (threadIdRead || callContext.remaining() === undefined) return;
 
     const rows: { id?: unknown }[] = await reserved.unsafe("SELECT CONNECTION_ID() AS id");
     threadId = rows[0]?.id;
+    threadIdRead = true;
+  };
+
+  const readThreadIdInTransaction = async (callContext: ProcedureRunContext) => {
+    try {
+      await readThreadId(callContext);
+    } catch (cause) {
+      unusable = true;
+
+      // Not the procedure's failure: it was never sent.
+      throw new ProcedureCallError(
+        "DATABASE_UNAVAILABLE",
+        PROCEDURE_ERROR_MESSAGES.DATABASE_UNAVAILABLE,
+        { cause },
+      );
+    }
   };
 
   const close = async () => {
@@ -56,11 +80,12 @@ export const openProcedureSession = async (
   return {
     begin: async () => {
       await reserved.unsafe("START TRANSACTION");
-      await readThreadId();
     },
 
-    execute: async () => {
-      if (!options.transactional) await readThreadId();
+    execute: async (statement, callContext) => {
+      await (options.transactional
+        ? readThreadIdInTransaction(callContext)
+        : readThreadId(callContext));
       if (cancelled) throw new Error("cancelled before the statement was sent");
 
       await reserved.unsafe(statement.text, statement.params);
@@ -73,7 +98,7 @@ export const openProcedureSession = async (
     // The server rolls back the transaction of a session that was killed or
     // closed, and that connection takes no statement any more.
     rollback: async () => {
-      if (!cancelled) await reserved.unsafe("ROLLBACK");
+      if (!cancelled && !unusable) await reserved.unsafe("ROLLBACK");
     },
 
     cancel: async () => {
@@ -91,7 +116,7 @@ export const openProcedureSession = async (
 
     // A connection the kill is aimed at must not serve another call first.
     release: async () => {
-      if (cancelled) return close();
+      if (cancelled || unusable) return close();
       if (ended) return;
       ended = true;
 

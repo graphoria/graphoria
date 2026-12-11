@@ -189,10 +189,10 @@ export const callStoredProcedure = async (
       getProcedureTimeoutMs(),
       poolStatementTimeoutMs(sp.db!),
     ),
+    statement,
     open: async (context) =>
       openProcedureSession(
         await getPoolSingleton(sp.db!),
-        statement,
         { transactional: sp.transactional },
         context,
       ),

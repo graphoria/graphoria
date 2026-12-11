@@ -7,6 +7,7 @@ import type { MSSQLConnectionOptions, ServerConnection } from "../../../config";
 import type { VariableDefinition } from "../../../analyzeQuery/types";
 import type { Database } from "../../../types/configuration";
 import type { ProcedureResolver } from "../../../types/db";
+import type { ProcedureRpc } from "./procedureSession";
 
 import { MSSQLConnectionOptionsZod } from "../../../config/types/db";
 import { databasesConnections } from "../../../singletons/databases";
@@ -195,7 +196,7 @@ export const callStoredProcedure = async (
   sp: ProcedureResolver,
   variables: Record<string, unknown> = {},
 ): Promise<void> => {
-  await runProcedure({
+  await runProcedure<ProcedureRpc>({
     dbType: "mssql",
     transactional: sp.transactional,
     deadlineMs: resolveProcedureDeadline(
@@ -203,15 +204,15 @@ export const callStoredProcedure = async (
       getProcedureTimeoutMs(),
       poolRequestTimeoutMs(sp.db!),
     ),
+    statement: {
+      // Unquoted on purpose: tedious sends this as the TDS RPC procedure name,
+      // never as SQL text, so reserved words need no delimiting here.
+      name: sp.dottedName,
+      bind: (request) => bindProcedureInputs(request, sp, variables),
+    },
     open: async (context) =>
       openProcedureSession(
         await getPoolSingleton(sp.db!),
-        {
-          // Unquoted on purpose: tedious sends this as the TDS RPC procedure name,
-          // never as SQL text, so reserved words need no delimiting here.
-          name: sp.dottedName,
-          bind: (request) => bindProcedureInputs(request, sp, variables),
-        },
         { transactional: sp.transactional },
         context,
       ),
