@@ -1,4 +1,5 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, mock, spyOn } from "bun:test";
+import { scheduledJobs } from "croner";
 
 import type { GqlQueryFn } from "../types/common";
 import type { CronJob } from "../types/configuration";
@@ -152,6 +153,30 @@ describe("startCronJobs", () => {
 
     expect(cron.getAllJobs()).toHaveLength(1);
     expect(cron.getJob("dupe")?.config.pattern).toBe("0 0 * * *");
+  });
+
+  it("schedules no job when a later job fails its checks", async () => {
+    try {
+      await expect(
+        startCronJobs(
+          [
+            { name: "kept_before_refusal", pattern: "0 0 1 1 *", catchErrors: true } as CronJob,
+            {
+              name: "unparsable",
+              pattern: "0 0 1 1 *",
+              catchErrors: true,
+              query: "mutation {",
+            } as CronJob,
+          ],
+          gqlQuery,
+        ),
+      ).rejects.toThrow('Cron job "unparsable" has a query that does not parse');
+
+      expect(scheduledJobs.some((job) => job.name === "kept_before_refusal")).toBe(false);
+    } finally {
+      // Nothing holds a job the boot scheduled before it failed: no manager came back.
+      scheduledJobs.find((job) => job.name === "kept_before_refusal")?.stop();
+    }
   });
 
   describe("a query that returns errors", () => {

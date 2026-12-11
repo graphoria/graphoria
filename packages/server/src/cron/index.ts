@@ -205,12 +205,16 @@ export const startCronJobs = async (jobs: CronJob[], gqlQuery: GqlQueryFn<true>)
   const log = logger("cron");
   const scheduledJobs = new Map<string, ScheduledCronJob>();
 
-  // Schedule all jobs
+  // These fail the boot, where a pattern croner refuses skips the job. Every
+  // job is checked before any is scheduled: a boot that fails here could not
+  // stop the jobs it had started.
   for (const jobConfig of jobs) {
-    // Outside the try: these fail the boot, where a pattern croner refuses skips the job.
     assertParses(jobConfig);
     assertSessionless(jobConfig);
+  }
 
+  // Schedule all jobs
+  for (const jobConfig of jobs) {
     try {
       if (scheduledJobs.has(jobConfig.name)) {
         log.error({ job: jobConfig.name }, "job name already exists, skipping");
