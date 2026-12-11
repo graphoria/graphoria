@@ -142,5 +142,13 @@ export const openProcedureSession = async (
 
       await reserved.close();
     },
+
+    ...(options.transactional
+      ? {
+          checkConstraints: async () => {
+            await reserved.unsafe("SET CONSTRAINTS ALL IMMEDIATE");
+          },
+        }
+      : {}),
   };
 };

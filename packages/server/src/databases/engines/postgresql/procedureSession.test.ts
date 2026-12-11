@@ -13,6 +13,7 @@ const SET = "SET statement_timeout = 5000";
 const RESET = "RESET statement_timeout";
 
 const SET_LOCAL_DEFAULT = "SET LOCAL statement_timeout TO DEFAULT";
+const CHECK = "SET CONSTRAINTS ALL IMMEDIATE";
 const FIRST = { text: 'CALL "public"."first"($1);', params: ["1"] };
 const SECOND = { text: 'CALL "public"."second"($1);', params: ["2"] };
 
@@ -136,6 +137,33 @@ describe("postgresql openProcedureSession", () => {
       SECOND.text,
       FIRST.text,
     ]);
+  });
+
+  it("checks its deferred constraints in a transaction only", async () => {
+    const { pool, log } = fakePool();
+    const session = await openProcedureSession(pool, { transactional: true }, noDeadline);
+
+    await session.begin();
+    await session.execute(FIRST, noDeadline);
+    await session.checkConstraints?.();
+
+    expect(log).toEqual(["BEGIN", FIRST.text, CHECK]);
+
+    const free = await openProcedureSession(fakePool().pool, { transactional: false }, noDeadline);
+
+    expect(free.checkConstraints).toBeUndefined();
+  });
+
+  it("rejects a constraint check that fails with the driver's error", async () => {
+    const violated = Object.assign(new Error("violates foreign key constraint"), {
+      errno: "23503",
+    });
+    const { pool } = fakePool({ [CHECK]: rejecting(violated) });
+    const session = await openProcedureSession(pool, { transactional: true }, noDeadline);
+
+    await session.begin();
+
+    expect(await session.checkConstraints?.().catch((error: unknown) => error)).toBe(violated);
   });
 
   it("sends no SET in a transaction whose calls have no deadline", async () => {
