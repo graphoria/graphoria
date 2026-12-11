@@ -159,6 +159,10 @@ Each database's `COMMIT` and `ROLLBACK`, and each PostgreSQL constraint check (s
   fields that had run when the commits, or the rollback, started. A commit that runs deferred
   triggers shows here, and in a mutation over two or more databases the constraint check runs them.
 
+A `db.rollback` span marks the end of that database's transaction, whether or not a `ROLLBACK` was
+sent. A MySQL call killed at its deadline still gets one, not errored: the server has rolled the
+transaction back, and Graphoria sends no `ROLLBACK`.
+
 A commit the database refuses before any other has committed, and a constraint check that fails, are
 logged as a failed call is, as `stored procedure failed`. The record carries the `procedure` of the
 last call on that database, the code, and the duration of the commit or of the check.
