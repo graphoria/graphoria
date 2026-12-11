@@ -23,6 +23,7 @@ import type {
   SelectionAnalysis,
 } from "../../analyzeQuery/types";
 import type { SchemaEntities } from "../../configuration/getSchemas";
+import type { ProcedureUnit } from "../../databases";
 import type { OperationHandlerOptions } from "../../config/types/operation";
 import type { Auth } from "../../types/configuration";
 import type { SessionContext } from "../../utils/sessionVariables";
@@ -60,6 +61,7 @@ import { queueManager } from "../../singletons/queues";
 import { EntitySource } from "../../types/resolver";
 import { filterResultBySelection } from "../../utils/selection";
 import { handleAuthMeQuery, handleAuthMutation } from "./gqlAuthOperations";
+import { findProcedureBlock } from "./procedureBlock";
 import { logger } from "../../logging";
 import { incMetric, isMetricsEnabled, observeMetric } from "../../observability/metrics";
 import { startSpan, withActiveSpan } from "../../observability/tracing";
@@ -89,6 +91,13 @@ export const handleGraphQLRequestFactory = (
   auth: Auth | null = null,
   operations?: () => OperationRoutes,
 ) => {
+  const keyOf = (field: SelectionAnalysis) => field.alias || field.name;
+
+  // A stored procedure field that runs in its mutation's transaction.
+  const isUnitField = (field: SelectionAnalysis) =>
+    field.source === EntitySource.STORED_PROCEDURE &&
+    entities.mutationsMap[field.name]?.transactional === true;
+
   // Mutation handlers by source type
   const mutationHandlers: Partial<
     Record<
@@ -100,6 +109,7 @@ export const handleGraphQLRequestFactory = (
         req: BunRequest | undefined,
         session: SessionContext | undefined,
         callerValues: Record<string, unknown>,
+        unit?: ProcedureUnit,
       ) => Promise<{ data: object; errors?: FieldError[] }>
     >
   > = {
@@ -239,6 +249,8 @@ export const handleGraphQLRequestFactory = (
       queryAnalysis,
       _req,
       session,
+      _callerValues,
+      mutationUnit,
     ) => {
       const sp = entities.mutationsMap[field.name];
 
@@ -255,7 +267,9 @@ export const handleGraphQLRequestFactory = (
         role: session?.role,
       };
       const key = field.alias || field.name;
-      const unit = createProcedureUnit();
+      // The mutation commits and rolls back the unit it hands over. A field it
+      // hands none is a unit of its own.
+      const unit = mutationUnit ?? createProcedureUnit();
 
       try {
         const called = await callStoredProcedure(
@@ -267,7 +281,8 @@ export const handleGraphQLRequestFactory = (
           unit,
           source,
         );
-        const result = called.ok ? await commitStoredProcedures(unit, source) : called;
+        const result =
+          called.ok && !mutationUnit ? await commitStoredProcedures(unit, source) : called;
 
         return {
           data: { [key]: result.ok },
@@ -284,7 +299,7 @@ export const handleGraphQLRequestFactory = (
       } finally {
         // After a failed call or a throw. A unit that went through its commit
         // phase has nothing left to roll back.
-        await rollbackStoredProcedures(unit, source);
+        if (!mutationUnit) await rollbackStoredProcedures(unit, source);
       }
     },
 
@@ -877,32 +892,99 @@ export const handleGraphQLRequestFactory = (
             const errors: FieldError[] = [];
             const callerValues = callerValuesOf(operation, variables);
             const variableValues = variableValuesOf(operation, variables);
+            let block: ReturnType<typeof findProcedureBlock>;
 
-            for await (const field of resolved.fields) {
-              const handler = field.source && mutationHandlers[field.source];
-
-              if (!handler) {
-                throw new Error(`No resolver for mutation field "${field.name}"`);
+            try {
+              block = findProcedureBlock(resolved.fields, isUnitField, keyOf);
+            } catch (error) {
+              // An operator's document is configuration, and REST answers this
+              // throw with a bare 400.
+              if (options?.enforcePageLimits === false && error instanceof Error) {
+                log.error({ operationName }, error.message);
               }
+              throw error;
+            }
 
-              const result = await handler(
-                field,
-                variableValues,
-                queryAnalysis,
-                req,
-                session,
-                callerValues,
-              );
+            const unit = block && createProcedureUnit();
+            const ran: { key: string; name: string; database?: string }[] = [];
+            // Read when the commit or the rollback starts: it names the unit
+            // fields that ran by then.
+            const unitSource = (): QuerySource => ({
+              operation: {
+                type: "mutation",
+                name: operation.name,
+                fields: ran.map(({ name }) => name),
+              },
+              role: session?.role,
+            });
+            // A unit that fails keeps none of its writes, so none of its fields
+            // answers true.
+            const undone = (): object => Object.fromEntries(ran.map(({ key }) => [key, false]));
 
-              results = {
-                ...results,
-                ...result.data,
-              };
+            try {
+              for await (const [index, field] of resolved.fields.entries()) {
+                const handler = field.source && mutationHandlers[field.source];
 
-              if (result.errors?.length) {
-                errors.push(...result.errors);
-                break;
+                if (!handler) {
+                  throw new Error(`No resolver for mutation field "${field.name}"`);
+                }
+
+                const inUnit = isUnitField(field);
+                const key = keyOf(field);
+
+                if (inUnit) {
+                  ran.push({
+                    key,
+                    name: field.name,
+                    database: entities.mutationsMap[field.name]?.db.name,
+                  });
+                }
+
+                const result = await handler(
+                  field,
+                  variableValues,
+                  queryAnalysis,
+                  req,
+                  session,
+                  callerValues,
+                  inUnit ? unit : undefined,
+                );
+
+                results = {
+                  ...results,
+                  ...result.data,
+                };
+
+                if (result.errors?.length) {
+                  if (inUnit) results = { ...results, ...undone() };
+                  errors.push(...result.errors);
+                  break;
+                }
+
+                if (unit && index === block?.last) {
+                  const committed = await commitStoredProcedures(unit, unitSource());
+
+                  if (!committed.ok) {
+                    const { database, error } = committed;
+
+                    results = { ...results, ...undone() };
+                    // A COMMIT covers every call on its database: the entry sits
+                    // at the last field that ran there.
+                    errors.push({
+                      message: error.message,
+                      path: [
+                        ran.findLast((unitField) => unitField.database === database)?.key ?? key,
+                      ],
+                      extensions: { code: error.code },
+                    });
+                    break;
+                  }
+                }
               }
+            } finally {
+              // After a failed field or a throw. A unit that went through its
+              // commit phase has nothing left to roll back.
+              if (unit) await rollbackStoredProcedures(unit, unitSource());
             }
 
             if (errors.length > 0) {

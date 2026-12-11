@@ -92,7 +92,7 @@ describe("PROCEDURE_TIMEOUT_MS at boot", () => {
     const { getProcedureTimeoutMs } = await import("./singletons/queryTimeout");
 
     expect(await warningsAfterBoot(0)).toEqual([
-      "PROCEDURE_TIMEOUT_MS=0 disables the stored procedure deadline; a procedure is bounded only by QUERY_TIMEOUT_MS and the pool settings",
+      "PROCEDURE_TIMEOUT_MS=0 disables the stored procedure deadline; a procedure is bounded only by QUERY_TIMEOUT_MS and the pool settings, and on PostgreSQL and MySQL nothing bounds its wait for a connection while its mutation holds the connections and locks of the procedures before it",
     ]);
     expect(getProcedureTimeoutMs()).toBe(0);
   });
