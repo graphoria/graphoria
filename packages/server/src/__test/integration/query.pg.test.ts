@@ -757,6 +757,33 @@ describe.skipIf(!integrationEnabled)("query · pg", () => {
       });
     });
 
+    it("rolls back an earlier call when a later one in the same mutation fails", async () => {
+      const response = await gqlRaw(`mutation { a: app_sp_log_add(p_id: 11) b: app_sp_log_dup }`);
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({
+        data: { a: false, b: false },
+        errors: [
+          {
+            message: "Stored procedure failed: a record with this value already exists.",
+            path: ["b"],
+            extensions: { code: "UNIQUE_VIOLATION" },
+          },
+        ],
+      });
+      expect(await sql(`SELECT id FROM app.sp_log`)).toEqual([]);
+    });
+
+    it("commits two calls of one mutation together", async () => {
+      const response = await gql<{ a: boolean; b: boolean }>(
+        `mutation { a: app_sp_log_add(p_id: 21) b: app_sp_log_add(p_id: 22) }`,
+      );
+
+      expect(response.errors ?? []).toEqual([]);
+      expect(response.data).toEqual({ a: true, b: true });
+      expect(await sql(`SELECT id FROM app.sp_log ORDER BY id`)).toEqual([{ id: 21 }, { id: 22 }]);
+    });
+
     it("binds an INOUT argument of a procedure as an input", async () => {
       const response = await gql<{ app_sp_inout: boolean }>(`mutation { app_sp_inout(v: 1) }`);
 
@@ -989,6 +1016,44 @@ describe.skipIf(!integrationEnabled)("query · pg · procedure transactions", ()
     expect(await sql(`SELECT id FROM app.sp_log`)).toEqual([{ id: 8 }]);
   });
 
+  // `f` commits its row before it raises, so no row 809 says that it did not run.
+  it("answers 400 to a mutation that puts a procedure without a transaction between two procedures, and runs none of them", async () => {
+    const response = await gqlRaw(
+      `mutation { a: app_sp_log_add(p_id: 808) f: app_sp_log_then_raise_free(p_id: 809) b: app_sp_log_add(p_id: 810) }`,
+    );
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({
+      errors: [
+        {
+          message:
+            'A mutation runs its stored procedures in one transaction, so they must be consecutive: "f" runs outside it and is between them',
+        },
+      ],
+    });
+    expect(await sql(`SELECT id FROM app.sp_log WHERE id IN (808, 809, 810)`)).toEqual([]);
+  });
+
+  // `a` is committed before `f` runs: committing only when the document ends would lose row 20.
+  it("keeps the procedures committed when a procedure without a transaction fails after them", async () => {
+    const response = await gqlRaw(
+      `mutation { a: app_sp_log_add(p_id: 20) f: app_sp_log_then_raise_free(p_id: 21) }`,
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      data: { a: true, f: false },
+      errors: [
+        {
+          message: "Stored procedure failed: Order closed",
+          path: ["f"],
+          extensions: { code: "PROCEDURE_ERROR" },
+        },
+      ],
+    });
+    expect(await sql(`SELECT id FROM app.sp_log ORDER BY id`)).toEqual([{ id: 20 }, { id: 21 }]);
+  });
+
   it("stops a procedure that outlives its timeout and rolls it back", async () => {
     const before = performance.now();
     const response = await gqlRaw(`mutation { app_sp_log_then_sleep(p_id: 9) }`);
@@ -1015,6 +1080,29 @@ describe.skipIf(!integrationEnabled)("query · pg · procedure transactions", ()
     ).toEqual([{ running: 0 }]);
   });
 
+  // The cancel that stops `b` leaves the transaction `a` wrote in to roll back.
+  it("rolls back the whole mutation when a later call on the same database passes its deadline", async () => {
+    const before = performance.now();
+    const response = await gqlRaw(
+      `mutation { a: app_sp_log_add(p_id: 14) b: app_sp_log_then_sleep(p_id: 15) }`,
+    );
+    const elapsed = performance.now() - before;
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      data: { a: false, b: false },
+      errors: [
+        {
+          message: "Stored procedure failed: it took too long.",
+          path: ["b"],
+          extensions: { code: "TIMEOUT" },
+        },
+      ],
+    });
+    expect(elapsed).toBeLessThan(1000);
+    expect(await sql(`SELECT id FROM app.sp_log`)).toEqual([]);
+  });
+
   // The foreign key is deferred, so the procedure succeeds and the COMMIT fails.
   it("answers a coded error when the server refuses the commit", async () => {
     const response = await gqlRaw(`mutation { app_sp_orphan }`);
@@ -1037,5 +1125,25 @@ describe.skipIf(!integrationEnabled)("query · pg · procedure transactions", ()
 
     expect(next.errors ?? []).toEqual([]);
     expect(next.data?.app_sp_log_add).toBe(true);
+  });
+
+  // One database, so the COMMIT itself is what the server refuses.
+  it("rolls back an earlier call when the commit is refused", async () => {
+    const response = await gqlRaw(`mutation { a: app_sp_log_add(p_id: 12) b: app_sp_orphan }`);
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      data: { a: false, b: false },
+      errors: [
+        {
+          message:
+            "Stored procedure failed: a referenced record does not exist or is still referenced.",
+          path: ["b"],
+          extensions: { code: "FOREIGN_KEY_VIOLATION" },
+        },
+      ],
+    });
+    expect(await sql(`SELECT id FROM app.sp_log`)).toEqual([]);
+    expect(await sql(`SELECT id FROM app.sp_child`)).toEqual([]);
   });
 });

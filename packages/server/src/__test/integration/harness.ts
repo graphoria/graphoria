@@ -145,7 +145,7 @@ const baseConfig = (engine: DatabaseType): ConfigurationInput => ({
   },
 });
 
-const rawClient = async (engine: DatabaseType) => {
+export const rawClient = async (engine: DatabaseType) => {
   if (engine === "sqlite") {
     const database = new SQLiteDatabase(CONNECTIONS.sqlite.filename);
     database.run("PRAGMA busy_timeout = 5000");
@@ -197,7 +197,7 @@ export type StartedServer = {
   context: IntegrationContext;
   /** The server's own graceful shutdown, as `createBunServer` returns it. */
   shutdown: () => Promise<boolean>;
-  /** Closes the raw client, the server, the queue connections and every database pool. */
+  /** Closes the raw client, the server, the queue connections and every database pool, and stops the cron jobs. */
   stop: () => Promise<void>;
 };
 
@@ -214,6 +214,7 @@ export const startServer = async (options: WithServerOptions): Promise<StartedSe
   if (!skipSeed) await seedEngine(engine);
 
   const { createBunServer } = await import("../../index");
+  const { stopCronJobs } = await import("../../singletons/cron");
   const { disconnectDatabases } = await import("../../singletons/databases");
   const queues = await import("../../singletons/queues");
 
@@ -361,6 +362,8 @@ export const startServer = async (options: WithServerOptions): Promise<StartedSe
       server.stop(true);
       // Consumers would otherwise stay on the broker that every suite shares.
       await queues.queueManager?.cleanup?.();
+      // The cron singleton outlives the server: the next boot of the process would keep its jobs.
+      stopCronJobs();
       await disconnectDatabases();
     },
   };
