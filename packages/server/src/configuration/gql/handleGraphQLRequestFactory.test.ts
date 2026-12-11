@@ -26,6 +26,7 @@ import { attributeOf, installSpanSink, stringAttribute } from "../../__test/span
 import { configureMetrics, createRegistry, setMetricsRegistry } from "../../observability/metrics";
 import { startSpan, withActiveSpan } from "../../observability/tracing";
 import { EntitySource } from "../../types/resolver";
+import { procedureBlockMessage } from "./procedureBlock";
 
 // `singletons/env` parses process.env at module load. Set required vars
 // before any transitive import touches it.
@@ -61,6 +62,8 @@ const sdl = `
     remote_mutation_field(value: String): String
     make_thing: Thing
     run_job(id: Int, note: String): Boolean!
+    run_other: Boolean!
+    run_free: Boolean!
     close_job: Boolean!
     orphan: Boolean
   }
@@ -117,6 +120,8 @@ const sourceMap: Record<string, EntitySource> = {
   make_thing: EntitySource.OPERATION,
   close_job: EntitySource.OPERATION,
   run_job: EntitySource.STORED_PROCEDURE,
+  run_other: EntitySource.STORED_PROCEDURE,
+  run_free: EntitySource.STORED_PROCEDURE,
 };
 
 const buildEntities = ({
@@ -147,7 +152,19 @@ const buildEntities = ({
         }
       : {},
     queriesMap: {},
-    mutationsMap: { run_job: { resolverName: "run_job" } },
+    mutationsMap: {
+      run_job: { resolverName: "run_job", transactional: true, db: { name: "one", type: "pg" } },
+      run_other: {
+        resolverName: "run_other",
+        transactional: true,
+        db: { name: "two", type: "mysql" },
+      },
+      run_free: {
+        resolverName: "run_free",
+        transactional: false,
+        db: { name: "one", type: "pg" },
+      },
+    },
     operations: {},
     typeDefs: sdl,
     schema,
@@ -943,6 +960,8 @@ describe("handleGraphQLRequestFactory.handler — stored procedure errors", () =
   // oxlint-disable-next-line typescript/no-explicit-any
   let databases: any;
   let spy: ReturnType<typeof spyOn>;
+  let commit: ReturnType<typeof spyOn>;
+  let rollback: ReturnType<typeof spyOn>;
 
   const run = (query: string) => factoryFn(buildEntities()).handler(query, {}, fakeReq, undefined);
 
@@ -953,10 +972,14 @@ describe("handleGraphQLRequestFactory.handler — stored procedure errors", () =
 
   beforeEach(() => {
     spy = spyOn(databases, "callStoredProcedure").mockResolvedValue(UNIQUE_FAILURE);
+    commit = spyOn(databases, "commitStoredProcedures").mockResolvedValue({ ok: true });
+    rollback = spyOn(databases, "rollbackStoredProcedures").mockResolvedValue(undefined);
   });
 
   afterEach(() => {
     spy.mockRestore();
+    commit.mockRestore();
+    rollback.mockRestore();
     setQueueManager(undefined);
   });
 
@@ -1017,12 +1040,6 @@ describe("handleGraphQLRequestFactory.handler — stored procedure errors", () =
     expect(spy).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps the fields before a failed one in data", async () => {
-    spy.mockResolvedValueOnce({ ok: true }).mockResolvedValueOnce(UNIQUE_FAILURE);
-
-    expect((await run("mutation { a: run_job b: run_job }")).data).toEqual({ a: true, b: false });
-  });
-
   it("does not send a publisher field that follows a failed procedure", async () => {
     const sent: unknown[] = [];
     setQueueManager({
@@ -1037,11 +1054,644 @@ describe("handleGraphQLRequestFactory.handler — stored procedure errors", () =
   });
 
   it("rejects the request when the transaction's outcome is unknown", async () => {
-    spy.mockRejectedValueOnce(unsafeProcedureError(new Error("lost")));
+    spy.mockResolvedValue({ ok: true });
+    commit.mockRejectedValueOnce(unsafeProcedureError(new Error("lost")));
 
     await expect(run("mutation { run_job }")).rejects.toThrow(
       "Stored procedure transaction could not be completed",
     );
+  });
+
+  it("commits a field's unit once its call succeeded, then rolls it back", async () => {
+    spy.mockResolvedValue({ ok: true });
+
+    await run("mutation Close { run_job }");
+
+    const [, , unit, source] = spy.mock.calls[0]!;
+
+    expect(source).toEqual({
+      operation: { type: "mutation", name: "Close", fields: ["run_job"] },
+      role: undefined,
+    });
+    expect(commit.mock.calls).toEqual([[unit, source]]);
+    expect(rollback.mock.calls).toEqual([[unit, source]]);
+  });
+
+  it("commits nothing after a failed call, and rolls its unit back", async () => {
+    await run("mutation { run_job }");
+
+    expect(commit).not.toHaveBeenCalled();
+    expect(rollback.mock.calls).toEqual([[spy.mock.calls[0]![2], spy.mock.calls[0]![3]]]);
+  });
+
+  it("answers false with a refused commit's entry at the field", async () => {
+    spy.mockResolvedValue({ ok: true });
+    commit.mockResolvedValue({ ...UNIQUE_FAILURE, database: "one" });
+
+    expect(await run("mutation { a: run_job }")).toEqual({
+      data: { a: false },
+      errors: [
+        {
+          message: "Stored procedure failed: a record with this value already exists.",
+          path: ["a"],
+          extensions: { code: "UNIQUE_VIOLATION" },
+        },
+      ],
+    });
+  });
+
+  it("rolls the unit back when the request is rejected", async () => {
+    spy.mockRejectedValue(new Error("no adapter"));
+
+    await expect(run("mutation { run_job }")).rejects.toThrow("no adapter");
+    expect(rollback).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("handleGraphQLRequestFactory.handler — a mutation's stored procedures commit together", () => {
+  // oxlint-disable-next-line typescript/no-explicit-any
+  let setQueueManager: any;
+  // oxlint-disable-next-line typescript/no-explicit-any
+  let databases: any;
+  let call: ReturnType<typeof spyOn>;
+  let commit: ReturnType<typeof spyOn>;
+  let rollback: ReturnType<typeof spyOn>;
+  let order: string[];
+  let sent: unknown[];
+
+  const OK = { ok: true as const };
+  const REFUSED = {
+    ok: false as const,
+    database: "one",
+    error: {
+      code: "FOREIGN_KEY_VIOLATION" as const,
+      message: "Stored procedure failed: a referenced record does not exist.",
+    },
+  };
+  const UNIQUE_ENTRY = {
+    message: UNIQUE_FAILURE.error.message,
+    extensions: { code: "UNIQUE_VIOLATION" },
+  };
+  const BOTH = "mutation { a: run_job b: run_other }";
+  const SPLIT = 'mutation { a: run_job queue_publish(data: "x") b: run_job }';
+
+  const run = (query: string, session?: { role: string }) =>
+    factoryFn(buildEntities()).handler(query, {}, fakeReq, session);
+
+  // What each call answers, in the order the calls come; `{ ok: true }` once they
+  // ran out. An `Error` is thrown.
+  const answering = (...answers: unknown[]) =>
+    call.mockImplementation(async () => {
+      order.push("call");
+      const answer = answers.shift() ?? OK;
+      if (answer instanceof Error) throw answer;
+      return answer;
+    });
+
+  const refusing = (refusal: unknown = REFUSED) =>
+    commit.mockImplementation(async () => {
+      order.push("commit");
+      return refusal;
+    });
+
+  const unitOfCall = (index: number) => call.mock.calls[index]![2];
+
+  beforeAll(async () => {
+    ({ setQueueManager } = await import("../../singletons/queues"));
+    databases = await import("../../databases");
+  });
+
+  beforeEach(() => {
+    order = [];
+    sent = [];
+    call = spyOn(databases, "callStoredProcedure");
+    answering();
+    commit = spyOn(databases, "commitStoredProcedures").mockImplementation(async () => {
+      order.push("commit");
+      return OK;
+    });
+    rollback = spyOn(databases, "rollbackStoredProcedures").mockImplementation(async () => {
+      order.push("rollback");
+    });
+    setQueueManager({
+      publisherMap: () => ({ queue_publish_resolver: { name: "queue_publish_resolver" } }),
+      sendMessage: async (_publisher: string, message: unknown) => {
+        order.push("publish");
+        return sent.push(message) > 0;
+      },
+      connections: () => [],
+    });
+  });
+
+  afterEach(() => {
+    call.mockRestore();
+    commit.mockRestore();
+    rollback.mockRestore();
+    setQueueManager(undefined);
+  });
+
+  it("commits once, after the last procedure field", async () => {
+    expect(await run("mutation Close { a: run_job b: run_other }", { role: "clerk" })).toEqual({
+      data: { a: true, b: true },
+    });
+
+    expect(order).toEqual(["call", "call", "commit", "rollback"]);
+    expect(unitOfCall(1)).toBe(unitOfCall(0));
+    expect(commit.mock.calls[0]![0]).toBe(unitOfCall(0));
+    expect(commit.mock.calls[0]![1]).toEqual({
+      operation: { type: "mutation", name: "Close", fields: ["run_job", "run_other"] },
+      role: "clerk",
+    });
+  });
+
+  it("answers false for every procedure field that ran when a later one fails", async () => {
+    answering(OK, UNIQUE_FAILURE);
+
+    expect(await run(BOTH)).toEqual({
+      data: { a: false, b: false },
+      errors: [{ ...UNIQUE_ENTRY, path: ["b"] }],
+    });
+    expect(order).toEqual(["call", "call", "rollback"]);
+    expect(unitOfCall(1)).toBe(unitOfCall(0));
+    expect(rollback.mock.calls[0]![0]).toBe(unitOfCall(0));
+  });
+
+  it("names the fields that ran in the rollback's source, and none after the failed one", async () => {
+    answering(OK, UNIQUE_FAILURE);
+
+    const result = await run("mutation Close { a: run_job b: run_other c: run_job }", {
+      role: "clerk",
+    });
+
+    expect(call).toHaveBeenCalledTimes(2);
+    expect(result.data).toEqual({ a: false, b: false });
+    expect(rollback.mock.calls[0]![1]).toEqual({
+      operation: { type: "mutation", name: "Close", fields: ["run_job", "run_other"] },
+      role: "clerk",
+    });
+  });
+
+  it("names no operation in the source of an anonymous document", async () => {
+    await run(BOTH);
+
+    expect(commit.mock.calls[0]![1].operation.name).toBeNull();
+    expect(rollback.mock.calls[0]![1].operation.name).toBeNull();
+  });
+
+  it("keeps the unit's fields true when a field after it fails", async () => {
+    const raised = {
+      ok: false,
+      error: { code: "PROCEDURE_ERROR", message: "Stored procedure failed: Order closed" },
+    };
+    call.mockImplementation(async (sp: { resolverName: string }) => {
+      order.push("call");
+      return sp.resolverName === "run_free" ? raised : OK;
+    });
+
+    expect(await run("mutation { a: run_job f: run_free }")).toEqual({
+      data: { a: true, f: false },
+      errors: [
+        {
+          message: "Stored procedure failed: Order closed",
+          path: ["f"],
+          extensions: { code: "PROCEDURE_ERROR" },
+        },
+      ],
+    });
+    expect(order).toEqual(["call", "commit", "call", "rollback", "rollback"]);
+    expect(commit.mock.calls[0]![0]).toBe(unitOfCall(0));
+    expect(unitOfCall(1)).not.toBe(unitOfCall(0));
+    expect(rollback.mock.calls[0]![0]).toBe(unitOfCall(1));
+    expect(rollback.mock.calls[1]![0]).toBe(unitOfCall(0));
+  });
+
+  // `c` is the document's last procedure field, and `b` the last one on `two`.
+  it.each([
+    ["one", "c"],
+    ["two", "b"],
+  ])("names the last field that ran on the refusing database (%s)", async (database, key) => {
+    refusing({ ...REFUSED, database });
+
+    expect(await run("mutation { a: run_job b: run_other c: run_job }")).toEqual({
+      data: { a: false, b: false, c: false },
+      errors: [
+        {
+          message: REFUSED.error.message,
+          path: [key],
+          extensions: { code: "FOREIGN_KEY_VIOLATION" },
+        },
+      ],
+    });
+  });
+
+  it("runs a field after the procedures once they committed", async () => {
+    expect(await run('mutation { a: run_job queue_publish(data: "x") }')).toEqual({
+      data: { a: true, queue_publish: true },
+    });
+
+    expect(order).toEqual(["call", "commit", "publish", "rollback"]);
+    expect(sent).toEqual(["x"]);
+  });
+
+  it("does not run a field after the procedures when their commit is refused", async () => {
+    refusing();
+
+    const result = await run('mutation { a: run_job queue_publish(data: "x") }');
+
+    expect(result.data).toEqual({ a: false });
+    expect(result.errors).toHaveLength(1);
+    expect(sent).toEqual([]);
+  });
+
+  it("runs a field before the procedures first, and a failed unit leaves it done", async () => {
+    answering(OK, UNIQUE_FAILURE);
+
+    expect(await run('mutation { queue_publish(data: "x") a: run_job b: run_other }')).toEqual({
+      data: { queue_publish: true, a: false, b: false },
+      errors: [{ ...UNIQUE_ENTRY, path: ["b"] }],
+    });
+    expect(order).toEqual(["publish", "call", "call", "rollback"]);
+    expect(sent).toEqual(["x"]);
+  });
+
+  it("refuses a field of another kind between two procedure fields before anything runs", async () => {
+    await expect(run(SPLIT)).rejects.toThrow(procedureBlockMessage("queue_publish"));
+
+    expect(order).toEqual([]);
+    expect(sent).toEqual([]);
+  });
+
+  it("refuses a root field no resolver serves between two procedure fields, naming it", async () => {
+    await expect(run("mutation { a: run_job orphan b: run_job }")).rejects.toThrow(
+      procedureBlockMessage("orphan"),
+    );
+
+    expect(order).toEqual([]);
+  });
+
+  it("refuses a transaction: false procedure between two procedure fields, by its alias", async () => {
+    await expect(run("mutation { a: run_job f: run_free b: run_job }")).rejects.toThrow(
+      procedureBlockMessage("f"),
+    );
+
+    expect(order).toEqual([]);
+  });
+
+  it("throws for a root field no resolver serves after the procedures, once they committed", async () => {
+    await expect(run("mutation { a: run_job orphan }")).rejects.toThrow(
+      'No resolver for mutation field "orphan"',
+    );
+
+    expect(order).toEqual(["call", "commit", "rollback"]);
+  });
+
+  it("logs a refused document that came through operatorQuery, and not a caller's", async () => {
+    const { logger } = await import("../../logging");
+    const records: { level: string; object: unknown; message: string }[] = [];
+    const recorder = Object.fromEntries(
+      ["debug", "warn", "error"].map((level) => [
+        level,
+        (object: unknown, message: string) => records.push({ level, object, message }),
+      ]),
+    );
+    const child = spyOn(logger("graphql"), "child").mockReturnValue(recorder as never);
+    const errorRecords = () => records.filter(({ level }) => level === "error");
+
+    try {
+      const factory = factoryFn(buildEntities());
+
+      await expect(factory.handler(SPLIT, {}, fakeReq, undefined)).rejects.toThrow(
+        procedureBlockMessage("queue_publish"),
+      );
+      expect(errorRecords()).toEqual([]);
+
+      await expect(factory.operatorQuery(SPLIT)).rejects.toThrow(
+        procedureBlockMessage("queue_publish"),
+      );
+      expect(errorRecords()).toEqual([
+        {
+          level: "error",
+          object: { operationName: "run_job,queue_publish,run_job" },
+          message: procedureBlockMessage("queue_publish"),
+        },
+      ]);
+    } finally {
+      child.mockRestore();
+    }
+  });
+
+  it("does not count a skipped field between procedure fields", async () => {
+    expect(
+      await run('mutation { a: run_job queue_publish(data: "x") @skip(if: true) b: run_job }'),
+    ).toEqual({ data: { a: true, b: true } });
+
+    expect(order).toEqual(["call", "call", "commit", "rollback"]);
+  });
+
+  it("does not count __typename between procedure fields", async () => {
+    expect(await run("mutation { a: run_job __typename b: run_other }")).toEqual({
+      data: { __typename: "Mutation", a: true, b: true },
+    });
+
+    expect(order).toEqual(["call", "call", "commit", "rollback"]);
+  });
+
+  it("rolls the unit back when a procedure field throws", async () => {
+    answering(OK, new Error("boom"));
+
+    await expect(run(BOTH)).rejects.toThrow("boom");
+
+    expect(order).toEqual(["call", "call", "rollback"]);
+    expect(unitOfCall(1)).toBe(unitOfCall(0));
+    expect(rollback.mock.calls[0]![0]).toBe(unitOfCall(0));
+    expect(rollback.mock.calls[0]![1].operation.fields).toEqual(["run_job", "run_other"]);
+  });
+
+  it("rejects the request when the commit's outcome is unknown", async () => {
+    commit.mockImplementation(async () => {
+      order.push("commit");
+      throw unsafeProcedureError(new Error("lost"));
+    });
+
+    await expect(run(BOTH)).rejects.toThrow("Stored procedure transaction could not be completed");
+
+    expect(order).toEqual(["call", "call", "commit", "rollback"]);
+  });
+
+  it("gives a transaction: false procedure a unit of its own, committed at once", async () => {
+    expect(await run("mutation { a: run_job f: run_free }")).toEqual({
+      data: { a: true, f: true },
+    });
+
+    expect(order).toEqual(["call", "commit", "call", "commit", "rollback", "rollback"]);
+    expect(commit.mock.calls[0]![0]).toBe(unitOfCall(0));
+    expect(commit.mock.calls[1]![0]).toBe(unitOfCall(1));
+    expect(unitOfCall(1)).not.toBe(unitOfCall(0));
+  });
+
+  it("commits each procedure at once in a document with no transaction of its own", async () => {
+    expect(await run("mutation { f: run_free g: run_free }")).toEqual({
+      data: { f: true, g: true },
+    });
+
+    expect(order).toEqual(["call", "commit", "rollback", "call", "commit", "rollback"]);
+    expect(unitOfCall(1)).not.toBe(unitOfCall(0));
+  });
+
+  it("opens no unit for a mutation with no procedure field", async () => {
+    await run('mutation { queue_publish(data: "x") }');
+
+    expect(order).toEqual(["publish"]);
+  });
+
+  describe.each(["operatorQuery", "sessionlessQuery"])("through %s", (through) => {
+    const runOperator = (query: string) => factoryFn(buildEntities())[through](query);
+
+    it("runs an operator document's procedures as one unit", async () => {
+      expect(await runOperator(BOTH)).toEqual({ data: { a: true, b: true } });
+
+      expect(order).toEqual(["call", "call", "commit", "rollback"]);
+      expect(unitOfCall(1)).toBe(unitOfCall(0));
+      expect(commit.mock.calls[0]![0]).toBe(unitOfCall(0));
+    });
+
+    it("rolls an operator document's procedures back when one fails", async () => {
+      answering(OK, UNIQUE_FAILURE);
+
+      expect(await runOperator(BOTH)).toEqual({
+        data: { a: false, b: false },
+        errors: [{ ...UNIQUE_ENTRY, path: ["b"] }],
+      });
+      expect(order).toEqual(["call", "call", "rollback"]);
+      expect(unitOfCall(1)).toBe(unitOfCall(0));
+      expect(rollback.mock.calls[0]![0]).toBe(unitOfCall(0));
+    });
+  });
+});
+
+describe("handleGraphQLRequestFactory.handler — a mutation's stored procedures on their sessions", () => {
+  type Engine = "pg" | "mysql";
+  type CallStoredProcedure = (typeof databaseAdapters)[Engine]["callStoredProcedure"];
+
+  const originals = {
+    pg: databaseAdapters.pg.callStoredProcedure,
+    mysql: databaseAdapters.mysql.callStoredProcedure,
+  };
+  // `<database>.<step>`, written as the unit asks a session for each step.
+  let log: string[];
+  // What a database's statement rejects with.
+  let failing: Record<string, unknown>;
+
+  // Stands in for an engine only: the executor and the unit are the real ones,
+  // and the session a call opens records what the unit asks of it.
+  const engine =
+    (dbType: Engine): CallStoredProcedure =>
+    async (sp, _variables, unit) => {
+      const database = sp.db!.name;
+      const step = (name: string, failure?: unknown) => async () => {
+        log.push(`${database}.${name}`);
+        if (failure) throw failure;
+      };
+
+      await unit.call({
+        database,
+        procedure: sp.resolverName,
+        dbType,
+        transactional: sp.transactional,
+        deadlineMs: undefined,
+        statement: sp.resolverName,
+        open: async () => ({
+          begin: step("begin"),
+          execute: step("execute", failing[database]),
+          commit: step("commit"),
+          rollback: step("rollback"),
+          cancel: step("cancel"),
+          release: step("release"),
+          discard: step("discard"),
+          ...(dbType === "pg" && { checkConstraints: step("check") }),
+        }),
+      });
+    };
+
+  const run = (query: string) => factoryFn(buildEntities()).handler(query, {}, fakeReq, undefined);
+
+  const givenBack = (entry: string) => entry.endsWith(".release") || entry.endsWith(".discard");
+
+  beforeEach(() => {
+    log = [];
+    failing = {};
+    databaseAdapters.pg.callStoredProcedure = engine("pg");
+    databaseAdapters.mysql.callStoredProcedure = engine("mysql");
+  });
+
+  afterEach(() => {
+    databaseAdapters.pg.callStoredProcedure = originals.pg;
+    databaseAdapters.mysql.callStoredProcedure = originals.mysql;
+  });
+
+  it("runs the fields in one transaction per database and commits each after the last field", async () => {
+    expect(await run("mutation { a: run_job b: run_other c: run_job }")).toEqual({
+      data: { a: true, b: true, c: true },
+    });
+
+    expect(log.filter((entry) => !givenBack(entry))).toEqual([
+      "one.begin",
+      "one.execute",
+      "two.begin",
+      "two.execute",
+      "one.execute",
+      "one.check",
+      "one.commit",
+      "two.commit",
+    ]);
+    expect(log.filter(givenBack).sort()).toEqual(["one.release", "two.release"]);
+  });
+
+  it("rolls every database back and commits none when a later field's procedure fails", async () => {
+    failing.two = Object.assign(new Error("Duplicate entry 'x' for key 'jobs.code'"), {
+      errno: 1062,
+    });
+
+    expect(await run("mutation { a: run_job b: run_other c: run_job }")).toEqual({
+      data: { a: false, b: false },
+      errors: [
+        {
+          message: UNIQUE_FAILURE.error.message,
+          path: ["b"],
+          extensions: { code: "UNIQUE_VIOLATION" },
+        },
+      ],
+    });
+
+    expect(log.slice(0, 4)).toEqual(["one.begin", "one.execute", "two.begin", "two.execute"]);
+    expect(log.slice(4).sort()).toEqual([
+      "one.release",
+      "one.rollback",
+      "two.release",
+      "two.rollback",
+    ]);
+  });
+});
+
+describe("handleGraphQLRequestFactory — an operator document's procedures at boot", () => {
+  const check = (query: string, variables?: Record<string, unknown>) => () =>
+    factoryFn(buildEntities()).assertProcedureBlock(query, variables);
+
+  const between = (publisher: string) =>
+    `mutation($notify: Boolean!) { a: run_job ${publisher} b: run_other }`;
+  const PUBLISH = 'queue_publish(data: "x")';
+  const REFUSAL = procedureBlockMessage("queue_publish");
+
+  it("refuses a fixed layout with a field of another kind between two procedure fields", () => {
+    expect(check(`mutation { a: run_job ${PUBLISH} b: run_other }`)).toThrow(REFUSAL);
+  });
+
+  it("passes a document whose procedure fields are consecutive", () => {
+    expect(check(`mutation { ${PUBLISH} a: run_job b: run_other }`)).not.toThrow();
+  });
+
+  it("refuses a plain document that repeats a procedure's key around a field of another kind", () => {
+    const repeated = `mutation { a: run_job ${PUBLISH} a: run_job }`;
+
+    expect(check(repeated)).toThrow(REFUSAL);
+    expect(check(repeated, {})).toThrow(REFUSAL);
+  });
+
+  it.each(["@skip(if: false)", "@include(if: $notify)", '@when(and: ["$notify"])'])(
+    "passes a field that %s can leave out, whatever its arguments",
+    (directive) => {
+      expect(check(between(`${PUBLISH} ${directive}`))).not.toThrow();
+    },
+  );
+
+  it("expands fragments", () => {
+    const spread = (block: string) => `mutation($notify: Boolean!) { ...Block } ${block}`;
+
+    expect(
+      check(spread(`fragment Block on Mutation { a: run_job ${PUBLISH} b: run_other }`)),
+    ).toThrow(REFUSAL);
+    expect(
+      check(
+        spread(
+          `fragment Block on Mutation { a: run_job ... on Mutation @include(if: $notify) { ${PUBLISH} } b: run_other }`,
+        ),
+      ),
+    ).not.toThrow();
+  });
+
+  it("does not count __typename", () => {
+    expect(check("mutation { a: run_job __typename b: run_other }")).not.toThrow();
+    expect(
+      check(
+        "mutation { a: run_job ...Meta b: run_other } fragment Meta on Mutation { __typename }",
+      ),
+    ).not.toThrow();
+  });
+
+  it("checks only a mutation, the document's first operation", () => {
+    const split = `mutation Split { a: run_job ${PUBLISH} b: run_other }`;
+
+    expect(check("query { users { id } }")).not.toThrow();
+    expect(check(`query First { users { id } } ${split}`)).not.toThrow();
+    expect(check(`${split} query Second { users { id } }`)).toThrow(REFUSAL);
+  });
+
+  it("reads no field of an operation that is not a mutation", () => {
+    const analysis = analyzeQueryModule.analyzeQuery(
+      `mutation { a: run_job ${PUBLISH} b: run_other }`,
+      buildEntities(),
+    );
+    const asQuery = {
+      ...analysis,
+      operations: [{ ...analysis.operations[0], operation: "query" }],
+    };
+
+    expect(() => factoryFn(buildEntities()).assertProcedureBlock(asQuery)).not.toThrow();
+  });
+
+  it("passes a document it cannot analyze", () => {
+    expect(check("mutation {")).not.toThrow();
+    expect(check("mutation {", {})).not.toThrow();
+  });
+
+  it("passes a document it cannot resolve with its variables", () => {
+    expect(
+      check(`mutation { a: run_job ${PUBLISH} @include(if: $undeclared) b: run_other }`, {}),
+    ).not.toThrow();
+  });
+
+  it("checks a document that is already analyzed", () => {
+    const analysis = analyzeQueryModule.analyzeQuery(
+      `mutation { a: run_job ${PUBLISH} b: run_other }`,
+      buildEntities(),
+    );
+
+    expect(() => factoryFn(buildEntities()).assertProcedureBlock(analysis)).toThrow(REFUSAL);
+  });
+
+  describe("given variables, it reads the layout they run", () => {
+    it.each([
+      ["@include(if: $notify)", true],
+      ["@skip(if: $notify)", false],
+      ['@when(and: ["$notify"])', true],
+    ])("under %s", (directive, kept) => {
+      const split = between(`${PUBLISH} ${directive}`);
+
+      expect(check(split, { notify: kept })).toThrow(REFUSAL);
+      expect(check(split, { notify: !kept })).not.toThrow();
+      expect(check(split)).not.toThrow();
+    });
+
+    it("keeps a field its directive's literal keeps", () => {
+      const split = between(`${PUBLISH} @skip(if: false)`);
+
+      expect(check(split, {})).toThrow(REFUSAL);
+      expect(check(split)).not.toThrow();
+    });
+
+    it("refuses a document with no directive, as it does with no variables", () => {
+      expect(check(`mutation { a: run_job ${PUBLISH} b: run_other }`, {})).toThrow(REFUSAL);
+    });
   });
 });
 
@@ -1051,12 +1701,12 @@ describe("handleGraphQLRequestFactory.handler — operation field over a failed 
   let spy: ReturnType<typeof spyOn>;
   const afterRequest = mock(({ output }: { output: unknown }) => output);
 
-  // One query-based route serves both operation fields: its query runs `run_job`.
-  const run = (query: string) => {
+  // One query-based route serves both operation fields: its query is `inner`.
+  const run = (query: string, inner = "mutation { run_job }") => {
     const entities = buildEntities();
     const route = () => ({
       hasError: false,
-      queryStructure: analyzeQueryModule.analyzeQuery("mutation { run_job }", entities),
+      queryStructure: analyzeQueryModule.analyzeQuery(inner, entities),
       hooks: { afterRequest },
     });
     const operations = () => ({
@@ -1093,6 +1743,23 @@ describe("handleGraphQLRequestFactory.handler — operation field over a failed 
     expect(afterRequest).not.toHaveBeenCalled();
   });
 
+  it("answers false for an operation whose two-procedure query fails", async () => {
+    spy.mockResolvedValueOnce({ ok: true }).mockResolvedValueOnce(UNIQUE_FAILURE);
+
+    expect(await run("mutation { close_job }", "mutation { a: run_job b: run_other }")).toEqual({
+      data: { close_job: false },
+      errors: [
+        {
+          message: "Stored procedure failed: a record with this value already exists.",
+          path: ["close_job"],
+          extensions: { code: "UNIQUE_VIOLATION", innerPath: ["b"] },
+        },
+      ],
+    });
+    expect(spy).toHaveBeenCalledTimes(2);
+    expect(afterRequest).not.toHaveBeenCalled();
+  });
+
   it("answers null for an object output", async () => {
     expect((await run("mutation { make_thing { id } }")).data).toEqual({ make_thing: null });
     expect(afterRequest).not.toHaveBeenCalled();
@@ -1115,11 +1782,18 @@ describe("handleGraphQLRequestFactory.handler — operation field over a failed 
   });
 
   it("rejects the request when the transaction's outcome is unknown", async () => {
-    spy.mockRejectedValue(unsafeProcedureError(new Error("lost")));
-
-    await expect(run("mutation { close_job }")).rejects.toThrow(
-      "Stored procedure transaction could not be completed",
+    spy.mockResolvedValue({ ok: true });
+    const commit = spyOn(databases, "commitStoredProcedures").mockRejectedValue(
+      unsafeProcedureError(new Error("lost")),
     );
+
+    try {
+      await expect(run("mutation { close_job }")).rejects.toThrow(
+        "Stored procedure transaction could not be completed",
+      );
+    } finally {
+      commit.mockRestore();
+    }
   });
 });
 

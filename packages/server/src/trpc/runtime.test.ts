@@ -45,6 +45,7 @@ const stubGql = (data: unknown = null, hasErrors = false) => ({
   operatorQuery: async (..._args: any[]) => ({ data }),
   sessionlessQuery: async () => ({ data }),
   hasErrors: () => ({ hasErrors, errors: [] }),
+  assertProcedureBlock: () => {},
 });
 
 // A role's real REST factory over stub entities: the router is built from the
@@ -303,6 +304,30 @@ describe("createTRPCHandler stored procedure errors", () => {
     expect(error.data.code).toBe(code);
     expect(error.data.reason).toBe(reason);
     expect(error.data.stack).toBeUndefined();
+    expect(afterRequest).not.toHaveBeenCalled();
+  });
+
+  it("throws the code's error for a failed two-procedure unit", async () => {
+    const afterRequest = mock(() => "replaced");
+
+    const error = await errorOf(
+      async () => ({
+        data: { a: false, b: false },
+        errors: [
+          {
+            message: "Stored procedure failed: a record with this value already exists.",
+            path: ["b"],
+            extensions: { code: "UNIQUE_VIOLATION" },
+          },
+        ],
+      }),
+      { afterRequest },
+    );
+
+    expect(error.status).toBe(409);
+    expect(error.message).toBe("Stored procedure failed: a record with this value already exists.");
+    expect(error.data.code).toBe("CONFLICT");
+    expect(error.data.reason).toBe("UNIQUE_VIOLATION");
     expect(afterRequest).not.toHaveBeenCalled();
   });
 

@@ -4,12 +4,13 @@ import type { BunSQLConnectionOptions, ServerConnection } from "../../../config"
 import type { VariableDefinition } from "../../../analyzeQuery/types";
 import type { Database } from "../../../types/configuration";
 import type { ProcedureResolver } from "../../../types/db";
+import type { ProcedureUnit } from "../../core/procedureTransaction";
 
 import { BunSQLConnectionOptionsZod } from "../../../config/types/db";
 import { databasesConnections } from "../../../singletons/databases";
 import { orderProcedureArguments } from "../../core/procedure-arguments";
 import { PROCEDURE_ERROR_MESSAGES, ProcedureCallError } from "../../core/procedureErrors";
-import { resolveProcedureDeadline, runProcedure } from "../../core/procedureTransaction";
+import { resolveProcedureDeadline } from "../../core/procedureTransaction";
 import { getProcedureTimeoutMs } from "../../../singletons/queryTimeout";
 import { toMySQLPlaceholders } from "./placeholders";
 import { openProcedureSession } from "./procedureSession";
@@ -108,6 +109,7 @@ export const executeQueryJSONSingle = executeQueryJSONFactory(true);
 export const callStoredProcedure = async (
   sp: ProcedureResolver,
   variables: Record<string, unknown>,
+  unit: ProcedureUnit,
 ): Promise<void> => {
   const verb = sp.type === "procedure" ? "CALL" : sp.type === "function" ? "SELECT" : null;
   if (!verb) {
@@ -125,15 +127,17 @@ export const callStoredProcedure = async (
     variables,
   );
 
-  await runProcedure({
+  await unit.call({
+    database: sp.db!.name,
+    procedure: sp.dottedName,
     dbType: "mysql",
     transactional: sp.transactional,
     // The pool sets no bound of its own on this engine.
     deadlineMs: resolveProcedureDeadline(sp.timeoutMs, getProcedureTimeoutMs(), 0),
+    statement: { text: bound.query, params: bound.params },
     open: async (context) =>
       openProcedureSession(
         await getPoolSingleton(sp.db!),
-        { text: bound.query, params: bound.params },
         { transactional: sp.transactional },
         context,
       ),

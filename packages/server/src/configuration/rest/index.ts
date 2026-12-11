@@ -72,6 +72,16 @@ export const buildApiRoutes = (
       hasError = validationErrors.hasErrors;
 
       queryStructure = analyzeQuery(routeConfig.query, entities);
+
+      // Once, on the superadmin role's own pass: it has every operation, and a
+      // field is of the same kind in every role that has it.
+      if (!gqlSuperadminHandler) {
+        try {
+          gql.assertProcedureBlock(queryStructure);
+        } catch (error) {
+          throw new Error(`Endpoint ${routeKey} has invalid query: ${(error as Error).message}`);
+        }
+      }
     }
 
     if (routeConfig.cache) {

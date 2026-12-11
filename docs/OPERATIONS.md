@@ -80,7 +80,7 @@ If `output` is omitted, the OpenAPI document describes the response from the que
 
 ### When a stored procedure fails
 
-A query operation of `type: "mutation"` can call a [stored procedure](./CONFIGURATION.md#stored-procedures). When the procedure fails, its field answers `false` with one entry in `errors`, and the root fields after it do not run, as on `/graphql`. Each surface then answers the failure as an error of its own, and none of them runs `afterRequest`: the answer carries the errors, not the hook's output.
+A query operation of `type: "mutation"` can call [stored procedures](./CONFIGURATION.md#stored-procedures). Its `query` runs them as `/graphql` runs a caller's document: in one transaction per database, committed together (see [Transactions](./CONFIGURATION.md#transactions)). When a procedure fails, its field answers `false` with one entry in `errors`, the stored procedure fields before it are rolled back and answer `false` too, and the root fields after it do not run. Each surface then answers the failure as an error of its own, and none of them runs `afterRequest`: the answer carries the errors, not the hook's output.
 
 Take an operation over the `app.archive_order` procedure of [Failures](./CONFIGURATION.md#failures), called for an order that does not exist:
 
@@ -129,6 +129,41 @@ archiveOrder: operation({
 A commit whose outcome is unknown (see [Transactions](./CONFIGURATION.md#transactions)) fails the whole call instead: GraphQL answers HTTP 400 with `errors` and no `data`, REST answers `500` with `{ "errors": [{ "message": "Stored procedure transaction could not be completed" }] }`, and tRPC throws `INTERNAL_SERVER_ERROR` with that message and `data.reason` `INTERNAL_ERROR`.
 
 A handler operation answers what its handler returns: `gqlQuery` and `caller.gqlQuery` resolve with the procedure's `errors` next to `data`, and `afterRequest` runs on the handler's return as usual. To fail the call, throw (a `TRPCError` sets its tRPC code, see [tRPC](./TRPC.md#errors)). A commit whose outcome is unknown makes `gqlQuery` reject, and a handler that lets that through answers as above on every surface: REST's `500` too, where a handler's other throws answer `401`.
+
+A `query` keeps its stored procedure fields consecutive, as every mutation document must (see [Transactions](./CONFIGURATION.md#transactions)). One that puts another kind of field between two of them fails the boot. Here a queue publisher, `events_orderArchived`, sits between `app_archive_order` and a second procedure, `app_log_archive`:
+
+```typescript
+archiveOrder: operation({
+  type: "mutation",
+  input: z.object({ id: z.number().int() }),
+  query: `mutation ($id: Int!) {
+    a: app_archive_order(p_id: $id)
+    notify: events_orderArchived(data: "archived")
+    b: app_log_archive(p_id: $id)
+  }`,
+  rest: { path: "/orders/:id/archive", pathParams: z.object({ id: z.coerce.number().int() }) },
+}),
+```
+
+```
+Endpoint archiveOrder has invalid query: A mutation runs its stored procedures in one transaction, so they must be consecutive: "notify" runs outside it and is between them
+```
+
+The boot reads the fields the `query` runs whatever its variables, so it leaves out every field, fragment spread and inline fragment under `@skip`, `@include` or `@when`. Declare `$notify: Boolean!`, take `notify` in the `input`, and write `notify: events_orderArchived(data: "archived") @include(if: $notify)`: the server boots, and a call with `notify: true` is refused when it runs, before any of its fields does. A refusal at run time is thrown by the document, and each way to run a mutation document answers it as it answers the document's other throws:
+
+| The document is                                   | Answer                                                                                                                                                     |
+| ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A caller's own, sent to `/graphql`                | HTTP 400 with `{ "errors": [{ "message": "<the refusal>" }] }`                                                                                             |
+| An operation's `query`, over REST                 | `400` with `{ "errors": [{ "message": "Bad request" }] }`                                                                                                  |
+| An operation's `query`, over tRPC                 | `INTERNAL_SERVER_ERROR`, with the message `Internal server error`                                                                                          |
+| An operation's `query`, through its GraphQL field | The caller's whole document answers HTTP 400 with the refusal, which names a field of the operation's `query`                                              |
+| Passed to `gqlQuery` or `caller.gqlQuery`         | The call rejects with the refusal. The handler, hook or `onTick` that made it answers that throw as it answers any other                                   |
+| Passed to [`execute`](./API_REFERENCE.md#execute) | `execute` rejects with the refusal                                                                                                                         |
+| A cron job's `query`                              | Not refused when it runs, while its `variables` stay as the boot read them: the boot checks it with them (see [Cron](./CRON.md#running-queries-from-cron)) |
+
+REST and tRPC keep the refusal from their caller. So the server logs it at `error` for an operator's document, an operation's `query` or one passed to `gqlQuery`: see [Observability](./OBSERVABILITY.md#stored-procedure-failures).
+
+Send a body with a REST mutation whose stored procedures can run for long. `Bun.serve` closes a request that has no body about 10 seconds after it arrived, and does not close one that has a body. A route called with no body, whose `query` runs longer than that, answers nothing: the caller gets a connection reset, while the document runs on, and commits or rolls back. A body of `{}` is enough. The same holds for a tRPC mutation with no input that is sent through `httpLink`: see [tRPC](./TRPC.md#stored-procedure-errors).
 
 ## Handler operations
 
@@ -381,6 +416,8 @@ A query operation whose stored procedure fails now answers the failure, on each 
 - The operation's GraphQL field answers `false`, or `null` for an object `output`, with an `errors` entry, and the root fields after it do not run.
 
 A commit whose outcome is unknown fails the call: a REST route answers `500` (a handler operation's too, where its other throws answer `401`), and a tRPC procedure throws `INTERNAL_SERVER_ERROR`, both with the message `Stored procedure transaction could not be completed`. 0.7 had no transaction to commit.
+
+The stored procedures of an operation's `query` now run in one transaction per database: when one fails, the stored procedure fields before it are rolled back and answer `false` too, where 0.7 kept what they had written (see [Transactions](./CONFIGURATION.md#transactions)). An operation whose `query` puts another kind of field between two stored procedure fields now fails the boot, naming the operation and the field (`Endpoint <key> has invalid query: …`): such a document is refused wherever it runs, and 0.7 ran it field by field. Move that field before the stored procedure fields or after them.
 
 A cached operation whose `query` holds `"$session.jti"`, `"$session.iat"`, `"$session.exp"` or `"$session.nbf"` now fails the boot, naming the string: cache keys leave those claims out, which each token carries afresh, so one token's answer would serve the caller's other tokens. 0.7 bound such a string as text. Remove `cache`, or the string.
 

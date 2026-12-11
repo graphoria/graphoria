@@ -1,11 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
 import type { Database } from "../../../types/configuration";
+import type { ProcedureResolver } from "../../../types/db";
 
+import { inOneCallUnit } from "../../../__test/oneCallUnit";
 import { databasesConnections } from "../../../singletons/databases";
 import { getProcedureTimeoutMs, setProcedureTimeoutMs } from "../../../singletons/queryTimeout";
 import { ProcedureCallError } from "../../core/procedureErrors";
 import { callStoredProcedure, poolOptions } from "./connection";
+
+const callOnce = (sp: ProcedureResolver, variables: Record<string, unknown>) =>
+  inOneCallUnit((unit) => callStoredProcedure(sp, variables, unit));
 
 const db = (connectionOptions?: unknown): Database =>
   ({
@@ -110,7 +115,7 @@ describe("mysql callStoredProcedure", () => {
       recorded,
     ) as unknown as (typeof databasesConnections)[string];
 
-    await callStoredProcedure(procedure(), { total: 42, customer: "acme" });
+    await callOnce(procedure(), { total: 42, customer: "acme" });
 
     expect(calls(recorded)).toEqual([{ query: CALL, params: ["acme", 42] }]);
   });
@@ -120,8 +125,8 @@ describe("mysql callStoredProcedure", () => {
       recorded,
     ) as unknown as (typeof databasesConnections)[string];
 
-    await callStoredProcedure(procedure("procedure"), { customer: "acme", total: 42 });
-    await callStoredProcedure(procedure("function"), { customer: "acme", total: 42 });
+    await callOnce(procedure("procedure"), { customer: "acme", total: 42 });
+    await callOnce(procedure("function"), { customer: "acme", total: 42 });
 
     expect(calls(recorded).map((r) => r.query)).toEqual([CALL, "SELECT `d`.`create_order`(?, ?);"]);
   });
@@ -132,7 +137,7 @@ describe("mysql callStoredProcedure", () => {
       recorded,
     ) as unknown as (typeof databasesConnections)[string];
 
-    const failure = await callStoredProcedure(procedure("aggregate"), {
+    const failure = await callOnce(procedure("aggregate"), {
       customer: "acme",
       total: 42,
     }).catch((e) => e);
@@ -145,7 +150,7 @@ describe("mysql callStoredProcedure", () => {
   it("resolves undefined when the call succeeds", async () => {
     databasesConnections.default = fakePool([]) as unknown as (typeof databasesConnections)[string];
 
-    expect(await callStoredProcedure(procedure(), { customer: "acme", total: 42 })).toBeUndefined();
+    expect(await callOnce(procedure(), { customer: "acme", total: 42 })).toBeUndefined();
   });
 
   it("rejects a failed call with its mapped code", async () => {
@@ -155,9 +160,7 @@ describe("mysql callStoredProcedure", () => {
       },
     }) as unknown as (typeof databasesConnections)[string];
 
-    const failure = await callStoredProcedure(procedure(), { customer: "acme", total: 42 }).catch(
-      (e) => e,
-    );
+    const failure = await callOnce(procedure(), { customer: "acme", total: 42 }).catch((e) => e);
     expect(failure).toBeInstanceOf(ProcedureCallError);
     expect(failure.code).toBe("UNIQUE_VIOLATION");
   });
@@ -183,7 +186,7 @@ describe("mysql callStoredProcedure transaction", () => {
   it("commits a call that succeeds and gives the connection back", async () => {
     const { recorded, ends } = connect();
 
-    await callStoredProcedure(procedure(), ARGUMENTS);
+    await callOnce(procedure(), ARGUMENTS);
 
     expect(recorded).toEqual([
       { query: "START TRANSACTION", params: undefined },
@@ -197,7 +200,7 @@ describe("mysql callStoredProcedure transaction", () => {
     const { texts } = connect({ [THREAD_ID]: async () => [{ id: 42 }] });
     setProcedureTimeoutMs(5000);
 
-    await callStoredProcedure(procedure(), ARGUMENTS);
+    await callOnce(procedure(), ARGUMENTS);
 
     expect(texts()).toEqual(["START TRANSACTION", THREAD_ID, CALL, "COMMIT"]);
   });
@@ -205,7 +208,7 @@ describe("mysql callStoredProcedure transaction", () => {
   it("bounds a call by the procedure's own timeout when PROCEDURE_TIMEOUT_MS sets none", async () => {
     const { texts } = connect({ [THREAD_ID]: async () => [{ id: 42 }] });
 
-    await callStoredProcedure({ ...procedure(), timeoutMs: 60_000 }, ARGUMENTS);
+    await callOnce({ ...procedure(), timeoutMs: 60_000 }, ARGUMENTS);
 
     expect(texts()).toEqual(["START TRANSACTION", THREAD_ID, CALL, "COMMIT"]);
   });
@@ -214,7 +217,7 @@ describe("mysql callStoredProcedure transaction", () => {
     const { texts, ends } = connect({ [THREAD_ID]: async () => [{ id: 42 }] });
     setProcedureTimeoutMs(5000);
 
-    await callStoredProcedure({ ...procedure(), transactional: false }, ARGUMENTS);
+    await callOnce({ ...procedure(), transactional: false }, ARGUMENTS);
 
     expect(texts()).toEqual([THREAD_ID, CALL]);
     expect(ends).toEqual(["release"]);
@@ -227,7 +230,7 @@ describe("mysql callStoredProcedure transaction", () => {
       },
     });
 
-    const failure = await callStoredProcedure(procedure(), ARGUMENTS).catch((e) => e);
+    const failure = await callOnce(procedure(), ARGUMENTS).catch((e) => e);
 
     expect(failure.code).toBe("UNIQUE_VIOLATION");
     expect(texts()).toEqual(["START TRANSACTION", CALL, "ROLLBACK"]);
@@ -243,7 +246,7 @@ describe("mysql callStoredProcedure transaction", () => {
       },
     });
 
-    const failure = await callStoredProcedure(procedure(), ARGUMENTS).catch((e) => e);
+    const failure = await callOnce(procedure(), ARGUMENTS).catch((e) => e);
 
     expect(failure).toBeInstanceOf(ProcedureCallError);
     expect(failure.code).toBe("CONFLICT");
@@ -260,7 +263,7 @@ describe("mysql callStoredProcedure transaction", () => {
       },
     });
 
-    const failure = await callStoredProcedure(procedure(), ARGUMENTS).catch((e) => e);
+    const failure = await callOnce(procedure(), ARGUMENTS).catch((e) => e);
 
     expect(failure).toBeInstanceOf(ProcedureCallError);
     expect(failure.unsafe).toBe(true);
@@ -276,7 +279,7 @@ describe("mysql callStoredProcedure transaction", () => {
       },
     } as unknown as (typeof databasesConnections)[string];
 
-    const failure = await callStoredProcedure(procedure(), ARGUMENTS).catch((e) => e);
+    const failure = await callOnce(procedure(), ARGUMENTS).catch((e) => e);
 
     expect(failure).toBeInstanceOf(ProcedureCallError);
     expect(failure.code).toBe("DATABASE_UNAVAILABLE");
@@ -341,7 +344,7 @@ describe("mysql callStoredProcedure transaction", () => {
     it("kills the thread and answers TIMEOUT", async () => {
       const { first, second } = connectSlow({});
 
-      const failure = await callStoredProcedure(slow(), ARGUMENTS).catch((e) => e);
+      const failure = await callOnce(slow(), ARGUMENTS).catch((e) => e);
 
       expect(failure).toBeInstanceOf(ProcedureCallError);
       expect(failure.code).toBe("TIMEOUT");
@@ -356,7 +359,7 @@ describe("mysql callStoredProcedure transaction", () => {
         },
       });
 
-      const failure = await callStoredProcedure(slow(), ARGUMENTS).catch((e) => e);
+      const failure = await callOnce(slow(), ARGUMENTS).catch((e) => e);
 
       expect(failure.code).toBe("TIMEOUT");
       expect(second).toEqual([]);
@@ -370,7 +373,7 @@ describe("mysql callStoredProcedure transaction", () => {
         },
       });
 
-      const failure = await callStoredProcedure(slow(), ARGUMENTS).catch((e) => e);
+      const failure = await callOnce(slow(), ARGUMENTS).catch((e) => e);
 
       expect(failure.code).toBe("TIMEOUT");
       expect(second).toEqual(["KILL CONNECTION 42", "release"]);

@@ -103,6 +103,8 @@ const PG_SQLSTATE: Record<string, ProcedureErrorCode> = {
   "40P01": "CONFLICT",
   "57014": "TIMEOUT",
   "57P01": "DATABASE_UNAVAILABLE",
+  "25P03": "DATABASE_UNAVAILABLE",
+  "25P04": "DATABASE_UNAVAILABLE",
   P0001: "PROCEDURE_ERROR",
 };
 
@@ -119,6 +121,7 @@ const MYSQL_ERRNO: Record<number, ProcedureErrorCode> = {
   1366: "INVALID_INPUT",
   1406: "INVALID_INPUT",
   1213: "CONFLICT",
+  3101: "CONFLICT",
   1205: "TIMEOUT",
   3024: "TIMEOUT",
   1317: "TIMEOUT",

@@ -3,7 +3,11 @@ import { describe, expect, it } from "bun:test";
 import type { FragmentAnalysis, OperationAnalysis, SelectionAnalysis } from "./types";
 
 import { EntitySource } from "../types/resolver";
-import { resolveOperationSelections, resolveSelections } from "./resolveSelections";
+import {
+  fixedOperationFields,
+  resolveOperationSelections,
+  resolveSelections,
+} from "./resolveSelections";
 
 const field = (name: string, selections?: SelectionAnalysis[]): SelectionAnalysis => ({
   name,
@@ -434,5 +438,86 @@ describe("resolveOperationSelections", () => {
 
     expect(resolveOperationSelections(plain, [], {}, entities)).toBe(plain);
     expect(resolveOperationSelections(plain, [], {}, entities)).toBe(plain);
+  });
+});
+
+describe("fixedOperationFields", () => {
+  const entities = {
+    getResolverSource: (name: string) => (name === "auth_me" ? EntitySource.AUTH : undefined),
+  };
+  const operation = (fields: SelectionAnalysis[]): OperationAnalysis => ({
+    name: null,
+    operation: "mutation",
+    fields,
+  });
+  const under = (name: string, args: Record<string, unknown>) => ({
+    directives: [{ name, arguments: args }],
+  });
+
+  it("expands a spread and an inline fragment in document order, and drops __typename", () => {
+    const fields = fixedOperationFields(
+      operation([
+        field("a"),
+        spread("F"),
+        inline([{ name: "__typename", typeName: "Mutation" }, field("d")]),
+      ]),
+      [fragment("F", [field("b"), field("c")])],
+      entities,
+    );
+
+    expect(names(fields)).toEqual(["a", "b", "c", "d"]);
+  });
+
+  it("leaves out what carries @skip, @include or @when, whatever its arguments", () => {
+    const fields = fixedOperationFields(
+      operation([
+        field("a"),
+        { name: "b", ...under("skip", { if: false }) },
+        { name: "c", ...under("include", { if: true }) },
+        { name: "d", ...under("when", { and: [true] }) },
+        { name: "e", ...under("include", { if: "$on" }) },
+        spread("F", under("include", { if: true })),
+        inline([field("h")], under("skip", { if: false })),
+        field("z"),
+      ]),
+      [fragment("F", [field("f"), field("g")])],
+      entities,
+    );
+
+    expect(names(fields)).toEqual(["a", "z"]);
+  });
+
+  it("keeps a field under a directive that only transforms its value", () => {
+    const fields = fixedOperationFields(
+      operation([{ name: "a", directives: [{ name: "upper" }] }]),
+      [],
+      entities,
+    );
+
+    expect(names(fields)).toEqual(["a"]);
+  });
+
+  it("keeps both occurrences of a repeated key in a plain document, as a request runs them", () => {
+    const fields = fixedOperationFields(
+      operation([field("a"), field("q"), field("a")]),
+      [],
+      entities,
+    );
+
+    expect(names(fields)).toEqual(["a", "q", "a"]);
+  });
+
+  it("gives a field without a source its resolver's", () => {
+    const tagged = { name: "x", source: EntitySource.TABLE };
+    const fields = fixedOperationFields(
+      operation([spread("F"), tagged]),
+      [fragment("F", [field("auth_me", [])])],
+      entities,
+    );
+
+    expect(fields.map(({ name, source }) => [name, source])).toEqual([
+      ["auth_me", EntitySource.AUTH],
+      ["x", EntitySource.TABLE],
+    ]);
   });
 });

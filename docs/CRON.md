@@ -169,11 +169,11 @@ When `query` is set without `onTick`, Graphoria executes the query as the supera
 }
 ```
 
-The query runs as an operator query, as an operation's own `query` does: the depth, page and cost limits do not apply, so a list read without `limit` returns every row. An operation it calls, one that declares `graphql: {}`, runs as its GraphQL field does, its hooks and `input` parsing included, and its handler's `caller.session` is `undefined`. A tick has no session, so a job whose `query` holds a `"$session.<claim>"` string fails the boot, naming the job, and so does a job whose `query` does not parse, with graphql-js's syntax error. Errors are logged unless `catchErrors: false`.
+The query runs as an operator query, as an operation's own `query` does: the depth, page and cost limits do not apply, so a list read without `limit` returns every row. An operation it calls, one that declares `graphql: {}`, runs as its GraphQL field does, its hooks and `input` parsing included, and its handler's `caller.session` is `undefined`. A tick has no session, so a job whose `query` holds a `"$session.<claim>"` string fails the boot, naming the job, and so does a job whose `query` does not parse, with graphql-js's syntax error. A job whose `query` is a mutation that puts another kind of field between two stored procedure fields fails the boot too, with `Cron job "<name>" has an invalid query: …` (see [Transactions](./CONFIGURATION.md#transactions)). That check reads the fields a tick runs, with the job's `variables` applied, so a field under `@skip`, `@include` or `@when` counts when those variables keep it. Every job is checked before any is scheduled, so a boot that one job fails schedules none. Errors are logged unless `catchErrors: false`.
 
 A query that answers with `errors`, as a mutation does when its stored procedure fails, does not throw. The job logs an `error` record, `query returned errors`, with the entries, and the tick counts as `error` in `graphoria_cron_runs_total` and on its `cron.tick` span. `onTick` is still called, with the answer as `response`, and `catchErrors` plays no part, since nothing was thrown. See [Stored procedures](./CONFIGURATION.md#stored-procedures) for the entries a failed procedure produces.
 
-To pass dynamic input, use `onTick` and call `gqlQuery` yourself with the variables map.
+To pass dynamic input, use `onTick` and call `gqlQuery` yourself with the variables map. A document passed to `gqlQuery` is not checked at boot: a mutation that puts another kind of field between two stored procedure fields is refused when it runs, before any of its fields does, and `gqlQuery` rejects.
 
 ### Upgrading from 0.7
 
@@ -182,6 +182,8 @@ A cron job's `query`, and the `gqlQuery` that `onTick` gets, now run as operator
 A cron job whose `query` holds a `"$session.<claim>"` string now fails the boot, naming the job, and a `"$session."` string in a document passed to `onTick`'s `gqlQuery` throws: 0.7 bound it as text.
 
 A cron job whose `query` does not parse now fails the boot, naming the job, and a document passed to `onTick`'s `gqlQuery` that does not parse rejects with graphql-js's syntax error: 0.7 booted such a job, and answered `{ data: {} }` on each of its ticks and for such a document.
+
+A cron job's `query` now runs its stored procedures in one transaction per database, so a procedure that fails rolls back those before it, where 0.7 kept what they had written (see [Transactions](./CONFIGURATION.md#transactions)). A job whose `query` puts another kind of field between two stored procedure fields now fails the boot, naming the job and the field, and such a document passed to `onTick`'s `gqlQuery` rejects: 0.7 ran both field by field. Move that field before the stored procedure fields or after them.
 
 ## Patterns and pitfalls
 

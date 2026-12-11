@@ -224,7 +224,7 @@ const bootAnalyzedConfiguration = async (
 
   if (env.procedureTimeoutMs === 0) {
     logger("graphoria").warn(
-      "PROCEDURE_TIMEOUT_MS=0 disables the stored procedure deadline; a procedure is bounded only by QUERY_TIMEOUT_MS and the pool settings",
+      "PROCEDURE_TIMEOUT_MS=0 disables the stored procedure deadline; a procedure is bounded only by QUERY_TIMEOUT_MS and the pool settings, and on PostgreSQL and MySQL nothing bounds its wait for a connection while its mutation holds the connections and locks of the procedures before it",
     );
   }
 
@@ -426,9 +426,12 @@ const createGraphQLServer = async (env: Env) => {
     // Initialize queues
     await instantiateQueues(analyzedConfiguration.queues);
 
+    const superadminGql = analyzedConfiguration.roles[env.superadmin.role].handlers.gql;
+
     await instantiateCronJobs(
       projectConfiguration.cron,
-      analyzedConfiguration.roles[env.superadmin.role].handlers.gql.sessionlessQuery,
+      superadminGql.sessionlessQuery,
+      superadminGql.assertProcedureBlock,
     );
 
     // After the role check, so a boot it refuses leaves no agent behind.

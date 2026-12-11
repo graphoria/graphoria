@@ -1,14 +1,26 @@
 import { describe, expect, it } from "bun:test";
 
+import type { DatabaseType } from "../../types/configuration";
 import type {
-  ProcedureRun,
+  ProcedureCall,
   ProcedureRunContext,
   ProcedureSession,
   ProcedureTimers,
+  SqlStatement,
+  StepEnd,
+  StepObserver,
+  UnitCommitReport,
+  UnitDatabase,
+  UnitStep,
 } from "./procedureTransaction";
 
+import { inOneCallUnit } from "../../__test/oneCallUnit";
 import { ProcedureCallError, UNSAFE_PROCEDURE_MESSAGE } from "./procedureErrors";
-import { COMMIT_GRACE_MS, resolveProcedureDeadline, runProcedure } from "./procedureTransaction";
+import {
+  COMMIT_GRACE_MS,
+  createProcedureUnit,
+  resolveProcedureDeadline,
+} from "./procedureTransaction";
 
 describe("resolveProcedureDeadline", () => {
   it("lets a procedure's own timeout replace every other bound", () => {
@@ -35,7 +47,7 @@ const pg = (errno: string, severity = "ERROR") =>
   Object.assign(new Error("driver text"), { code: "ERR_POSTGRES_SERVER_ERROR", errno, severity });
 
 const never = () => new Promise<void>(() => {});
-const neverOpens = () => new Promise<ProcedureSession>(() => {});
+const neverOpens = () => new Promise<ProcedureSession<SqlStatement>>(() => {});
 
 const deferred = <T = void>() => {
   let resolve!: (value: T) => void;
@@ -49,7 +61,7 @@ const deferred = <T = void>() => {
 
 type Gate = ReturnType<typeof deferred<void>>;
 
-// One turn of the event loop: every continuation the runner queued has run by then.
+// One turn of the event loop: every continuation the unit queued has run by then.
 const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 const manualTimers = () => {
@@ -96,24 +108,39 @@ const manualTimers = () => {
 
 const STEPS = ["begin", "execute", "commit", "rollback", "cancel", "release", "discard"] as const;
 
-const fakeSession = (overrides: Partial<ProcedureSession> = {}) => {
+const STATEMENT: SqlStatement = { text: "CALL p();", params: [] };
+
+type Session = ProcedureSession<SqlStatement>;
+
+const fakeSession = (overrides: Partial<Session> = {}) => {
   const calls: string[] = [];
   const session = Object.fromEntries(
     STEPS.map((step) => [
       step,
-      () => {
+      (...given: Parameters<Session["execute"]>) => {
         calls.push(step);
-        return overrides[step]?.() ?? Promise.resolve();
+        return overrides[step]?.(...given) ?? Promise.resolve();
       },
     ]),
-  ) as ProcedureSession;
+  ) as Session;
 
   return { session, calls };
 };
 
-type StartOptions = Partial<Pick<ProcedureRun, "dbType" | "transactional" | "open">> & {
+type OneCall<S> = Omit<ProcedureCall<S>, "database" | "procedure"> & {
+  /** The real clock when omitted. */
+  timers?: ProcedureTimers;
+};
+
+const oneCall = <S>({ timers, ...call }: OneCall<S>): Promise<void> =>
+  inOneCallUnit(
+    (unit) => unit.call({ ...call, database: "main", procedure: "app.procedure" }),
+    timers,
+  );
+
+type StartOptions = Partial<Pick<OneCall<SqlStatement>, "dbType" | "transactional" | "open">> & {
   deadlineMs?: number | "none";
-  session?: Partial<ProcedureSession>;
+  session?: Partial<Session>;
 };
 
 const start = (options: StartOptions = {}) => {
@@ -125,10 +152,11 @@ const start = (options: StartOptions = {}) => {
     failure?: unknown;
   } = { state: "pending" };
 
-  void runProcedure({
+  void oneCall({
     dbType: options.dbType ?? "pg",
     transactional: options.transactional ?? true,
     deadlineMs: options.deadlineMs === "none" ? undefined : (options.deadlineMs ?? 300),
+    statement: STATEMENT,
     open: (context) => {
       seen.context = context;
       return options.open ? options.open(context) : Promise.resolve(session);
@@ -163,7 +191,7 @@ const expectResolved = (run: Started) => {
   expect(run.pending()).toBe(0);
 };
 
-describe("runProcedure", () => {
+describe("a unit of one call", () => {
   describe("order", () => {
     it("begins, executes, commits and releases a call that succeeds", async () => {
       const run = start();
@@ -171,6 +199,24 @@ describe("runProcedure", () => {
 
       expectResolved(run);
       expect(run.calls).toEqual(["begin", "execute", "commit", "release"]);
+    });
+
+    it("hands the session its statement and the call's context when it executes", async () => {
+      const executed: unknown[][] = [];
+      const run = start({
+        session: {
+          execute: (...given) => {
+            executed.push(given);
+            return Promise.resolve();
+          },
+        },
+      });
+      await run.advance(0);
+
+      expectResolved(run);
+      expect(executed).toHaveLength(1);
+      expect(executed[0]?.[0]).toBe(STATEMENT);
+      expect(executed[0]?.[1]).toBe(run.seen.context);
     });
 
     it("rolls back and releases a call whose statement fails, and answers its mapped code", async () => {
@@ -293,7 +339,7 @@ describe("runProcedure", () => {
     });
 
     it("releases a connection that arrives after the deadline", async () => {
-      const arrival = deferred<ProcedureSession>();
+      const arrival = deferred<Session>();
       const run = start({ open: () => arrival.promise });
       await run.advance(300);
 
@@ -306,7 +352,7 @@ describe("runProcedure", () => {
     });
 
     it("ignores a reservation that fails after the deadline", async () => {
-      const arrival = deferred<ProcedureSession>();
+      const arrival = deferred<Session>();
       const run = start({ open: () => arrival.promise });
       await run.advance(300);
       arrival.reject(new Error("aborted"));
@@ -471,7 +517,7 @@ describe("runProcedure", () => {
 
     describe("read off the clock, when the timer is late", () => {
       it("starts nothing on a connection that came too late", async () => {
-        const arrival = deferred<ProcedureSession>();
+        const arrival = deferred<Session>();
         const run = start({ open: () => arrival.promise });
         await run.advance(0);
         run.jump(300);
@@ -554,10 +600,11 @@ describe("runProcedure", () => {
     });
 
     it("runs on the real clock when it is given none", async () => {
-      const failure = await runProcedure({
+      const failure = await oneCall({
         dbType: "pg",
         transactional: true,
         deadlineMs: 20,
+        statement: STATEMENT,
         open: neverOpens,
       }).catch((error: unknown) => error);
 
@@ -728,5 +775,885 @@ describe("runProcedure", () => {
       expect([failure.code, failure.unsafe]).toEqual(["FOREIGN_KEY_VIOLATION", false]);
       expect(run.calls).toEqual(["begin", "execute", "commit", "discard"]);
     });
+  });
+});
+
+describe("createProcedureUnit", () => {
+  type Script = Partial<Session> & { check?: () => Promise<void> };
+  type Seen = {
+    state: "pending" | "resolved" | "rejected";
+    failure?: unknown;
+  };
+  type CallOptions = {
+    dbType?: DatabaseType;
+    transactional?: boolean;
+    deadlineMs?: number | "none";
+    procedure?: string;
+    open?: () => Promise<Session>;
+  };
+  type Observed = { step: UnitStep; database: UnitDatabase; end?: StepEnd };
+
+  // `log` holds `<database>.<step>`, written as each step is called. A session
+  // has a `checkConstraints` member only when its script names `check`.
+  const harness = (scripts: Record<string, Script> = {}) => {
+    const clock = manualTimers();
+    const unit = createProcedureUnit(clock.timers);
+    const log: string[] = [];
+    const opened: string[] = [];
+    const observed: Observed[] = [];
+
+    const sessionOf = (database: string): Session => {
+      const script = scripts[database] ?? {};
+      const logged =
+        <A extends unknown[]>(name: string, run?: (...given: A) => Promise<void>) =>
+        (...given: A) => {
+          log.push(`${database}.${name}`);
+          return run?.(...given) ?? Promise.resolve();
+        };
+
+      return {
+        begin: logged("begin", script.begin),
+        execute: logged("execute", script.execute),
+        commit: logged("commit", script.commit),
+        rollback: logged("rollback", script.rollback),
+        cancel: logged("cancel", script.cancel),
+        release: logged("release", script.release),
+        discard: logged("discard", script.discard),
+        ...(script.check ? { checkConstraints: logged("check", script.check) } : {}),
+      };
+    };
+
+    const call = (database: string, options: CallOptions = {}) => {
+      const seen: Seen = { state: "pending" };
+
+      void unit
+        .call<SqlStatement>({
+          database,
+          procedure: options.procedure ?? `app.${database}`,
+          dbType: options.dbType ?? "pg",
+          transactional: options.transactional ?? true,
+          deadlineMs: options.deadlineMs === "none" ? undefined : (options.deadlineMs ?? 300),
+          statement: STATEMENT,
+          open: () => {
+            opened.push(database);
+            return options.open ? options.open() : Promise.resolve(sessionOf(database));
+          },
+        })
+        .then(
+          () => {
+            seen.state = "resolved";
+          },
+          (error: unknown) => {
+            seen.state = "rejected";
+            seen.failure = error;
+          },
+        );
+
+      return seen;
+    };
+
+    // A call that succeeds at once.
+    const ran = async (database: string, options?: CallOptions) => {
+      const seen = call(database, options);
+      await clock.advance(0);
+      expect(seen.failure).toBeUndefined();
+      expect(seen.state).toBe("resolved");
+    };
+
+    const observe: StepObserver = (step, database) => {
+      const entry: Observed = { step, database };
+      observed.push(entry);
+
+      return (end) => {
+        entry.end = end;
+      };
+    };
+
+    const committing = (observer?: StepObserver) => {
+      const seen: { report?: UnitCommitReport } = {};
+      void unit.commit(observer).then((report) => {
+        seen.report = report;
+      });
+      return seen;
+    };
+
+    // A commit phase none of whose steps is left waiting.
+    const committed = async (observer?: StepObserver) => {
+      const seen = committing(observer);
+      await clock.advance(0);
+      expect(seen.report).toBeDefined();
+      return seen.report!;
+    };
+
+    const rollingBack = (observer?: StepObserver) => {
+      const seen = { done: false };
+      void unit.rollback(observer).then(() => {
+        seen.done = true;
+      });
+      return seen;
+    };
+
+    // A rollback none of whose steps is left waiting. Returns what it logged.
+    const rolledBack = async (observer?: StepObserver) => {
+      const before = log.length;
+      const seen = rollingBack(observer);
+      await clock.advance(0);
+      expect(seen.done).toBe(true);
+      return log.slice(before);
+    };
+
+    return {
+      ...clock,
+      unit,
+      log,
+      opened,
+      observed,
+      observe,
+      sessionOf,
+      call,
+      ran,
+      committing,
+      committed,
+      rollingBack,
+      rolledBack,
+    };
+  };
+
+  const codeOf = (seen: Seen) => {
+    expect(seen.state).toBe("rejected");
+    expect(seen.failure).toBeInstanceOf(ProcedureCallError);
+    return (seen.failure as ProcedureCallError).code;
+  };
+
+  const reportOf = <T extends UnitCommitReport["status"]>(report: UnitCommitReport, status: T) => {
+    expect(report.status).toBe(status);
+    return report as Extract<UnitCommitReport, { status: T }>;
+  };
+
+  const outcomesOf = (report: UnitCommitReport) =>
+    report.outcomes.map(({ database, outcome }) => [database, outcome]);
+
+  const stepsOf = (observed: Observed[]) =>
+    observed.map(({ step, database, end }) => [step, database.database, end]);
+
+  describe("call", () => {
+    it("opens one session per database and reuses it", async () => {
+      const h = harness();
+      await h.ran("a", { procedure: "app.first" });
+      await h.ran("b");
+      await h.ran("a", { procedure: "app.last" });
+      const report = await h.committed();
+
+      expect(h.opened).toEqual(["a", "b"]);
+      expect(h.log.filter((entry) => entry.startsWith("a."))).toEqual([
+        "a.begin",
+        "a.execute",
+        "a.execute",
+        "a.commit",
+        "a.release",
+      ]);
+      expect(report.outcomes[0]).toEqual({
+        database: "a",
+        dbType: "pg",
+        procedure: "app.last",
+        outcome: "committed",
+      });
+      expect(h.pending()).toBe(0);
+    });
+
+    it("gives each call its own deadline on a shared session", async () => {
+      const gates = [deferred(), deferred()];
+      const contexts: ProcedureRunContext[] = [];
+      const h = harness({
+        a: {
+          execute: (_statement, context) => {
+            contexts.push(context);
+            return gates[contexts.length - 1]!.promise;
+          },
+        },
+      });
+
+      const first = h.call("a");
+      await h.advance(200);
+      gates[0]!.resolve();
+      await h.advance(0);
+
+      expect(first.state).toBe("resolved");
+
+      const second = h.call("a");
+      await h.advance(50);
+
+      expect(contexts[1]!.remaining()).toBe(250);
+      expect(contexts[1]!.signal).not.toBe(contexts[0]!.signal);
+
+      gates[1]!.resolve();
+      await h.advance(0);
+
+      expect(second.state).toBe("resolved");
+      expect(h.pending()).toBe(0);
+    });
+
+    it("stops a later call on a held session at its deadline, and the unit takes no more calls", async () => {
+      const late = deferred();
+      let executes = 0;
+      const h = harness({
+        a: { execute: () => (++executes === 1 ? Promise.resolve() : late.promise) },
+      });
+      await h.ran("a");
+
+      const second = h.call("a");
+      await h.advance(300);
+
+      expect(h.log.at(-1)).toBe("a.cancel");
+      expect(second.state).toBe("pending");
+
+      await h.advance(100);
+      late.resolve();
+      await h.advance(0);
+
+      expect(codeOf(second)).toBe("TIMEOUT");
+
+      const third = h.call("a");
+      await h.advance(0);
+
+      expect(codeOf(third)).toBe("INTERNAL_ERROR");
+      expect(h.opened).toEqual(["a"]);
+      expect(h.pending()).toBe(0);
+    });
+
+    it("discards with no ROLLBACK a session whose statement outlived the grace", async () => {
+      const h = harness({ b: { execute: never } });
+      await h.ran("a");
+
+      const stuck = h.call("b");
+      await h.advance(300);
+
+      expect(h.log.at(-1)).toBe("b.cancel");
+
+      await h.advance(COMMIT_GRACE_MS - 1);
+
+      expect(stuck.state).toBe("pending");
+
+      await h.advance(1);
+
+      expect(h.log.at(-1)).toBe("b.discard");
+      expect(codeOf(stuck)).toBe("TIMEOUT");
+      expect(await h.rolledBack()).toEqual(["a.rollback", "a.release"]);
+      expect(h.pending()).toBe(0);
+    });
+
+    it("rolls back the first database when the second cannot be opened", async () => {
+      const h = harness();
+      await h.ran("a");
+
+      const refused = h.call("b", { open: () => Promise.reject(new Error("connection refused")) });
+      await h.advance(0);
+
+      expect(codeOf(refused)).toBe("DATABASE_UNAVAILABLE");
+      expect(await h.rolledBack()).toEqual(["a.rollback", "a.release"]);
+    });
+
+    it("rolls back the first database when the second gets no connection before its deadline", async () => {
+      const arrival = deferred<Session>();
+      const h = harness();
+      await h.ran("a");
+
+      const waiting = h.call("b", { open: () => arrival.promise });
+      await h.advance(300);
+
+      expect(codeOf(waiting)).toBe("TIMEOUT");
+      expect(await h.rolledBack()).toEqual(["a.rollback", "a.release"]);
+
+      arrival.resolve(h.sessionOf("b"));
+      await h.advance(0);
+
+      expect(h.log.filter((entry) => entry.startsWith("b."))).toEqual(["b.release"]);
+    });
+
+    it("closes a session whose begin fails before it rejects, and sends it no ROLLBACK", async () => {
+      const closing = deferred();
+      const h = harness({
+        b: {
+          begin: () => Promise.reject(new Error("socket closed")),
+          discard: () => closing.promise,
+        },
+      });
+      await h.ran("a");
+
+      const failed = h.call("b");
+      await h.advance(0);
+
+      expect(h.log.slice(-2)).toEqual(["b.begin", "b.discard"]);
+      expect(failed.state).toBe("pending");
+
+      closing.resolve();
+      await h.advance(0);
+
+      expect(codeOf(failed)).toBe("DATABASE_UNAVAILABLE");
+      expect(await h.rolledBack()).toEqual(["a.rollback", "a.release"]);
+    });
+
+    it("gives back a connection that came with no time left, and sends it no ROLLBACK", async () => {
+      const arrival = deferred<Session>();
+      const h = harness();
+      await h.ran("a");
+
+      const late = h.call("b", { open: () => arrival.promise });
+      await h.advance(0);
+      h.jump(300);
+      arrival.resolve(h.sessionOf("b"));
+      await h.advance(0);
+
+      expect(codeOf(late)).toBe("TIMEOUT");
+      expect(h.log.filter((entry) => entry.startsWith("b."))).toEqual(["b.release"]);
+      expect(await h.rolledBack()).toEqual(["a.rollback", "a.release"]);
+    });
+  });
+
+  describe("rollback", () => {
+    it("rolls back every open session at once after a failed call", async () => {
+      const gates = { a: deferred(), b: deferred() };
+      const h = harness({
+        a: { rollback: () => gates.a.promise },
+        b: { execute: () => Promise.reject(pg("23505")), rollback: () => gates.b.promise },
+      });
+      await h.ran("a");
+
+      const failed = h.call("b");
+      await h.advance(0);
+
+      expect(codeOf(failed)).toBe("UNIQUE_VIOLATION");
+
+      const rolling = h.rollingBack();
+      await h.advance(0);
+
+      expect(h.log.slice(-2)).toEqual(["a.rollback", "b.rollback"]);
+      expect(rolling.done).toBe(false);
+
+      gates.a.resolve();
+      gates.b.resolve();
+      await h.advance(0);
+
+      expect(h.log.slice(-2)).toEqual(["a.release", "b.release"]);
+      expect(rolling.done).toBe(true);
+      expect(h.pending()).toBe(0);
+    });
+
+    it("closes a session whose ROLLBACK fails, and still rolls back the others", async () => {
+      const h = harness({ a: { rollback: () => Promise.reject(new Error("socket closed")) } });
+      await h.ran("a");
+      await h.ran("b");
+
+      const sent = await h.rolledBack();
+
+      expect(sent).toContain("a.discard");
+      expect(sent).toContain("b.rollback");
+      expect(sent).toContain("b.release");
+      expect(sent).not.toContain("a.release");
+    });
+
+    it("closes a session whose ROLLBACK gets no answer within the grace", async () => {
+      const h = harness({ a: { rollback: never } });
+      await h.ran("a");
+
+      const rolling = h.rollingBack();
+      await h.advance(COMMIT_GRACE_MS - 1);
+
+      expect(rolling.done).toBe(false);
+
+      await h.advance(1);
+
+      expect(rolling.done).toBe(true);
+      expect(h.log.slice(-2)).toEqual(["a.rollback", "a.discard"]);
+      expect(h.pending()).toBe(0);
+    });
+
+    it("releases a session without a transaction, with no ROLLBACK", async () => {
+      const h = harness();
+      await h.ran("f", { transactional: false });
+
+      expect(await h.rolledBack(h.observe)).toEqual(["f.release"]);
+      expect(h.observed).toEqual([]);
+    });
+  });
+
+  describe("commit", () => {
+    it("commits in first-call order and gives each connection back", async () => {
+      const h = harness();
+      await h.ran("b");
+      await h.ran("a");
+      const report = await h.committed();
+
+      expect(h.log.slice(-4)).toEqual(["b.commit", "b.release", "a.commit", "a.release"]);
+      expect(report.status).toBe("committed");
+      expect(outcomesOf(report)).toEqual([
+        ["b", "committed"],
+        ["a", "committed"],
+      ]);
+      expect(h.pending()).toBe(0);
+    });
+
+    it("commits PostgreSQL and SQL Server databases before MySQL ones", async () => {
+      const h = harness();
+      await h.ran("m", { dbType: "mysql" });
+      await h.ran("p");
+      await h.ran("s", { dbType: "mssql" });
+      const report = await h.committed();
+
+      expect(h.log.slice(-6)).toEqual([
+        "p.commit",
+        "p.release",
+        "s.commit",
+        "s.release",
+        "m.commit",
+        "m.release",
+      ]);
+      expect(outcomesOf(report)).toEqual([
+        ["p", "committed"],
+        ["s", "committed"],
+        ["m", "committed"],
+      ]);
+    });
+
+    it("reports a refused first commit and commits nothing after it", async () => {
+      const h = harness({ a: { commit: () => Promise.reject(pg("23503")) } });
+      await h.ran("a");
+      await h.ran("b");
+      const report = reportOf(await h.committed(), "refused");
+
+      expect(report.database).toBe("a");
+      expect([report.error.code, report.error.unsafe]).toEqual(["FOREIGN_KEY_VIOLATION", false]);
+      expect(h.log).not.toContain("b.commit");
+      expect(h.log.slice(-4)).toEqual(["a.commit", "a.discard", "b.rollback", "b.release"]);
+      expect(outcomesOf(report)).toEqual([
+        ["a", "refused"],
+        ["b", "rolled back"],
+      ]);
+    });
+
+    it("treats a session's own coded commit error as a refusal", async () => {
+      const aborted = new ProcedureCallError("INTERNAL_ERROR", "Stored procedure failed");
+      const h = harness({ a: { commit: () => Promise.reject(aborted) } });
+      await h.ran("a");
+      const report = reportOf(await h.committed(), "refused");
+
+      expect(report.error).toBe(aborted);
+      expect(outcomesOf(report)).toEqual([["a", "refused"]]);
+    });
+
+    it("reports unsafe when a later commit fails after one committed", async () => {
+      const refusal = pg("23503");
+      const h = harness({ b: { commit: () => Promise.reject(refusal) } });
+      await h.ran("a");
+      await h.ran("b");
+      await h.ran("c");
+      const report = reportOf(await h.committed(), "unsafe");
+
+      expect([report.error.unsafe, report.error.message, report.error.cause]).toEqual([
+        true,
+        UNSAFE_PROCEDURE_MESSAGE,
+        refusal,
+      ]);
+      expect(h.log).not.toContain("c.commit");
+      expect(outcomesOf(report)).toEqual([
+        ["a", "committed"],
+        ["b", "refused"],
+        ["c", "rolled back"],
+      ]);
+    });
+
+    it("reports unsafe when the first commit gets no answer within the grace", async () => {
+      const h = harness({ a: { commit: never } });
+      await h.ran("a");
+      await h.ran("b");
+
+      const committing = h.committing();
+      await h.advance(COMMIT_GRACE_MS - 1);
+
+      expect(committing.report).toBeUndefined();
+
+      await h.advance(1);
+
+      const report = reportOf(committing.report!, "unsafe");
+      expect([report.error.unsafe, report.error.message]).toEqual([true, UNSAFE_PROCEDURE_MESSAGE]);
+      expect(h.log.slice(-4)).toEqual(["a.commit", "a.discard", "b.rollback", "b.release"]);
+      expect(outcomesOf(report)).toEqual([
+        ["a", "unknown"],
+        ["b", "rolled back"],
+      ]);
+      expect(h.pending()).toBe(0);
+    });
+
+    it("reports unsafe when the first commit's error ends the session", async () => {
+      const terminated = pg("57P01", "FATAL");
+      const h = harness({ a: { commit: () => Promise.reject(terminated) } });
+      await h.ran("a");
+      await h.ran("b");
+      const report = reportOf(await h.committed(), "unsafe");
+
+      expect(report.error.cause).toBe(terminated);
+      expect(outcomesOf(report)).toEqual([
+        ["a", "unknown"],
+        ["b", "rolled back"],
+      ]);
+    });
+
+    it("waits for the connections before it resolves, one grace at most", async () => {
+      const h = harness({ a: { release: never } });
+      await h.ran("a");
+
+      const committing = h.committing();
+      await h.advance(COMMIT_GRACE_MS - 1);
+
+      expect(h.log.slice(-2)).toEqual(["a.commit", "a.release"]);
+      expect(committing.report).toBeUndefined();
+
+      await h.advance(1);
+
+      expect(committing.report?.status).toBe("committed");
+      expect(h.pending()).toBe(0);
+    });
+
+    it("sends each COMMIT as soon as the one before it answered", async () => {
+      const h = harness({ a: { release: never } });
+      await h.ran("a");
+      await h.ran("b");
+
+      h.committing();
+      await h.advance(0);
+
+      expect(h.log.slice(-4)).toEqual(["a.commit", "a.release", "b.commit", "b.release"]);
+    });
+
+    it("releases a session without a transaction at commit, with no COMMIT", async () => {
+      const h = harness();
+      await h.ran("f", { transactional: false });
+      const report = await h.committed(h.observe);
+
+      expect(h.log).toEqual(["f.execute", "f.release"]);
+      expect(report).toEqual({ status: "committed", outcomes: [] });
+      expect(h.observed).toEqual([]);
+    });
+
+    it("commits nothing and calls nothing when it holds no session", async () => {
+      const committedOne = harness();
+
+      expect(await committedOne.committed(committedOne.observe)).toEqual({
+        status: "committed",
+        outcomes: [],
+      });
+
+      const rolledBackOne = harness();
+
+      expect(await rolledBackOne.rolledBack(rolledBackOne.observe)).toEqual([]);
+
+      for (const h of [committedOne, rolledBackOne]) {
+        expect(h.opened).toEqual([]);
+        expect(h.observed).toEqual([]);
+        expect(h.pending()).toBe(0);
+      }
+    });
+
+    it("sends no COMMIT after a call that failed", async () => {
+      const h = harness({ b: { execute: () => Promise.reject(pg("23505")) } });
+      await h.ran("a");
+
+      const failed = h.call("b");
+      await h.advance(0);
+
+      expect(codeOf(failed)).toBe("UNIQUE_VIOLATION");
+
+      const before = h.log.length;
+      const report = reportOf(await h.committed(), "refused");
+
+      expect(h.log.slice(before)).toEqual(["a.rollback", "b.rollback", "a.release", "b.release"]);
+      expect(report.database).toBe("b");
+      expect(report.error).toBe(failed.failure as ProcedureCallError);
+      expect(outcomesOf(report)).toEqual([
+        ["a", "rolled back"],
+        ["b", "rolled back"],
+      ]);
+    });
+
+    it("reports a refusal with no outcome when its only call could not open a session", async () => {
+      const h = harness();
+      const refused = h.call("a", { open: () => Promise.reject(new Error("connection refused")) });
+      await h.advance(0);
+
+      expect(codeOf(refused)).toBe("DATABASE_UNAVAILABLE");
+
+      const report = reportOf(await h.committed(h.observe), "refused");
+
+      expect(report.database).toBe("a");
+      expect(report.error).toBe(refused.failure as ProcedureCallError);
+      expect(report.outcomes).toEqual([]);
+      expect(h.log).toEqual([]);
+      expect(h.observed).toEqual([]);
+    });
+
+    it("reports a refusal, and sends nothing, when asked to commit after a rollback", async () => {
+      const h = harness();
+      await h.ran("a");
+      await h.rolledBack();
+
+      const before = h.log.length;
+      const report = reportOf(await h.committed(h.observe), "refused");
+
+      expect(h.log.slice(before)).toEqual([]);
+      expect(h.observed).toEqual([]);
+      expect(report.error.code).toBe("INTERNAL_ERROR");
+      expect(outcomesOf(report)).toEqual([["a", "rolled back"]]);
+    });
+  });
+
+  describe("constraint checks", () => {
+    const checked = () => Promise.resolve();
+
+    it("checks PostgreSQL constraints before the first COMMIT when it holds two databases", async () => {
+      const h = harness({ p: { check: checked }, q: { check: checked } });
+      await h.ran("m", { dbType: "mysql" });
+      await h.ran("p");
+      await h.ran("q");
+
+      const before = h.log.length;
+      await h.committed();
+
+      expect(h.log.slice(before, before + 3)).toEqual(["p.check", "q.check", "p.commit"]);
+      expect(h.log).not.toContain("m.check");
+    });
+
+    it("sends no check when it holds one database", async () => {
+      const h = harness({ p: { check: checked } });
+      await h.ran("p");
+      await h.ran("p");
+      await h.committed();
+
+      expect(h.log).toEqual(["p.begin", "p.execute", "p.execute", "p.commit", "p.release"]);
+    });
+
+    it("sends no check when its second session has no transaction", async () => {
+      const h = harness({ p: { check: checked } });
+      await h.ran("p");
+      await h.ran("f", { transactional: false });
+      await h.committed();
+
+      expect(h.log).not.toContain("p.check");
+    });
+
+    it("rolls back every database when a check fails, and commits none", async () => {
+      const gates = { p: deferred(), q: deferred() };
+      const h = harness({
+        p: { check: checked, rollback: () => gates.p.promise },
+        q: { check: () => Promise.reject(pg("23503")), rollback: () => gates.q.promise },
+      });
+      await h.ran("p");
+      await h.ran("q");
+
+      const committing = h.committing();
+      await h.advance(0);
+
+      expect(h.log.slice(-4)).toEqual(["p.check", "q.check", "p.rollback", "q.rollback"]);
+      expect(committing.report).toBeUndefined();
+
+      gates.p.resolve();
+      gates.q.resolve();
+      await h.advance(0);
+
+      const report = reportOf(committing.report!, "refused");
+      expect(report.database).toBe("q");
+      expect(report.error.code).toBe("FOREIGN_KEY_VIOLATION");
+      expect(h.log.slice(-2)).toEqual(["p.release", "q.release"]);
+      expect(h.log.some((entry) => entry.endsWith(".commit"))).toBe(false);
+      expect(outcomesOf(report)).toEqual([
+        ["p", "rolled back"],
+        ["q", "refused"],
+      ]);
+    });
+
+    it("answers TIMEOUT and closes the session when a check gets no answer within the grace", async () => {
+      const h = harness({ p: { check: never }, q: { check: checked } });
+      await h.ran("p");
+      await h.ran("q");
+
+      const committing = h.committing();
+      await h.advance(COMMIT_GRACE_MS - 1);
+
+      expect(committing.report).toBeUndefined();
+
+      await h.advance(1);
+
+      const report = reportOf(committing.report!, "refused");
+      expect(report.database).toBe("p");
+      expect(report.error.code).toBe("TIMEOUT");
+      expect((report.error.cause as Error).message).toBe(
+        `SET CONSTRAINTS got no answer within ${COMMIT_GRACE_MS} ms`,
+      );
+      expect(h.log.slice(-4)).toEqual(["p.check", "p.discard", "q.rollback", "q.release"]);
+      expect(h.log).not.toContain("p.rollback");
+      expect(h.log).not.toContain("q.check");
+      expect(h.log.some((entry) => entry.endsWith(".commit"))).toBe(false);
+      expect(outcomesOf(report)).toEqual([
+        ["p", "refused"],
+        ["q", "rolled back"],
+      ]);
+      expect(h.pending()).toBe(0);
+    });
+  });
+
+  describe("observer", () => {
+    it("sees each COMMIT end, and the ROLLBACK of what was not committed", async () => {
+      const h = harness({ b: { commit: () => Promise.reject(new Error("socket closed")) } });
+      await h.ran("a");
+      await h.ran("b", { dbType: "mssql", procedure: "app.second" });
+      await h.ran("c");
+      await h.committed(h.observe);
+
+      expect(stepsOf(h.observed)).toEqual([
+        ["COMMIT", "a", { ok: true }],
+        ["COMMIT", "b", { ok: false }],
+        ["ROLLBACK", "c", { ok: true }],
+      ]);
+      expect(h.observed[1]!.database).toEqual({
+        database: "b",
+        dbType: "mssql",
+        procedure: "app.second",
+      });
+    });
+
+    it("gives a refused COMMIT's end its code", async () => {
+      const h = harness({ b: { commit: () => Promise.reject(pg("23503")) } });
+      await h.ran("a");
+      await h.ran("b");
+      await h.ran("c");
+      await h.committed(h.observe);
+
+      expect(stepsOf(h.observed)).toEqual([
+        ["COMMIT", "a", { ok: true }],
+        ["COMMIT", "b", { ok: false, code: "FOREIGN_KEY_VIOLATION" }],
+        ["ROLLBACK", "c", { ok: true }],
+      ]);
+    });
+
+    it("sees each check end, then a ROLLBACK per database and no COMMIT", async () => {
+      const h = harness({
+        a: { check: () => Promise.resolve() },
+        b: { check: () => Promise.reject(pg("23503")) },
+      });
+      await h.ran("a");
+      await h.ran("b");
+      await h.ran("c");
+      await h.committed(h.observe);
+
+      expect(stepsOf(h.observed)).toEqual([
+        ["CHECK", "a", { ok: true }],
+        ["CHECK", "b", { ok: false, code: "FOREIGN_KEY_VIOLATION" }],
+        ["ROLLBACK", "a", { ok: true }],
+        ["ROLLBACK", "b", { ok: true }],
+        ["ROLLBACK", "c", { ok: true }],
+      ]);
+    });
+
+    it("ends a check with no answer as a TIMEOUT, and a failed ROLLBACK with no code", async () => {
+      const h = harness({
+        p: { check: never },
+        q: { rollback: () => Promise.reject(new Error("socket closed")) },
+      });
+      await h.ran("p");
+      await h.ran("q");
+
+      h.committing(h.observe);
+      await h.advance(COMMIT_GRACE_MS);
+
+      expect(stepsOf(h.observed)).toEqual([
+        ["CHECK", "p", { ok: false, code: "TIMEOUT" }],
+        ["ROLLBACK", "q", { ok: false }],
+      ]);
+    });
+
+    it("is not called for a session without a transaction, nor for one a call closed", async () => {
+      const h = harness({ b: { execute: never } });
+      await h.ran("f", { transactional: false });
+      await h.ran("a");
+
+      const stuck = h.call("b");
+      await h.advance(300 + COMMIT_GRACE_MS);
+
+      expect(codeOf(stuck)).toBe("TIMEOUT");
+
+      await h.rolledBack(h.observe);
+
+      expect(stepsOf(h.observed)).toEqual([["ROLLBACK", "a", { ok: true }]]);
+    });
+
+    it("finishes the phase when the observer throws", async () => {
+      const h = harness();
+      await h.ran("a");
+      await h.ran("b");
+
+      const report = await h.committed(() => {
+        throw new Error("no span");
+      });
+
+      expect(outcomesOf(report)).toEqual([
+        ["a", "committed"],
+        ["b", "committed"],
+      ]);
+      expect(h.log.slice(-4)).toEqual(["a.commit", "a.release", "b.commit", "b.release"]);
+    });
+  });
+
+  describe("once it finished", () => {
+    it("does nothing when rolled back while its commit phase runs", async () => {
+      const gate = deferred();
+      const h = harness({ a: { commit: () => gate.promise } });
+      await h.ran("a");
+      await h.ran("b");
+
+      const committing = h.committing();
+      await h.advance(0);
+
+      expect(await h.rolledBack(h.observe)).toEqual([]);
+
+      gate.resolve();
+      await h.advance(0);
+
+      expect(outcomesOf(committing.report!)).toEqual([
+        ["a", "committed"],
+        ["b", "committed"],
+      ]);
+      expect(h.observed).toEqual([]);
+    });
+
+    const refusedCommit = { a: { commit: () => Promise.reject(pg("23503")) } };
+    const lostCommit = { a: { commit: () => Promise.reject(new Error("socket closed")) } };
+
+    for (const [how, scripts, finish] of [
+      ["after a commit", {}, (h: ReturnType<typeof harness>) => h.committed(h.observe)],
+      ["after a refused commit", refusedCommit, (h) => h.committed(h.observe)],
+      ["after an unsafe commit", lostCommit, (h) => h.committed(h.observe)],
+      ["twice", {}, (h) => h.rolledBack(h.observe)],
+    ] as [string, Record<string, Script>, (h: ReturnType<typeof harness>) => Promise<unknown>][]) {
+      it(`does nothing when rolled back ${how}, and takes no call`, async () => {
+        const h = harness(scripts);
+        await h.ran("a");
+        await h.ran("b");
+        await finish(h);
+
+        const steps = h.log.length;
+        const seen = h.observed.length;
+
+        expect(await h.rolledBack(h.observe)).toEqual([]);
+        expect(h.log).toHaveLength(steps);
+        expect(h.observed).toHaveLength(seen);
+
+        const refused = h.call("a");
+        await h.advance(0);
+
+        expect(codeOf(refused)).toBe("INTERNAL_ERROR");
+        expect(h.opened).toEqual(["a", "b"]);
+        expect(h.log).toHaveLength(steps);
+        expect(h.pending()).toBe(0);
+      });
+    }
   });
 });

@@ -1,6 +1,9 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
 
 import type { Database } from "../../../types/configuration";
+import type { ProcedureResolver } from "../../../types/db";
+
+import { inOneCallUnit } from "../../../__test/oneCallUnit";
 
 // `singletons/env` parses process.env at module load. Ensure required vars exist
 // before any transitive import touches it.
@@ -23,6 +26,9 @@ beforeAll(async () => {
   ({ databasesConnections } = await import("../../../singletons/databases"));
   timeouts = await import("../../../singletons/queryTimeout");
 });
+
+const callOnce = (sp: ProcedureResolver, variables: Record<string, unknown>) =>
+  inOneCallUnit((unit) => callStoredProcedure(sp, variables, unit));
 
 const db = (connectionOptions?: unknown): Database =>
   ({
@@ -208,7 +214,7 @@ describe("mssql callStoredProcedure", () => {
       bound,
     ) as unknown as (typeof databasesConnections)[string];
 
-    const result = await callStoredProcedure(procedure(), {
+    const result = await callOnce(procedure(), {
       label: "",
       count: 0,
       flag: false,
@@ -227,7 +233,7 @@ describe("mssql callStoredProcedure", () => {
       return { returnValue: 0 };
     }) as unknown as (typeof databasesConnections)[string];
 
-    await callStoredProcedure(procedure(), {});
+    await callOnce(procedure(), {});
 
     expect(executed).toEqual(["dbo.usp_test"]);
   });
@@ -237,7 +243,7 @@ describe("mssql callStoredProcedure", () => {
       returnValue: 7,
     })) as unknown as (typeof databasesConnections)[string];
 
-    const failure = await callStoredProcedure(procedure(), {}).catch((e) => e);
+    const failure = await callOnce(procedure(), {}).catch((e) => e);
 
     expect(failure).toBeInstanceOf(ProcedureCallError);
     expect(failure.code).toBe("PROCEDURE_ERROR");
@@ -249,7 +255,7 @@ describe("mssql callStoredProcedure", () => {
       throw Object.assign(new Error("dup"), { name: "RequestError", number: 2627 });
     }) as unknown as (typeof databasesConnections)[string];
 
-    const failure = await callStoredProcedure(procedure(), {}).catch((e) => e);
+    const failure = await callOnce(procedure(), {}).catch((e) => e);
 
     expect(failure).toBeInstanceOf(ProcedureCallError);
     expect(failure.code).toBe("UNIQUE_VIOLATION");
@@ -298,7 +304,7 @@ describe("mssql callStoredProcedure transaction", () => {
   it("commits a call that succeeds, on a request with no bound of its own", async () => {
     const { log, overrides } = connect();
 
-    await callStoredProcedure(procedure(), {});
+    await callOnce(procedure(), {});
 
     expect(log).toEqual(["begin", "commit"]);
     expect(overrides).toEqual([[]]);
@@ -308,7 +314,7 @@ describe("mssql callStoredProcedure transaction", () => {
     const { overrides } = connect();
     timeouts.setProcedureTimeoutMs(5000);
 
-    await callStoredProcedure(procedure(), {});
+    await callOnce(procedure(), {});
 
     expectBound(overrides[0]!, 5000);
   });
@@ -318,7 +324,7 @@ describe("mssql callStoredProcedure transaction", () => {
     timeouts.setProcedureTimeoutMs(5000);
     timeouts.setQueryTimeoutMs(2000);
 
-    await callStoredProcedure(procedure(), {});
+    await callOnce(procedure(), {});
 
     expectBound(overrides[0]!, 2000);
   });
@@ -328,7 +334,7 @@ describe("mssql callStoredProcedure transaction", () => {
     timeouts.setProcedureTimeoutMs(5000);
     timeouts.setQueryTimeoutMs(2000);
 
-    await callStoredProcedure({ ...procedure(), timeoutMs: 60_000 }, {});
+    await callOnce({ ...procedure(), timeoutMs: 60_000 }, {});
 
     expectBound(overrides[0]!, 60_000);
   });
@@ -336,7 +342,7 @@ describe("mssql callStoredProcedure transaction", () => {
   it("rolls back a procedure that returns non-zero", async () => {
     const { log } = connect(async () => ({ returnValue: 7 }));
 
-    const failure = await callStoredProcedure(procedure(), {}).catch((e) => e);
+    const failure = await callOnce(procedure(), {}).catch((e) => e);
 
     expect(failure.code).toBe("PROCEDURE_ERROR");
     expect(log).toEqual(["begin", "rollback"]);
@@ -346,7 +352,7 @@ describe("mssql callStoredProcedure transaction", () => {
     const { log, overrides } = connect();
     timeouts.setProcedureTimeoutMs(5000);
 
-    await callStoredProcedure({ ...procedure(), transactional: false }, {});
+    await callOnce({ ...procedure(), transactional: false }, {});
 
     expect(log).toEqual([]);
     expectBound(overrides[0]!, 5000);
@@ -356,9 +362,7 @@ describe("mssql callStoredProcedure transaction", () => {
   it("answers PROCEDURE_ERROR for a transaction: false procedure that returns non-zero", async () => {
     const { log } = connect(async () => ({ returnValue: 7 }));
 
-    const failure = await callStoredProcedure({ ...procedure(), transactional: false }, {}).catch(
-      (e) => e,
-    );
+    const failure = await callOnce({ ...procedure(), transactional: false }, {}).catch((e) => e);
 
     expect(failure).toBeInstanceOf(ProcedureCallError);
     expect(failure.code).toBe("PROCEDURE_ERROR");
@@ -369,7 +373,7 @@ describe("mssql callStoredProcedure transaction", () => {
   it("answers the procedure's own error when the server ended the transaction", async () => {
     const { log } = connect(rejecting(duplicate()), { rollback: rejecting(abort()) });
 
-    const failure = await callStoredProcedure(procedure(), {}).catch((e) => e);
+    const failure = await callOnce(procedure(), {}).catch((e) => e);
 
     expect(failure.code).toBe("UNIQUE_VIOLATION");
     expect(failure.unsafe).toBe(false);
@@ -379,7 +383,7 @@ describe("mssql callStoredProcedure transaction", () => {
   it("answers INTERNAL_ERROR when the server ended the transaction before the commit", async () => {
     const { log } = connect(undefined, { commit: rejecting(abort()) });
 
-    const failure = await callStoredProcedure(procedure(), {}).catch((e) => e);
+    const failure = await callOnce(procedure(), {}).catch((e) => e);
 
     expect(failure).toBeInstanceOf(ProcedureCallError);
     expect(failure.code).toBe("INTERNAL_ERROR");
@@ -398,7 +402,7 @@ describe("mssql callStoredProcedure transaction", () => {
       ),
     });
 
-    const failure = await callStoredProcedure(procedure(), {}).catch((e) => e);
+    const failure = await callOnce(procedure(), {}).catch((e) => e);
 
     expect(failure).toBeInstanceOf(ProcedureCallError);
     expect(failure.unsafe).toBe(true);
@@ -416,7 +420,7 @@ describe("mssql callStoredProcedure transaction", () => {
       ),
     });
 
-    const failure = await callStoredProcedure(procedure(), {}).catch((e) => e);
+    const failure = await callOnce(procedure(), {}).catch((e) => e);
 
     expect(failure).toBeInstanceOf(ProcedureCallError);
     expect(failure.code).toBe("INTERNAL_ERROR");
@@ -444,7 +448,7 @@ describe("mssql callStoredProcedure transaction", () => {
       ),
     });
 
-    const failure = await callStoredProcedure(procedure(), {}).catch((e) => e);
+    const failure = await callOnce(procedure(), {}).catch((e) => e);
 
     expect(failure).toBeInstanceOf(ProcedureCallError);
     expect(failure.code).toBe("CONFLICT");
@@ -457,7 +461,7 @@ describe("mssql callStoredProcedure transaction", () => {
       begin: rejecting(Object.assign(new Error("Failed to connect"), { code: "ESOCKET" })),
     });
 
-    const failure = await callStoredProcedure(procedure(), {}).catch((e) => e);
+    const failure = await callOnce(procedure(), {}).catch((e) => e);
 
     expect(failure).toBeInstanceOf(ProcedureCallError);
     expect(failure.code).toBe("DATABASE_UNAVAILABLE");

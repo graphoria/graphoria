@@ -39,10 +39,13 @@ type TransactionInternals = {
 const isAbort = (error: unknown) =>
   typeof error === "object" && error !== null && (error as { code?: unknown }).code === "EABORT";
 
-const execute = async (request: Request, call: { name: string; bind(request: Request): void }) => {
-  call.bind(request);
+/** One call as tedious sends it: the RPC's procedure name, and what gives the request its inputs. */
+export type ProcedureRpc = { name: string; bind(request: Request): void };
 
-  const data = await request.execute(call.name);
+const execute = async (request: Request, rpc: ProcedureRpc) => {
+  rpc.bind(request);
+
+  const data = await request.execute(rpc.name);
 
   if (data?.returnValue) {
     throw new ProcedureCallError("PROCEDURE_ERROR", PROCEDURE_ERROR_MESSAGES.PROCEDURE_ERROR, {
@@ -55,19 +58,15 @@ const nothing = async () => {};
 
 // The session holds no connection here: the request takes one from the pool
 // for as long as it runs, and tedious closes one whose cancel gets no answer.
-const openRequestSession = (
-  pool: ConnectionPool,
-  call: { name: string; bind(request: Request): void },
-  context: ProcedureRunContext,
-): ProcedureSession => {
+const openRequestSession = (pool: ConnectionPool): ProcedureSession<ProcedureRpc> => {
   let request: Request | undefined;
 
   return {
     begin: nothing,
-    execute: async () => {
-      request = requestOf(pool, context.remaining());
+    execute: async (rpc, callContext) => {
+      request = requestOf(pool, callContext.remaining());
 
-      await execute(request, call);
+      await execute(request, rpc);
     },
     commit: nothing,
     rollback: nothing,
@@ -81,9 +80,8 @@ const openRequestSession = (
 };
 
 /**
- * Begins one transaction for one stored procedure call, or with
- * `transactional: false` prepares a bare request of the pool. `call.bind` gives
- * the request its inputs.
+ * Begins one transaction for stored procedure calls, or with
+ * `transactional: false` prepares bare requests of the pool.
  *
  * `mssql` gives the connection of a transaction back to the pool itself, when a
  * commit or a rollback settles, whatever the outcome. So `release` has nothing
@@ -92,11 +90,10 @@ const openRequestSession = (
  */
 export const openProcedureSession = async (
   pool: ConnectionPool,
-  call: { name: string; bind(request: Request): void },
   options: { transactional: boolean },
   context: ProcedureRunContext,
-): Promise<ProcedureSession> => {
-  if (!options.transactional) return openRequestSession(pool, call, context);
+): Promise<ProcedureSession<ProcedureRpc>> => {
+  if (!options.transactional) return openRequestSession(pool);
 
   const transaction = pool.transaction();
 
@@ -134,13 +131,13 @@ export const openProcedureSession = async (
     }
   };
 
-  const session: ProcedureSession = {
+  const session: ProcedureSession<ProcedureRpc> = {
     // The transaction began when the session opened: acquiring a connection
     // and beginning are one call on this driver.
     begin: nothing,
 
     // The request's own timeout ends it at the deadline.
-    execute: () => execute(requestOf(transaction, context.remaining()), call),
+    execute: (rpc, callContext) => execute(requestOf(transaction, callContext.remaining()), rpc),
 
     commit: async () => {
       ending = true;

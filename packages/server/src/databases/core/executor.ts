@@ -4,6 +4,7 @@ import type { Database } from "../../types/configuration";
 import type { ProcedureResolver } from "../../types/db";
 
 import type { ProcedureCallResult, ProcedureErrorCode } from "./procedureErrors";
+import type { ProcedureUnit, StepObserver, UnitDatabase, UnitStep } from "./procedureTransaction";
 
 import { databaseAdapters } from "./function-mapping";
 import { PROCEDURE_ERROR_MESSAGES, ProcedureCallError } from "./procedureErrors";
@@ -163,9 +164,13 @@ const CALLER_CAUSED_CODES: ReadonlySet<ProcedureErrorCode> = new Set([
   "PROCEDURE_ERROR",
 ]);
 
+const failureLevel = (code: ProcedureErrorCode) =>
+  CALLER_CAUSED_CODES.has(code) ? "warn" : "error";
+
 export const callStoredProcedure = async (
   sp: ProcedureResolver,
   variables: Record<string, unknown> = {},
+  unit: ProcedureUnit,
   source?: QuerySource,
 ): Promise<ProcedureCallResult> => {
   const adapter = databaseAdapters[sp.db!.type];
@@ -200,7 +205,7 @@ export const callStoredProcedure = async (
   });
 
   try {
-    await adapter.callStoredProcedure(sp, variables);
+    await adapter.callStoredProcedure(sp, variables, unit);
     const durationMs = (Bun.nanoseconds() - startTime) / 1e6;
     log.debug({ durationMs }, "stored procedure executed");
     report(durationMs, "success");
@@ -214,16 +219,132 @@ export const callStoredProcedure = async (
         : new ProcedureCallError("INTERNAL_ERROR", PROCEDURE_ERROR_MESSAGES.INTERNAL_ERROR, {
             cause: error,
           });
-    const level = !failure.unsafe && CALLER_CAUSED_CODES.has(failure.code) ? "warn" : "error";
-    log[level](
+    log[failureLevel(failure.code)](
       { err: failure.cause, code: failure.code, durationMs },
-      failure.unsafe ? "transaction outcome unknown" : "stored procedure failed",
+      "stored procedure failed",
     );
     report(durationMs, "error");
     span?.setAttribute("graphoria.procedure.error_code", failure.code);
     span?.setStatus("error", failure.message);
     span?.end();
-    if (failure.unsafe) throw failure;
     return { ok: false, error: { code: failure.code, message: failure.message } };
   }
 };
+
+export type ProcedureCommitResult =
+  | { ok: true }
+  | { ok: false; database: string; error: { code: ProcedureErrorCode; message: string } };
+
+const UNIT_STEPS: Record<UnitStep, { span: string; sql: string }> = {
+  CHECK: { span: "db.check", sql: "SET CONSTRAINTS ALL IMMEDIATE" },
+  COMMIT: { span: "db.commit", sql: "COMMIT" },
+  ROLLBACK: { span: "db.rollback", sql: "ROLLBACK" },
+};
+
+type StepFailure = { step: UnitStep; on: UnitDatabase; durationMs: number };
+
+// Awaits nothing: the unit goes on to its next step as soon as one settled.
+const observeSteps =
+  (source: QuerySource | undefined, failed?: (failure: StepFailure) => void): StepObserver =>
+  (step, on) => {
+    const { span: name, sql } = UNIT_STEPS[step];
+    const startTime = Bun.nanoseconds();
+    const span = startSpan(name, {
+      kind: "client",
+      attributes: {
+        "db.system": on.dbType,
+        "db.name": on.database,
+        ...sourceAttributes(source),
+      },
+    });
+
+    return (end) => {
+      const durationMs = (Bun.nanoseconds() - startTime) / 1e6;
+
+      reportQueryDuration({
+        durationMs,
+        dbType: on.dbType,
+        dbName: on.database,
+        sql,
+        outcome: end.ok ? "success" : "error",
+        ...source,
+      });
+
+      if (!end.ok) {
+        span?.setAttribute("graphoria.procedure.error_code", end.code);
+        span?.setStatus(
+          "error",
+          end.code ? PROCEDURE_ERROR_MESSAGES[end.code] : `${step} did not succeed`,
+        );
+        failed?.({ step, on, durationMs });
+      }
+
+      span?.end();
+    };
+  };
+
+/** Throws the unsafe `ProcedureCallError` of an unsafe report, after logging it. */
+export const commitStoredProcedures = async (
+  unit: ProcedureUnit,
+  source?: QuerySource,
+): Promise<ProcedureCommitResult> => {
+  // The COMMIT or the check each database refused, never the ROLLBACK that
+  // follows a failed check.
+  const refusals = new Map<string, StepFailure>();
+
+  const report = await unit.commit(
+    observeSteps(source, (failure) => {
+      if (failure.step !== "ROLLBACK") refusals.set(failure.on.database, failure);
+    }),
+  );
+
+  if (report.status === "committed") return { ok: true };
+
+  const { error } = report;
+
+  if (report.status === "unsafe") {
+    logger("db").error(
+      {
+        err: error.cause,
+        databases: report.outcomes.map(({ database, dbType, procedure, outcome }) => ({
+          name: database,
+          dbType,
+          procedure,
+          outcome,
+        })),
+        ...source,
+      },
+      "transaction outcome unknown",
+    );
+
+    throw error;
+  }
+
+  const refusal = refusals.get(report.database);
+
+  // With the logger of the last call on that database, as a failed call's record.
+  const log = refusal
+    ? logForDatabase(`${refusal.on.dbType}:${refusal.on.database}:${refusal.on.procedure}`, {
+        dbType: refusal.on.dbType,
+        dbName: refusal.on.database,
+        procedure: refusal.on.procedure,
+      })
+    : logger("db");
+
+  log[failureLevel(error.code)](
+    { err: error.cause, code: error.code, durationMs: refusal?.durationMs },
+    "stored procedure failed",
+  );
+
+  return {
+    ok: false,
+    database: report.database,
+    error: { code: error.code, message: error.message },
+  };
+};
+
+/** Never rejects. */
+export const rollbackStoredProcedures = (
+  unit: ProcedureUnit,
+  source?: QuerySource,
+): Promise<void> => unit.rollback(observeSteps(source));

@@ -178,6 +178,10 @@ try {
 }
 ```
 
+A procedure runs its operation's `query` as one document, so the stored procedures of one call commit together or roll back together (see [Transactions](./CONFIGURATION.md#transactions)). A batch is not one document: two mutation procedures in one batch run as two documents, and the failure of one does not roll back the other.
+
+A mutation procedure with no input has no request body when it is called through `httpLink`, and `Bun.serve` closes a request that has no body about 10 seconds after it arrived. When that procedure's stored procedures run longer, the client gets a connection reset and no answer, while the `query` runs on, and commits or rolls back. `httpBatchLink` and `httpBatchStreamLink` send `{}` for such a call, and a mutation that has an input carries it in its body: neither is cut.
+
 ## Limits
 
 - **Batching** is on, capped by `TRPC_MAX_BATCH_SIZE`. A batch is one HTTP request and spends one request of the caller's rate limit, like a GraphQL request with several root fields.

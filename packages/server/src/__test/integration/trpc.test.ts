@@ -50,6 +50,11 @@ const operations = {
     handler: async () => "for the superadmin role",
   }),
   logDup: operation({ type: "mutation", query: "mutation { app_sp_log_dup }", trpc: {} }),
+  logTwo: operation({
+    type: "mutation",
+    query: "mutation { a: app_sp_log_add(p_id: 31) b: app_sp_log_dup }",
+    trpc: {},
+  }),
 };
 
 type Router = TRPCRouterOf<{ operations: typeof operations }>;
@@ -200,6 +205,22 @@ describe.skipIf(!integrationEnabled)("tRPC surface", () => {
     expect(failure.message).toBe(
       "Stored procedure failed: a record with this value already exists.",
     );
+  });
+
+  it("rolls back a mutation procedure's earlier stored procedure call when a later one fails", async () => {
+    const rows = () => started.context.sql("SELECT id FROM app.sp_log WHERE id IN (1, 31)");
+    // Where the first call commits on its own, row 31 stays and fails the next run at `a`.
+    await started.context.sql("DELETE FROM app.sp_log WHERE id IN (1, 31)");
+
+    const error = await clientFor(false, admin())
+      .logTwo.mutate()
+      .catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(TRPCClientError);
+    const failure = error as TRPCClientError<Router>;
+    expect(failure.data?.code).toBe("CONFLICT");
+    expect(failure.data?.httpStatus).toBe(409);
+    expect(failure.data?.reason).toBe("UNIQUE_VIOLATION");
+    expect(await rows()).toEqual([]);
   });
 
   it("answers TOO_MANY_REQUESTS past the ceiling, with Retry-After on a stream's head too", async () => {

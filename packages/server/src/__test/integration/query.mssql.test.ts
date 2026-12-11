@@ -491,6 +491,33 @@ describe.skipIf(!integrationEnabled)("query · mssql", () => {
       });
     });
 
+    it("rolls back an earlier call when a later one in the same mutation fails", async () => {
+      const response = await gqlRaw(`mutation { a: app_sp_log_add(p_id: 11) b: app_sp_log_dup }`);
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({
+        data: { a: false, b: false },
+        errors: [
+          {
+            message: "Stored procedure failed: a record with this value already exists.",
+            path: ["b"],
+            extensions: { code: "UNIQUE_VIOLATION" },
+          },
+        ],
+      });
+      expect(await sql(`SELECT id FROM app.sp_log`)).toEqual([]);
+    });
+
+    it("commits two calls of one mutation together", async () => {
+      const response = await gql<{ a: boolean; b: boolean }>(
+        `mutation { a: app_sp_log_add(p_id: 21) b: app_sp_log_add(p_id: 22) }`,
+      );
+
+      expect(response.errors ?? []).toEqual([]);
+      expect(response.data).toEqual({ a: true, b: true });
+      expect(await sql(`SELECT id FROM app.sp_log ORDER BY id`)).toEqual([{ id: 21 }, { id: 22 }]);
+    });
+
     it("answers INVALID_INPUT when a required argument is left out", async () => {
       const response = await gqlRaw(`mutation { app_sp_log_add }`);
 
@@ -619,6 +646,29 @@ describe.skipIf(!integrationEnabled)("query · mssql · procedure transactions",
     expect(seen).toBe(true);
     expect(elapsed).toBeLessThan(1000);
     expect(await sleeping()).toBe(0);
+    expect(await sql(`SELECT id FROM app.sp_log`)).toEqual([]);
+  });
+
+  // The request timeout that stops `b` leaves the transaction `a` wrote in to roll back.
+  it("rolls back the whole mutation when a later call on the same database passes its deadline", async () => {
+    const before = performance.now();
+    const response = await gqlRaw(
+      `mutation { a: app_sp_log_add(p_id: 14) b: app_sp_log_then_sleep(p_id: 15) }`,
+    );
+    const elapsed = performance.now() - before;
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      data: { a: false, b: false },
+      errors: [
+        {
+          message: "Stored procedure failed: it took too long.",
+          path: ["b"],
+          extensions: { code: "TIMEOUT" },
+        },
+      ],
+    });
+    expect(elapsed).toBeLessThan(1000);
     expect(await sql(`SELECT id FROM app.sp_log`)).toEqual([]);
   });
 });

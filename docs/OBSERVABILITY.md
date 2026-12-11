@@ -109,7 +109,7 @@ A statement that runs longer than `SLOW_QUERY_MS` (default `1000`, `0` turns it 
 }
 ```
 
-A stored procedure carries `procedure` in place of `sql`. A statement or a stored procedure call that fails after crossing the threshold — one cancelled by `QUERY_TIMEOUT_MS`, say — is recorded too, with `outcome: "error"`. `operation.name` is `null` for an anonymous operation; `fields` still names the root fields it asked for.
+A stored procedure carries `procedure` in place of `sql`, and the commit, the rollback and the constraint check of its transaction each get a record of their own (see [Stored procedure failures](#stored-procedure-failures)). A statement or a stored procedure call that fails after crossing the threshold — one cancelled by `QUERY_TIMEOUT_MS`, say — is recorded too, with `outcome: "error"`. `operation.name` is `null` for an anonymous operation; `fields` still names the root fields it asked for.
 
 Variable values are never recorded, and neither is the GraphQL document: every literal in a document reaches the database as a bound parameter, so the SQL text carries no caller data, but the document itself would. Unlike audit records, slow-query records follow `LOG_LEVEL`, so `LOG_LEVEL=error` silences them.
 
@@ -143,9 +143,72 @@ The record is `warn` for the codes a caller can cause: `UNIQUE_VIOLATION`, `FORE
 `error`. `err` can quote values and object names, so it belongs in the log and never reaches the
 client.
 
-A commit that got no answer, or that the database interrupted, is logged at `error` with the message
-`transaction outcome unknown`, not `stored procedure failed`: the server cannot tell whether the call
-was committed, and the request fails. See [Transactions](./CONFIGURATION.md#transactions).
+`durationMs` covers the procedure and, for a mutation's first call on a database, the wait for a
+connection and the start of the transaction. It does not cover the commit or the rollback, which
+come after the mutation's last stored procedure field: the `debug` record
+`stored procedure executed` means executed, not committed, and a failed call's record is written
+before its mutation rolls back. The call's slow-query record and its `db.procedure` span measure the
+same.
+
+Each database's `COMMIT` and `ROLLBACK`, and each PostgreSQL constraint check (see
+[Transactions](./CONFIGURATION.md#transactions)), is measured on its own:
+
+- A span: `db.commit`, `db.rollback` or `db.check` (see [What is traced](#what-is-traced)).
+- A [slow-query record](#slow-query-log) when it outlasts `SLOW_QUERY_MS`, whose `sql` is `COMMIT`,
+  `ROLLBACK` or `SET CONSTRAINTS ALL IMMEDIATE`. Its `operation.fields` names the stored procedure
+  fields that had run when the commits, or the rollback, started. A commit that runs deferred
+  triggers shows here, and in a mutation over two or more databases the constraint check runs them.
+
+A `db.rollback` span marks the end of that database's transaction, whether or not a `ROLLBACK` was
+sent. A MySQL call killed at its deadline still gets one, not errored: the server has rolled the
+transaction back, and Graphoria sends no `ROLLBACK`.
+
+A commit the database refuses before any other has committed, and a constraint check that fails, are
+logged as a failed call is, as `stored procedure failed`. The record carries the `procedure` of the
+last call on that database, the code, and the duration of the commit or of the check.
+
+A commit whose outcome is unknown is logged at `error` with the message
+`transaction outcome unknown`, not `stored procedure failed`: the server cannot tell what was
+committed, and the request fails. See [Transactions](./CONFIGURATION.md#transactions). The record
+names every database of the mutation:
+
+```json
+{
+  "level": 50,
+  "component": "db",
+  "err": { "type": "Error", "message": "COMMIT got no answer within 5000 ms" },
+  "databases": [
+    { "name": "default", "dbType": "pg", "procedure": "app.archive_order", "outcome": "committed" },
+    { "name": "billing", "dbType": "mssql", "procedure": "dbo.close_invoice", "outcome": "unknown" }
+  ],
+  "operation": {
+    "type": "mutation",
+    "name": "ArchiveOrder",
+    "fields": ["app_archive_order", "dbo_close_invoice"]
+  },
+  "role": "user",
+  "msg": "transaction outcome unknown"
+}
+```
+
+`procedure` is the last procedure the mutation called on that database. `outcome` is `committed`,
+`refused`, `unknown` or `rolled back`, where `rolled back` also stands for a connection that was
+closed, which its server rolls back. `operation` and `role` are those of a slow-query record, and
+`fields` names the stored procedure fields that ran: names only, never an argument or a value. A
+process that dies between two commits writes no such record.
+
+A mutation document whose stored procedure fields are not consecutive is refused before anything
+runs (see [Transactions](./CONFIGURATION.md#transactions)). A caller's own document is not logged:
+the caller gets the message. An operator's document is, since REST answers it with a bare
+`400 Bad request`: for an operation's `query`, and for a document passed to `gqlQuery` or
+`caller.gqlQuery`, the `graphql` logger writes one `error` record whose message is the refusal, with
+`operationName` (the document's name, or its root fields joined by a comma) and `role`. What ran the
+document logs the throw too: a tRPC procedure as `trpc operation failed`, and a cron job whose
+`onTick` lets a `gqlQuery` refusal out as `failed`, then as `cron job caught error` unless
+`catchErrors` is `false`. One refusal can therefore give two or three records. An operation's
+`query` is refused at run time only when `@skip`, `@include` or `@when` kept the field from the
+boot's check, and a cron job's `query` only when its `variables` were changed after the boot read
+them: the boot fails on the others.
 
 ## Metrics
 
@@ -273,6 +336,9 @@ hand, the same way the Prometheus exposition above is.
 | `<type> <operation>`      | internal | The GraphQL handler                  | `graphql.operation.name`, `graphql.operation.type`, `graphoria.role`                                                                                                   |
 | `db.query`                | client   | Every statement through the executor | `db.system`, `db.name`, `db.statement`, plus the operation's name, type and role when it has one                                                                       |
 | `db.procedure`            | client   | A stored-procedure call              | `db.system`, `db.name`, `db.operation` — the dotted procedure name, and no statement; `graphoria.procedure.transactional`; on failure `graphoria.procedure.error_code` |
+| `db.commit`               | client   | A stored-procedure commit            | `db.system`, `db.name`, plus the operation's name, type and role; `graphoria.procedure.error_code` on a refused commit                                                 |
+| `db.rollback`             | client   | A stored-procedure rollback          | `db.system`, `db.name`, plus the operation's name, type and role                                                                                                       |
+| `db.check`                | client   | A PostgreSQL constraint check        | `db.system`, `db.name`, plus the operation's name, type and role; `graphoria.procedure.error_code` on a failed check                                                   |
 | `subscription.poll`       | internal | Each poll of a database subscription | `graphql.operation.name`, `graphql.operation.type`, `graphoria.role`                                                                                                   |
 | `cron.tick`               | internal | Each cron tick                       | `graphoria.cron.job`                                                                                                                                                   |
 | `queue.publish`           | producer | Each publish to a broker             | `messaging.system`, `messaging.destination.name`, `graphoria.queue.publisher`                                                                                          |
@@ -290,8 +356,9 @@ its root field names joined by a comma when the document is anonymous.
 A failed stored procedure call marks its `db.procedure` span errored, with the message the client
 gets, and sets `graphoria.procedure.error_code` to its code. For `PROCEDURE_ERROR` that message is
 the text the procedure raised, so a value its author put in the text is on the span: the rule below
-does not cover that text. When an answer carries `errors`, the operation span and the `cron.tick`
-span are marked errored too, with the first entry's message.
+does not cover that text. A commit, a rollback or a constraint check that does not succeed marks its
+own span errored, with its code's fixed message when it has a code. When an answer carries `errors`,
+the operation span and the `cron.tick` span are marked errored too, with the first entry's message.
 
 **Variable values are never recorded, on any span, ever. Neither is the GraphQL document, a queue
 message's body, or a remote URL's path and query string** — a remote span carries the host alone.

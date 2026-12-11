@@ -4,6 +4,7 @@ import type { Auth, Database, DatabaseType } from "../../types/configuration";
 import type { DatabaseStructure, ProcedureResolver, TableResolver, View } from "../../types/db";
 import type { GenerateCreateTableSQLParameters } from "../schemaBuilder/generateCreateTable";
 import type { PageLimits } from "../common";
+import type { ProcedureUnit } from "./procedureTransaction";
 
 import {
   checkUserCredentials as checkUserCredentialsMSSQL,
@@ -163,6 +164,7 @@ export type DatabaseFunctions = {
   callStoredProcedure: (
     sp: ProcedureResolver,
     parameters: Record<string, unknown>,
+    unit: ProcedureUnit,
   ) => Promise<void>;
   getDatabaseStructure: (db: Database) => Promise<DatabaseStructure>;
   getViews: (db: Database) => Promise<View[]>;
