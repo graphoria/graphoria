@@ -7,12 +7,13 @@ import type { MSSQLConnectionOptions, ServerConnection } from "../../../config";
 import type { VariableDefinition } from "../../../analyzeQuery/types";
 import type { Database } from "../../../types/configuration";
 import type { ProcedureResolver } from "../../../types/db";
+import type { ProcedureUnit } from "../../core/procedureTransaction";
 import type { ProcedureRpc } from "./procedureSession";
 
 import { MSSQLConnectionOptionsZod } from "../../../config/types/db";
 import { databasesConnections } from "../../../singletons/databases";
 import { getProcedureTimeoutMs, getQueryTimeoutMs } from "../../../singletons/queryTimeout";
-import { resolveProcedureDeadline, runProcedure } from "../../core/procedureTransaction";
+import { resolveProcedureDeadline } from "../../core/procedureTransaction";
 import { openProcedureSession } from "./procedureSession";
 
 // Every pool bound comes from the schema, which is the only place they are
@@ -195,8 +196,11 @@ const bindProcedureInputs = (
 export const callStoredProcedure = async (
   sp: ProcedureResolver,
   variables: Record<string, unknown> = {},
+  unit: ProcedureUnit,
 ): Promise<void> => {
-  await runProcedure<ProcedureRpc>({
+  await unit.call<ProcedureRpc>({
+    database: sp.db!.name,
+    procedure: sp.dottedName,
     dbType: "mssql",
     transactional: sp.transactional,
     deadlineMs: resolveProcedureDeadline(

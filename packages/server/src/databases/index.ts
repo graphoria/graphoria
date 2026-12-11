@@ -1,5 +1,16 @@
 // Core database operations
-export { executeQuery, executeQueryJSON, callStoredProcedure } from "./core/executor";
+export {
+  executeQuery,
+  executeQueryJSON,
+  callStoredProcedure,
+  commitStoredProcedures,
+  rollbackStoredProcedures,
+} from "./core/executor";
+
+export { createProcedureUnit } from "./core/procedureTransaction";
+
+export type { ProcedureCommitResult } from "./core/executor";
+export type { ProcedureUnit } from "./core/procedureTransaction";
 
 export { generateSQL } from "./core/query-builder";
 

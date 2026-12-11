@@ -62,17 +62,6 @@ export type ProcedureRunContext = {
   remaining(): number | undefined;
 };
 
-export type ProcedureRun<S> = {
-  dbType: DatabaseType;
-  transactional: boolean;
-  deadlineMs: number | undefined;
-  statement: S;
-  /** Acquires the connection. */
-  open(context: ProcedureRunContext): Promise<ProcedureSession<S>>;
-  /** The real clock when omitted. */
-  timers?: ProcedureTimers;
-};
-
 export type ProcedureCall<S> = {
   /** The configured database name: one session per name per unit. */
   database: string;
@@ -567,25 +556,4 @@ export const createProcedureUnit = (timers: ProcedureTimers = realTimers): Proce
     commit: (observe) => (report ??= commitOnce(observe)),
     rollback,
   };
-};
-
-/**
- * Runs one stored procedure call in a unit of its own: acquire, begin, execute,
- * then commit or roll back, and give the connection back once. Rejects with a
- * `ProcedureCallError` and nothing else.
- */
-export const runProcedure = async <S>(run: ProcedureRun<S>): Promise<void> => {
-  const unit = createProcedureUnit(run.timers);
-
-  try {
-    await unit.call({ ...run, database: "", procedure: "" });
-  } catch (error) {
-    await unit.rollback();
-
-    throw error;
-  }
-
-  const report = await unit.commit();
-
-  if (report.status !== "committed") throw report.error;
 };

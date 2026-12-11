@@ -943,6 +943,8 @@ describe("handleGraphQLRequestFactory.handler — stored procedure errors", () =
   // oxlint-disable-next-line typescript/no-explicit-any
   let databases: any;
   let spy: ReturnType<typeof spyOn>;
+  let commit: ReturnType<typeof spyOn>;
+  let rollback: ReturnType<typeof spyOn>;
 
   const run = (query: string) => factoryFn(buildEntities()).handler(query, {}, fakeReq, undefined);
 
@@ -953,10 +955,14 @@ describe("handleGraphQLRequestFactory.handler — stored procedure errors", () =
 
   beforeEach(() => {
     spy = spyOn(databases, "callStoredProcedure").mockResolvedValue(UNIQUE_FAILURE);
+    commit = spyOn(databases, "commitStoredProcedures").mockResolvedValue({ ok: true });
+    rollback = spyOn(databases, "rollbackStoredProcedures").mockResolvedValue(undefined);
   });
 
   afterEach(() => {
     spy.mockRestore();
+    commit.mockRestore();
+    rollback.mockRestore();
     setQueueManager(undefined);
   });
 
@@ -1037,11 +1043,57 @@ describe("handleGraphQLRequestFactory.handler — stored procedure errors", () =
   });
 
   it("rejects the request when the transaction's outcome is unknown", async () => {
-    spy.mockRejectedValueOnce(unsafeProcedureError(new Error("lost")));
+    spy.mockResolvedValue({ ok: true });
+    commit.mockRejectedValueOnce(unsafeProcedureError(new Error("lost")));
 
     await expect(run("mutation { run_job }")).rejects.toThrow(
       "Stored procedure transaction could not be completed",
     );
+  });
+
+  it("commits a field's unit once its call succeeded, then rolls it back", async () => {
+    spy.mockResolvedValue({ ok: true });
+
+    await run("mutation Close { run_job }");
+
+    const [, , unit, source] = spy.mock.calls[0]!;
+
+    expect(source).toEqual({
+      operation: { type: "mutation", name: "Close", fields: ["run_job"] },
+      role: undefined,
+    });
+    expect(commit.mock.calls).toEqual([[unit, source]]);
+    expect(rollback.mock.calls).toEqual([[unit, source]]);
+  });
+
+  it("commits nothing after a failed call, and rolls its unit back", async () => {
+    await run("mutation { run_job }");
+
+    expect(commit).not.toHaveBeenCalled();
+    expect(rollback.mock.calls).toEqual([[spy.mock.calls[0]![2], spy.mock.calls[0]![3]]]);
+  });
+
+  it("answers false with a refused commit's entry at the field", async () => {
+    spy.mockResolvedValue({ ok: true });
+    commit.mockResolvedValue({ ...UNIQUE_FAILURE, database: "main" });
+
+    expect(await run("mutation { a: run_job }")).toEqual({
+      data: { a: false },
+      errors: [
+        {
+          message: "Stored procedure failed: a record with this value already exists.",
+          path: ["a"],
+          extensions: { code: "UNIQUE_VIOLATION" },
+        },
+      ],
+    });
+  });
+
+  it("rolls the unit back when the request is rejected", async () => {
+    spy.mockRejectedValue(new Error("no adapter"));
+
+    await expect(run("mutation { run_job }")).rejects.toThrow("no adapter");
+    expect(rollback).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -1115,11 +1167,18 @@ describe("handleGraphQLRequestFactory.handler — operation field over a failed 
   });
 
   it("rejects the request when the transaction's outcome is unknown", async () => {
-    spy.mockRejectedValue(unsafeProcedureError(new Error("lost")));
-
-    await expect(run("mutation { close_job }")).rejects.toThrow(
-      "Stored procedure transaction could not be completed",
+    spy.mockResolvedValue({ ok: true });
+    const commit = spyOn(databases, "commitStoredProcedures").mockRejectedValue(
+      unsafeProcedureError(new Error("lost")),
     );
+
+    try {
+      await expect(run("mutation { close_job }")).rejects.toThrow(
+        "Stored procedure transaction could not be completed",
+      );
+    } finally {
+      commit.mockRestore();
+    }
   });
 });
 

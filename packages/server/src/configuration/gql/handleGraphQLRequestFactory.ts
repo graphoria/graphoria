@@ -28,6 +28,7 @@ import type { Auth } from "../../types/configuration";
 import type { SessionContext } from "../../utils/sessionVariables";
 import type { OperationsEnhanced } from "../rest";
 import type { ProcedureErrorCode } from "../../databases/core/procedureErrors";
+import type { QuerySource } from "../../logging/slowQuery";
 import type { CallerContext } from "../rest/handleRESTRequestFactory";
 
 import { analyzeQuery } from "../../analyzeQuery";
@@ -43,7 +44,14 @@ import {
   sessionClaimPositionsRule,
   sessionLiteralOf,
 } from "../../analyzeQuery/sessionClaims";
-import { callStoredProcedure, executeQueryJSON, generateSQL } from "../../databases";
+import {
+  callStoredProcedure,
+  commitStoredProcedures,
+  createProcedureUnit,
+  executeQueryJSON,
+  generateSQL,
+  rollbackStoredProcedures,
+} from "../../databases";
 import { proxyRemoteField } from "../../remoteSchemas/proxy";
 import { getAgent } from "../../singletons/ai";
 import { actorFromSession, audit } from "../../logging/audit";
@@ -238,32 +246,46 @@ export const handleGraphQLRequestFactory = (
         throw new Error(`Stored procedure not found: ${field.name}`);
       }
 
-      const result = await callStoredProcedure(
-        sp,
-        argumentsOf(field, entities.schema.getMutationType(), variableValues) as Record<
-          string,
-          string | number | boolean | null
-        >,
-        {
-          operation: {
-            type: "mutation",
-            name: queryAnalysis.operations[0]?.name ?? null,
-            fields: [field.name],
-          },
-          role: session?.role,
+      const source: QuerySource = {
+        operation: {
+          type: "mutation",
+          name: queryAnalysis.operations[0]?.name ?? null,
+          fields: [field.name],
         },
-      );
-
-      const key = field.alias || field.name;
-
-      return {
-        data: { [key]: result.ok },
-        ...(!result.ok && {
-          errors: [
-            { message: result.error.message, path: [key], extensions: { code: result.error.code } },
-          ],
-        }),
+        role: session?.role,
       };
+      const key = field.alias || field.name;
+      const unit = createProcedureUnit();
+
+      try {
+        const called = await callStoredProcedure(
+          sp,
+          argumentsOf(field, entities.schema.getMutationType(), variableValues) as Record<
+            string,
+            string | number | boolean | null
+          >,
+          unit,
+          source,
+        );
+        const result = called.ok ? await commitStoredProcedures(unit, source) : called;
+
+        return {
+          data: { [key]: result.ok },
+          ...(!result.ok && {
+            errors: [
+              {
+                message: result.error.message,
+                path: [key],
+                extensions: { code: result.error.code },
+              },
+            ],
+          }),
+        };
+      } finally {
+        // After a failed call or a throw. A unit that went through its commit
+        // phase has nothing left to roll back.
+        await rollbackStoredProcedures(unit, source);
+      }
     },
 
     [EntitySource.REMOTE_SCHEMA]: async (

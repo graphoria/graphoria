@@ -1,6 +1,9 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
 
 import type { Database } from "../../../types/configuration";
+import type { ProcedureResolver } from "../../../types/db";
+
+import { inOneCallUnit } from "../../../__test/oneCallUnit";
 
 // `singletons/env` parses process.env at module load. Ensure required vars exist
 // before any transitive import touches it.
@@ -23,6 +26,9 @@ beforeAll(async () => {
   ({ databasesConnections } = await import("../../../singletons/databases"));
   timeouts = await import("../../../singletons/queryTimeout");
 });
+
+const callOnce = (sp: ProcedureResolver, variables: Record<string, unknown>) =>
+  inOneCallUnit((unit) => callStoredProcedure(sp, variables, unit));
 
 const db = (connectionOptions?: unknown): Database =>
   ({
@@ -148,7 +154,7 @@ describe("postgresql callStoredProcedure", () => {
       recorded,
     ) as unknown as (typeof databasesConnections)[string];
 
-    await callStoredProcedure(procedure(), { total: 42, customer: "acme" });
+    await callOnce(procedure(), { total: 42, customer: "acme" });
 
     expect(calls(recorded)).toEqual([
       { query: 'SELECT * FROM "public"."create_order"($1, $2);', params: ["acme", "42"] },
@@ -160,8 +166,8 @@ describe("postgresql callStoredProcedure", () => {
       recorded,
     ) as unknown as (typeof databasesConnections)[string];
 
-    await callStoredProcedure(procedure("function"), { customer: "acme", total: 42 });
-    await callStoredProcedure(procedure("procedure"), { customer: "acme", total: 42 });
+    await callOnce(procedure("function"), { customer: "acme", total: 42 });
+    await callOnce(procedure("procedure"), { customer: "acme", total: 42 });
 
     expect(calls(recorded).map((r) => r.query)).toEqual([
       'SELECT * FROM "public"."create_order"($1, $2);',
@@ -176,9 +182,9 @@ describe("postgresql callStoredProcedure", () => {
       recorded,
     ) as unknown as (typeof databasesConnections)[string];
 
-    await callStoredProcedure(procedure("function"), { total: 42 });
-    await callStoredProcedure(procedure("procedure"), { total: 42 });
-    await callStoredProcedure(procedure("procedure"), { customer: "acme" });
+    await callOnce(procedure("function"), { total: 42 });
+    await callOnce(procedure("procedure"), { total: 42 });
+    await callOnce(procedure("procedure"), { customer: "acme" });
 
     expect(calls(recorded)).toEqual([
       { query: 'SELECT * FROM "public"."create_order"("total" => $1);', params: ["42"] },
@@ -193,7 +199,7 @@ describe("postgresql callStoredProcedure", () => {
       recorded,
     ) as unknown as (typeof databasesConnections)[string];
 
-    await callStoredProcedure(procedure("procedure", [1, 3]), { customer: "acme", total: 42 });
+    await callOnce(procedure("procedure", [1, 3]), { customer: "acme", total: 42 });
 
     expect(calls(recorded)).toEqual([
       { query: 'CALL "public"."create_order"($1, "total" => $2);', params: ["acme", "42"] },
@@ -209,8 +215,8 @@ describe("postgresql callStoredProcedure", () => {
     const sp = procedure();
     for (const parameter of sp.parameters) parameter.name = `@${parameter.name}`;
 
-    await callStoredProcedure(sp, { total: 42, customer: "acme" });
-    await callStoredProcedure(sp, { total: 42 });
+    await callOnce(sp, { total: 42, customer: "acme" });
+    await callOnce(sp, { total: 42 });
 
     expect(calls(recorded)).toEqual([
       { query: 'SELECT * FROM "public"."create_order"($1, $2);', params: ["acme", "42"] },
@@ -226,8 +232,8 @@ describe("postgresql callStoredProcedure", () => {
     ) as unknown as (typeof databasesConnections)[string];
     const sp = procedure("procedure", [1, 2], ["json", "jsonb"]);
 
-    await callStoredProcedure(sp, { customer: '{"id":1}', total: "[2]" });
-    await callStoredProcedure(sp, { total: "[2]" });
+    await callOnce(sp, { customer: '{"id":1}', total: "[2]" });
+    await callOnce(sp, { total: "[2]" });
 
     expect(calls(recorded)).toEqual([
       {
@@ -244,7 +250,7 @@ describe("postgresql callStoredProcedure", () => {
       recorded,
     ) as unknown as (typeof databasesConnections)[string];
 
-    const failure = await callStoredProcedure(procedure("aggregate"), {
+    const failure = await callOnce(procedure("aggregate"), {
       customer: "acme",
       total: 42,
     }).catch((e) => e);
@@ -257,7 +263,7 @@ describe("postgresql callStoredProcedure", () => {
   it("resolves undefined when the call succeeds", async () => {
     databasesConnections.default = fakePool([]) as unknown as (typeof databasesConnections)[string];
 
-    expect(await callStoredProcedure(procedure(), { customer: "acme", total: 42 })).toBeUndefined();
+    expect(await callOnce(procedure(), { customer: "acme", total: 42 })).toBeUndefined();
   });
 
   it("rejects a failed call with its mapped code", async () => {
@@ -270,9 +276,7 @@ describe("postgresql callStoredProcedure", () => {
       },
     }) as unknown as (typeof databasesConnections)[string];
 
-    const failure = await callStoredProcedure(procedure(), { customer: "acme", total: 42 }).catch(
-      (e) => e,
-    );
+    const failure = await callOnce(procedure(), { customer: "acme", total: 42 }).catch((e) => e);
     expect(failure).toBeInstanceOf(ProcedureCallError);
     expect(failure.code).toBe("UNIQUE_VIOLATION");
   });
@@ -307,7 +311,7 @@ describe("postgresql callStoredProcedure transaction", () => {
   it("commits a call that succeeds and gives the connection back", async () => {
     const { recorded, ends } = connect();
 
-    await callStoredProcedure(procedure("procedure"), ARGUMENTS);
+    await callOnce(procedure("procedure"), ARGUMENTS);
 
     expect(recorded).toEqual([
       { query: "BEGIN", params: undefined },
@@ -321,7 +325,7 @@ describe("postgresql callStoredProcedure transaction", () => {
     const { recorded, texts } = connect();
     timeouts.setProcedureTimeoutMs(5000);
 
-    await callStoredProcedure(procedure("procedure"), ARGUMENTS);
+    await callOnce(procedure("procedure"), ARGUMENTS);
 
     expect(texts()).toEqual(["BEGIN", expect.any(String), CALL, "COMMIT"]);
     expectBound(texts()[1]!, "SET LOCAL statement_timeout", 5000);
@@ -333,7 +337,7 @@ describe("postgresql callStoredProcedure transaction", () => {
     timeouts.setProcedureTimeoutMs(5000);
     timeouts.setQueryTimeoutMs(2000);
 
-    await callStoredProcedure(procedure("procedure"), ARGUMENTS);
+    await callOnce(procedure("procedure"), ARGUMENTS);
 
     expectBound(texts()[1]!, "SET LOCAL statement_timeout", 2000);
   });
@@ -343,7 +347,7 @@ describe("postgresql callStoredProcedure transaction", () => {
     timeouts.setProcedureTimeoutMs(5000);
     timeouts.setQueryTimeoutMs(2000);
 
-    await callStoredProcedure({ ...procedure("procedure"), timeoutMs: 60_000 }, ARGUMENTS);
+    await callOnce({ ...procedure("procedure"), timeoutMs: 60_000 }, ARGUMENTS);
 
     expectBound(texts()[1]!, "SET LOCAL statement_timeout", 60_000);
   });
@@ -352,7 +356,7 @@ describe("postgresql callStoredProcedure transaction", () => {
     const { texts, ends } = connect();
     timeouts.setProcedureTimeoutMs(5000);
 
-    await callStoredProcedure({ ...procedure("procedure"), transactional: false }, ARGUMENTS);
+    await callOnce({ ...procedure("procedure"), transactional: false }, ARGUMENTS);
 
     expect(texts()).toEqual([expect.any(String), CALL, "RESET statement_timeout"]);
     expectBound(texts()[0]!, "SET statement_timeout", 5000);
@@ -366,7 +370,7 @@ describe("postgresql callStoredProcedure transaction", () => {
       },
     });
 
-    const failure = await callStoredProcedure(procedure("procedure"), ARGUMENTS).catch((e) => e);
+    const failure = await callOnce(procedure("procedure"), ARGUMENTS).catch((e) => e);
 
     expect(failure.code).toBe("UNIQUE_VIOLATION");
     expect(texts()).toEqual(["BEGIN", CALL, "ROLLBACK"]);
@@ -386,7 +390,7 @@ describe("postgresql callStoredProcedure transaction", () => {
       },
     });
 
-    const failure = await callStoredProcedure(procedure("procedure"), ARGUMENTS).catch((e) => e);
+    const failure = await callOnce(procedure("procedure"), ARGUMENTS).catch((e) => e);
 
     expect(failure).toBeInstanceOf(ProcedureCallError);
     expect(failure.code).toBe("FOREIGN_KEY_VIOLATION");
@@ -403,7 +407,7 @@ describe("postgresql callStoredProcedure transaction", () => {
       },
     });
 
-    const failure = await callStoredProcedure(procedure("procedure"), ARGUMENTS).catch((e) => e);
+    const failure = await callOnce(procedure("procedure"), ARGUMENTS).catch((e) => e);
 
     expect(failure).toBeInstanceOf(ProcedureCallError);
     expect(failure.unsafe).toBe(true);
@@ -419,7 +423,7 @@ describe("postgresql callStoredProcedure transaction", () => {
       },
     } as unknown as (typeof databasesConnections)[string];
 
-    const failure = await callStoredProcedure(procedure("procedure"), ARGUMENTS).catch((e) => e);
+    const failure = await callOnce(procedure("procedure"), ARGUMENTS).catch((e) => e);
 
     expect(failure).toBeInstanceOf(ProcedureCallError);
     expect(failure.code).toBe("DATABASE_UNAVAILABLE");

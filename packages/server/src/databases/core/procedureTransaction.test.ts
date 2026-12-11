@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 
 import type { DatabaseType } from "../../types/configuration";
 import type {
-  ProcedureRun,
+  ProcedureCall,
   ProcedureRunContext,
   ProcedureSession,
   ProcedureTimers,
@@ -14,12 +14,12 @@ import type {
   UnitStep,
 } from "./procedureTransaction";
 
+import { inOneCallUnit } from "../../__test/oneCallUnit";
 import { ProcedureCallError, UNSAFE_PROCEDURE_MESSAGE } from "./procedureErrors";
 import {
   COMMIT_GRACE_MS,
   createProcedureUnit,
   resolveProcedureDeadline,
-  runProcedure,
 } from "./procedureTransaction";
 
 describe("resolveProcedureDeadline", () => {
@@ -61,7 +61,7 @@ const deferred = <T = void>() => {
 
 type Gate = ReturnType<typeof deferred<void>>;
 
-// One turn of the event loop: every continuation the runner queued has run by then.
+// One turn of the event loop: every continuation the unit queued has run by then.
 const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 const manualTimers = () => {
@@ -127,9 +127,18 @@ const fakeSession = (overrides: Partial<Session> = {}) => {
   return { session, calls };
 };
 
-type StartOptions = Partial<
-  Pick<ProcedureRun<SqlStatement>, "dbType" | "transactional" | "open">
-> & {
+type OneCall<S> = Omit<ProcedureCall<S>, "database" | "procedure"> & {
+  /** The real clock when omitted. */
+  timers?: ProcedureTimers;
+};
+
+const oneCall = <S>({ timers, ...call }: OneCall<S>): Promise<void> =>
+  inOneCallUnit(
+    (unit) => unit.call({ ...call, database: "main", procedure: "app.procedure" }),
+    timers,
+  );
+
+type StartOptions = Partial<Pick<OneCall<SqlStatement>, "dbType" | "transactional" | "open">> & {
   deadlineMs?: number | "none";
   session?: Partial<Session>;
 };
@@ -143,7 +152,7 @@ const start = (options: StartOptions = {}) => {
     failure?: unknown;
   } = { state: "pending" };
 
-  void runProcedure({
+  void oneCall({
     dbType: options.dbType ?? "pg",
     transactional: options.transactional ?? true,
     deadlineMs: options.deadlineMs === "none" ? undefined : (options.deadlineMs ?? 300),
@@ -182,7 +191,7 @@ const expectResolved = (run: Started) => {
   expect(run.pending()).toBe(0);
 };
 
-describe("runProcedure", () => {
+describe("a unit of one call", () => {
   describe("order", () => {
     it("begins, executes, commits and releases a call that succeeds", async () => {
       const run = start();
@@ -591,7 +600,7 @@ describe("runProcedure", () => {
     });
 
     it("runs on the real clock when it is given none", async () => {
-      const failure = await runProcedure({
+      const failure = await oneCall({
         dbType: "pg",
         transactional: true,
         deadlineMs: 20,

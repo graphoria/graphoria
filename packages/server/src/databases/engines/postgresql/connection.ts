@@ -4,13 +4,14 @@ import type { BunSQLConnectionOptions, ServerConnection } from "../../../config"
 import type { VariableDefinition } from "../../../analyzeQuery/types";
 import type { Database } from "../../../types/configuration";
 import type { ProcedureResolver } from "../../../types/db";
+import type { ProcedureUnit } from "../../core/procedureTransaction";
 
 import { BunSQLConnectionOptionsZod } from "../../../config/types/db";
 import { databasesConnections } from "../../../singletons/databases";
 import { wrapIdentifierPG } from "../../common";
 import { argumentNameOf, orderProcedureArguments } from "../../core/procedure-arguments";
 import { PROCEDURE_ERROR_MESSAGES, ProcedureCallError } from "../../core/procedureErrors";
-import { resolveProcedureDeadline, runProcedure } from "../../core/procedureTransaction";
+import { resolveProcedureDeadline } from "../../core/procedureTransaction";
 import { getProcedureTimeoutMs, getQueryTimeoutMs } from "../../../singletons/queryTimeout";
 import { openProcedureSession } from "./procedureSession";
 
@@ -149,6 +150,7 @@ export const executeQueryJSONSingle = executeQueryJSONFactory(true);
 export const callStoredProcedure = async (
   sp: ProcedureResolver,
   variables: Record<string, unknown>,
+  unit: ProcedureUnit,
 ): Promise<void> => {
   const verb = sp.type === "function" ? "SELECT * FROM" : sp.type === "procedure" ? "CALL" : null;
   if (!verb) {
@@ -181,7 +183,9 @@ export const callStoredProcedure = async (
     }),
   };
 
-  await runProcedure({
+  await unit.call({
+    database: sp.db!.name,
+    procedure: sp.dottedName,
     dbType: "pg",
     transactional: sp.transactional,
     deadlineMs: resolveProcedureDeadline(

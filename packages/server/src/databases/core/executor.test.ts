@@ -4,13 +4,28 @@ import type { VariableDefinition } from "../../analyzeQuery/types";
 import type { QuerySource, SlowQueryRecord } from "../../logging/slowQuery";
 import type { Database } from "../../types/configuration";
 import type { ProcedureResolver } from "../../types/db";
+import type { ProcedureErrorCode } from "./procedureErrors";
+import type {
+  ProcedureUnit,
+  StepEnd,
+  StepObserver,
+  UnitCommitReport,
+  UnitDatabase,
+  UnitStep,
+} from "./procedureTransaction";
 
 import { dbMSSQL, dbMySQL, dbPostgreSQL } from "../../__test/dbMocks";
 import { attributeOf, installSpanSink, stringAttribute } from "../../__test/spanSink";
 import { logger } from "../../logging";
 import { startSpan, withActiveSpan } from "../../observability/tracing";
 import { setSlowQueryLog, setSlowQueryMs } from "../../logging/slowQuery";
-import { callStoredProcedure, executeQuery, executeQueryJSON } from "./executor";
+import {
+  callStoredProcedure,
+  commitStoredProcedures,
+  executeQuery,
+  executeQueryJSON,
+  rollbackStoredProcedures,
+} from "./executor";
 import { databaseAdapters } from "./function-mapping";
 import {
   PROCEDURE_ERROR_CODES,
@@ -18,6 +33,7 @@ import {
   ProcedureCallError,
   unsafeProcedureError,
 } from "./procedureErrors";
+import { createProcedureUnit } from "./procedureTransaction";
 
 type EngineKey = "pg" | "mssql" | "mysql";
 
@@ -36,6 +52,9 @@ const stub = <M extends AdapterMethod>(
 };
 
 const variableDefs: VariableDefinition[] = [{ name: "id", type: "ID", required: true }];
+
+// The engines are stubbed, so nothing is ever called on it.
+const unit = createProcedureUnit();
 
 const cases: Array<{ engine: EngineKey; db: Database }> = [
   { engine: "pg", db: dbPostgreSQL },
@@ -178,30 +197,33 @@ describe("callStoredProcedure", () => {
       const recorded: Array<{
         sp: ProcedureResolver;
         params: Record<string, unknown>;
+        unit: ProcedureUnit;
       }> = [];
 
       restorers.push(
         stub(engine, "callStoredProcedure", (async (
           sp: ProcedureResolver,
           params: Record<string, unknown>,
+          given: ProcedureUnit,
         ) => {
-          recorded.push({ sp, params });
+          recorded.push({ sp, params, unit: given });
         }) as (typeof databaseAdapters)[EngineKey]["callStoredProcedure"]),
       );
 
       const sp = buildSP(db);
-      const result = await callStoredProcedure(sp, { p: 1 });
+      const result = await callStoredProcedure(sp, { p: 1 }, unit);
 
       expect(result).toEqual({ ok: true });
       expect(recorded[0].sp).toBe(sp);
       expect(recorded[0].params).toEqual({ p: 1 });
+      expect(recorded[0].unit).toBe(unit);
     });
   }
 
   it("throws on unsupported database type", async () => {
     const bogus = { ...dbPostgreSQL, type: "oracle" } as unknown as Database;
 
-    await expect(callStoredProcedure(buildSP(bogus), {})).rejects.toThrow(
+    await expect(callStoredProcedure(buildSP(bogus), {}, unit)).rejects.toThrow(
       "Unsupported database type: oracle",
     );
   });
@@ -218,7 +240,7 @@ describe("callStoredProcedure", () => {
       }) as (typeof databaseAdapters)[EngineKey]["callStoredProcedure"]),
     );
 
-    await callStoredProcedure(buildSP(dbPostgreSQL));
+    await callStoredProcedure(buildSP(dbPostgreSQL), undefined, unit);
 
     expect(recorded[0]).toEqual({});
   });
@@ -262,7 +284,7 @@ describe("callStoredProcedure", () => {
         }),
       );
 
-      expect(await callStoredProcedure(buildNamedSP(), {})).toEqual({
+      expect(await callStoredProcedure(buildNamedSP(), {}, unit)).toEqual({
         ok: false,
         error: {
           code: "UNIQUE_VIOLATION",
@@ -283,22 +305,12 @@ describe("callStoredProcedure", () => {
       it(`wraps ${label} as an internal error without its text`, async () => {
         failWith(failure);
 
-        expect(await callStoredProcedure(buildNamedSP(), {})).toEqual({
+        expect(await callStoredProcedure(buildNamedSP(), {}, unit)).toEqual({
           ok: false,
           error: { code: "INTERNAL_ERROR", message: "Stored procedure failed" },
         });
       });
     }
-
-    it("rethrows an unsafe failure", async () => {
-      failWith(unsafeProcedureError(driverError));
-
-      const failure = await callStoredProcedure(buildNamedSP(), {}).catch((e) => e);
-
-      expect(failure).toBeInstanceOf(ProcedureCallError);
-      expect(failure.unsafe).toBe(true);
-      expect(failure.message).toBe("Stored procedure transaction could not be completed");
-    });
 
     const WARNED = [
       "UNIQUE_VIOLATION",
@@ -320,7 +332,7 @@ describe("callStoredProcedure", () => {
         );
         const sp = buildNamedSP();
 
-        await callStoredProcedure(sp, {});
+        await callStoredProcedure(sp, {}, unit);
 
         expect(child).toHaveBeenCalledWith(expect.objectContaining({ procedure: sp.dottedName }));
         expect(calls).toHaveLength(1);
@@ -331,19 +343,6 @@ describe("callStoredProcedure", () => {
         expect(calls[0]!.object).not.toHaveProperty("procedure");
       });
     }
-
-    it("logs an unsafe failure at error as an unknown transaction outcome", async () => {
-      const child = spyOn(logger("db"), "child").mockReturnValue(recorder as never);
-      restorers.push(() => child.mockRestore());
-      failWith(unsafeProcedureError(driverError));
-
-      await callStoredProcedure(buildNamedSP(), {}).catch(() => {});
-
-      expect(calls).toHaveLength(1);
-      expect(calls[0]!.level).toBe("error");
-      expect(calls[0]!.message).toBe("transaction outcome unknown");
-      expect(calls[0]!.object).toMatchObject({ err: driverError, code: "INTERNAL_ERROR" });
-    });
 
     it("reports a failed call to the slow query log as an error", async () => {
       const records: SlowQueryRecord[] = [];
@@ -360,7 +359,7 @@ describe("callStoredProcedure", () => {
         }) as (typeof databaseAdapters)[EngineKey]["callStoredProcedure"]),
       );
 
-      await callStoredProcedure(buildNamedSP(), {});
+      await callStoredProcedure(buildNamedSP(), {}, unit);
 
       expect(records).toHaveLength(1);
       expect(records[0]!.outcome).toBe("error");
@@ -380,7 +379,7 @@ describe("callStoredProcedure", () => {
           }),
         );
 
-        await callStoredProcedure(buildNamedSP(), {});
+        await callStoredProcedure(buildNamedSP(), {}, unit);
 
         const [span] = await sink.spans();
         expect(span!.name).toBe("db.procedure");
@@ -394,15 +393,378 @@ describe("callStoredProcedure", () => {
 
       it("says whether the call ran in a transaction, on a success and on a failure", async () => {
         restorers.push(stub("pg", "callStoredProcedure", (async () => undefined) as never));
-        await callStoredProcedure({ ...buildNamedSP(), transactional: true }, {});
+        await callStoredProcedure({ ...buildNamedSP(), transactional: true }, {}, unit);
         failWith(new ProcedureCallError("TIMEOUT", PROCEDURE_ERROR_MESSAGES.TIMEOUT));
-        await callStoredProcedure({ ...buildNamedSP(), transactional: false }, {});
+        await callStoredProcedure({ ...buildNamedSP(), transactional: false }, {}, unit);
 
         const spans = await sink.spans();
         expect(spans.map((span) => attributeOf(span, "graphoria.procedure.transactional"))).toEqual(
           [{ boolValue: true }, { boolValue: false }],
         );
       });
+    });
+  });
+});
+
+describe("a unit's commit phase and rollback", () => {
+  const restorers: Array<() => void> = [];
+  const records: SlowQueryRecord[] = [];
+  let sink: ReturnType<typeof installSpanSink>;
+  let nameCounter = 0;
+
+  const source: QuerySource = {
+    operation: { type: "mutation", name: "PlaceOrder", fields: ["first", "second"] },
+    role: "user",
+  };
+
+  const driverError = new Error("SELECT secret FROM t");
+
+  const A: UnitDatabase = { database: "a", dbType: "pg", procedure: "app.first" };
+  const B: UnitDatabase = { database: "b", dbType: "mysql", procedure: "app.second" };
+
+  // The executor caches one logger child per procedure name, so a test that
+  // watches the child needs a name no earlier test used.
+  const unseen = (): UnitDatabase => ({ ...A, procedure: `app.unseen_${nameCounter++}` });
+
+  type Step = { step: UnitStep; on: UnitDatabase; end: StepEnd; ms?: number };
+
+  // Tells the observer of each step, which ends after its `ms`, as a unit's
+  // commit phase or rollback does, then answers `report`.
+  const unitOf = (
+    steps: Step[],
+    report: UnitCommitReport = { status: "committed", outcomes: [] },
+  ): ProcedureUnit => {
+    const drive = async (observe?: StepObserver) => {
+      for (const { step, on, end, ms } of steps) {
+        const done = observe?.(step, on);
+        if (ms) await Bun.sleep(ms);
+        done?.(end);
+      }
+    };
+
+    return {
+      call: async () => {},
+      commit: async (observe) => {
+        await drive(observe);
+        return report;
+      },
+      rollback: drive,
+    };
+  };
+
+  const refusedOn = (on: UnitDatabase, code: ProcedureErrorCode): UnitCommitReport => ({
+    status: "refused",
+    outcomes: [{ ...on, outcome: "refused" }],
+    database: on.database,
+    error: new ProcedureCallError(code, PROCEDURE_ERROR_MESSAGES[code], { cause: driverError }),
+  });
+
+  type LogCall = { level: string; object: Record<string, unknown>; message: string };
+  const calls: LogCall[] = [];
+  const recorder = Object.fromEntries(
+    ["debug", "warn", "error"].map((level) => [
+      level,
+      (object: Record<string, unknown>, message: string) => calls.push({ level, object, message }),
+    ]),
+  );
+
+  const watchChild = () => {
+    const child = spyOn(logger("db"), "child").mockReturnValue(recorder as never);
+    restorers.push(() => child.mockRestore());
+    return child;
+  };
+
+  beforeEach(() => {
+    restorers.length = 0;
+    records.length = 0;
+    calls.length = 0;
+    sink = installSpanSink();
+    setSlowQueryLog({ emit: (record) => records.push(record) });
+    setSlowQueryMs(1);
+  });
+
+  afterEach(() => {
+    sink.restore();
+    setSlowQueryLog(null);
+    setSlowQueryMs(0);
+    while (restorers.length) restorers.pop()?.();
+  });
+
+  it("opens a db.commit span and reports a COMMIT per database", async () => {
+    const committing = unitOf([
+      { step: "COMMIT", on: A, end: { ok: true }, ms: 10 },
+      { step: "COMMIT", on: B, end: { ok: true }, ms: 10 },
+    ]);
+
+    expect(await commitStoredProcedures(committing, source)).toEqual({ ok: true });
+
+    const spans = await sink.spans();
+
+    expect(spans.map((span) => [span.name, span.kind])).toEqual([
+      ["db.commit", 3],
+      ["db.commit", 3],
+    ]);
+    expect(spans.map((span) => stringAttribute(span, "db.system"))).toEqual(["pg", "mysql"]);
+    expect(spans.map((span) => stringAttribute(span, "db.name"))).toEqual(["a", "b"]);
+
+    for (const span of spans) {
+      expect(stringAttribute(span, "graphql.operation.name")).toBe("PlaceOrder");
+      expect(stringAttribute(span, "graphql.operation.type")).toBe("mutation");
+      expect(stringAttribute(span, "graphoria.role")).toBe("user");
+      expect(span.status.code).not.toBe(2);
+    }
+
+    expect(records).toMatchObject([
+      { dbType: "pg", dbName: "a", sql: "COMMIT", outcome: "success", ...source },
+      { dbType: "mysql", dbName: "b", sql: "COMMIT", outcome: "success", ...source },
+    ]);
+  });
+
+  it("opens a db.rollback span and reports a ROLLBACK per database", async () => {
+    await rollbackStoredProcedures(
+      unitOf([{ step: "ROLLBACK", on: A, end: { ok: false }, ms: 10 }]),
+      source,
+    );
+
+    const spans = await sink.spans();
+
+    expect(spans.map((span) => [span.name, span.kind, span.status])).toEqual([
+      ["db.rollback", 3, { code: 2, message: "ROLLBACK did not succeed" }],
+    ]);
+    expect(stringAttribute(spans[0]!, "db.name")).toBe("a");
+    expect(stringAttribute(spans[0]!, "graphoria.role")).toBe("user");
+    expect(attributeOf(spans[0]!, "graphoria.procedure.error_code")).toBeUndefined();
+    expect(records).toMatchObject([
+      { dbType: "pg", dbName: "a", sql: "ROLLBACK", outcome: "error", ...source },
+    ]);
+  });
+
+  it("marks a refused COMMIT's span with its code", async () => {
+    watchChild();
+    const on = unseen();
+
+    await commitStoredProcedures(
+      unitOf(
+        [{ step: "COMMIT", on, end: { ok: false, code: "FOREIGN_KEY_VIOLATION" } }],
+        refusedOn(on, "FOREIGN_KEY_VIOLATION"),
+      ),
+      source,
+    );
+
+    const [span] = await sink.spans();
+
+    expect(stringAttribute(span!, "graphoria.procedure.error_code")).toBe("FOREIGN_KEY_VIOLATION");
+    expect(span!.status).toEqual({
+      code: 2,
+      message: PROCEDURE_ERROR_MESSAGES.FOREIGN_KEY_VIOLATION,
+    });
+    expect(JSON.stringify(span)).not.toContain("SELECT secret FROM t");
+  });
+
+  it("opens a db.check span and reports a constraint check per database", async () => {
+    watchChild();
+    const second: UnitDatabase = { ...unseen(), database: "b" };
+
+    await commitStoredProcedures(
+      unitOf(
+        [
+          { step: "CHECK", on: A, end: { ok: true }, ms: 10 },
+          { step: "CHECK", on: second, end: { ok: false, code: "FOREIGN_KEY_VIOLATION" }, ms: 10 },
+        ],
+        refusedOn(second, "FOREIGN_KEY_VIOLATION"),
+      ),
+      source,
+    );
+
+    const spans = await sink.spans();
+
+    expect(spans.map((span) => [span.name, span.kind])).toEqual([
+      ["db.check", 3],
+      ["db.check", 3],
+    ]);
+    expect(spans.map((span) => stringAttribute(span, "db.system"))).toEqual(["pg", "pg"]);
+    expect(spans.map((span) => stringAttribute(span, "db.name"))).toEqual(["a", "b"]);
+    for (const span of spans) {
+      expect(stringAttribute(span, "graphql.operation.name")).toBe("PlaceOrder");
+      expect(stringAttribute(span, "graphql.operation.type")).toBe("mutation");
+      expect(stringAttribute(span, "graphoria.role")).toBe("user");
+    }
+    expect(spans.map((span) => stringAttribute(span, "graphoria.procedure.error_code"))).toEqual([
+      undefined,
+      "FOREIGN_KEY_VIOLATION",
+    ]);
+    expect(spans[1]!.status).toEqual({
+      code: 2,
+      message: PROCEDURE_ERROR_MESSAGES.FOREIGN_KEY_VIOLATION,
+    });
+    expect(records).toMatchObject([
+      { dbName: "a", sql: "SET CONSTRAINTS ALL IMMEDIATE", outcome: "success", ...source },
+      { dbName: "b", sql: "SET CONSTRAINTS ALL IMMEDIATE", outcome: "error", ...source },
+    ]);
+  });
+
+  it("reports nothing for a step under the slow query threshold", async () => {
+    await commitStoredProcedures(unitOf([{ step: "COMMIT", on: A, end: { ok: true } }]), source);
+
+    expect(records).toEqual([]);
+  });
+
+  it("answers a refused commit with its code, logged like a failed call", async () => {
+    const child = watchChild();
+    const on = unseen();
+
+    expect(
+      await commitStoredProcedures(
+        unitOf(
+          [{ step: "COMMIT", on, end: { ok: false, code: "UNIQUE_VIOLATION" } }],
+          refusedOn(on, "UNIQUE_VIOLATION"),
+        ),
+        source,
+      ),
+    ).toEqual({
+      ok: false,
+      database: "a",
+      error: { code: "UNIQUE_VIOLATION", message: PROCEDURE_ERROR_MESSAGES.UNIQUE_VIOLATION },
+    });
+    expect(child).toHaveBeenCalledWith({ dbType: "pg", dbName: "a", procedure: on.procedure });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({
+      level: "warn",
+      message: "stored procedure failed",
+      object: { err: driverError, code: "UNIQUE_VIOLATION" },
+    });
+    expect(typeof calls[0]!.object.durationMs).toBe("number");
+  });
+
+  it("logs a refusal the caller did not cause at error", async () => {
+    watchChild();
+    const on = unseen();
+
+    await commitStoredProcedures(
+      unitOf(
+        [{ step: "COMMIT", on, end: { ok: false, code: "CONFLICT" } }],
+        refusedOn(on, "CONFLICT"),
+      ),
+    );
+
+    expect(calls.map(({ level, message }) => [level, message])).toEqual([
+      ["error", "stored procedure failed"],
+    ]);
+  });
+
+  it("answers a failed constraint check as a refused commit, with the check's duration", async () => {
+    watchChild();
+    const on = unseen();
+
+    expect(
+      await commitStoredProcedures(
+        unitOf(
+          [
+            { step: "CHECK", on, end: { ok: false, code: "FOREIGN_KEY_VIOLATION" }, ms: 20 },
+            { step: "ROLLBACK", on, end: { ok: true } },
+          ],
+          refusedOn(on, "FOREIGN_KEY_VIOLATION"),
+        ),
+        source,
+      ),
+    ).toEqual({
+      ok: false,
+      database: "a",
+      error: {
+        code: "FOREIGN_KEY_VIOLATION",
+        message: PROCEDURE_ERROR_MESSAGES.FOREIGN_KEY_VIOLATION,
+      },
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ level: "warn", message: "stored procedure failed" });
+    expect(calls[0]!.object.durationMs).toBeGreaterThanOrEqual(10);
+  });
+
+  it("keeps the check's duration when the ROLLBACK after it fails too", async () => {
+    watchChild();
+    const on = unseen();
+
+    await commitStoredProcedures(
+      unitOf(
+        [
+          { step: "CHECK", on, end: { ok: false, code: "FOREIGN_KEY_VIOLATION" }, ms: 20 },
+          { step: "ROLLBACK", on, end: { ok: false } },
+        ],
+        refusedOn(on, "FOREIGN_KEY_VIOLATION"),
+      ),
+      source,
+    );
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.object.durationMs).toBeGreaterThanOrEqual(10);
+  });
+
+  it("logs a refusal that no step of the phase caused through the db logger", async () => {
+    const error = spyOn(logger("db"), "error").mockImplementation(() => {});
+    restorers.push(() => error.mockRestore());
+
+    expect(await commitStoredProcedures(unitOf([], refusedOn(A, "INTERNAL_ERROR")))).toEqual({
+      ok: false,
+      database: "a",
+      error: { code: "INTERNAL_ERROR", message: PROCEDURE_ERROR_MESSAGES.INTERNAL_ERROR },
+    });
+    expect(error.mock.calls).toEqual([
+      [
+        { err: driverError, code: "INTERNAL_ERROR", durationMs: undefined },
+        "stored procedure failed",
+      ],
+    ]);
+  });
+
+  describe("an unsafe commit phase", () => {
+    const unsafe: UnitCommitReport = {
+      status: "unsafe",
+      outcomes: [
+        { ...A, outcome: "committed" },
+        { ...B, outcome: "refused" },
+      ],
+      error: unsafeProcedureError(driverError),
+    };
+
+    const watchDb = () => {
+      const error = spyOn(logger("db"), "error").mockImplementation(() => {});
+      restorers.push(() => error.mockRestore());
+      return error;
+    };
+
+    it("logs an unsafe commit phase once with each database's outcome, then throws", async () => {
+      const error = watchDb();
+
+      const failure = await commitStoredProcedures(unitOf([], unsafe), source).catch(
+        (thrown: unknown) => thrown,
+      );
+
+      expect(failure).toBe(unsafe.error);
+      expect(unsafe.error.unsafe).toBe(true);
+      expect(error.mock.calls).toEqual([
+        [
+          {
+            err: driverError,
+            databases: [
+              { name: "a", dbType: "pg", procedure: "app.first", outcome: "committed" },
+              { name: "b", dbType: "mysql", procedure: "app.second", outcome: "refused" },
+            ],
+            operation: source.operation,
+            role: "user",
+          },
+          "transaction outcome unknown",
+        ],
+      ]);
+    });
+
+    it("names neither an operation nor a role when it has no source", async () => {
+      const error = watchDb();
+
+      await commitStoredProcedures(unitOf([], unsafe)).catch(() => {});
+
+      expect(error).toHaveBeenCalledTimes(1);
+      expect(error.mock.calls[0]![0]).not.toHaveProperty("operation");
+      expect(error.mock.calls[0]![0]).not.toHaveProperty("role");
     });
   });
 });
@@ -492,7 +854,7 @@ describe("slow query log", () => {
       name: "sp_x",
       dottedName: "dbo.sp_x",
     } as unknown as ProcedureResolver;
-    await callStoredProcedure(sp, {}, source);
+    await callStoredProcedure(sp, {}, unit, source);
 
     expect(records).toHaveLength(1);
     expect(records[0].procedure).toBe("dbo.sp_x");
@@ -603,7 +965,7 @@ describe("tracing", () => {
       name: "sp_x",
       dottedName: "dbo.sp_x",
     } as unknown as ProcedureResolver;
-    await callStoredProcedure(sp, {}, source);
+    await callStoredProcedure(sp, {}, unit, source);
 
     const [span] = await sink.spans();
 
