@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { version } from "./package.json";
-import { isPortFree } from "./src/cli/init";
+import { isPortFree, USAGE } from "./src/cli/init";
 import { SPINNER } from "./src/cli/progress";
 
 let dir: string;
@@ -134,6 +134,15 @@ describe("cli without env", () => {
       /JWT_SECRET\s+.*\(required with auth or the console\)/,
     );
     expect(result.stdout.toString()).toMatch(/ADMIN_SECRET\s+.*\(required by the server\)/);
+  });
+
+  it("lists the same init flags in the help as init's own usage line", () => {
+    const lines = run(["--help"])
+      .stdout.toString()
+      .split("\n")
+      .map((line) => line.trim());
+
+    expect(lines).toContain(USAGE.replace("Usage: ", ""));
   });
 
   it("seeds an auth user without ADMIN_SECRET", async () => {
