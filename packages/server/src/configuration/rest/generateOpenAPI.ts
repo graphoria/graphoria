@@ -385,11 +385,15 @@ export const generateOpenAPI = ({
   // Build remote REST paths and schemas
   const remotePaths: Record<string, OpenAPIV3_1.PathItemObject> = {};
   const remoteSchemas: Record<string, OpenAPIV3_1.SchemaObject> = {};
+  const remoteComponents: Record<string, Record<string, unknown>> = {};
   const remoteTags: OpenAPIV3_1.TagObject[] = [];
 
   for (const rr of role.remoteRESTApis) {
     Object.assign(remotePaths, rr.openApiPaths);
     Object.assign(remoteSchemas, rr.openApiSchemas);
+    for (const [section, components] of Object.entries(rr.openApiComponents)) {
+      remoteComponents[section] = { ...remoteComponents[section], ...components };
+    }
     remoteTags.push({
       name: rr.prefix,
       description: `Remote REST API: ${rr.config.name}`,
@@ -429,6 +433,7 @@ export const generateOpenAPI = ({
     ],
     components: {
       schemas: { ...errors, ...remoteSchemas },
+      ...remoteComponents,
       securitySchemes: {
         "HTTP Bearer Token": {
           description: "HTTP authentication with bearer token",

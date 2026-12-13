@@ -19,6 +19,7 @@ const baseResolved: RemoteRESTResolved = {
   routes: [],
   openApiPaths: {},
   openApiSchemas: {},
+  openApiComponents: {},
 };
 
 const makeRoute = (method: string, originalPath: string): RemoteRESTRoute => ({

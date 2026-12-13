@@ -5,12 +5,18 @@ import { describe, expect, it } from "bun:test";
 import { buildSchema } from "graphql";
 import { z } from "zod";
 
+import type { OpenAPIV3_1 } from "openapi-types";
 import type { RemoteRESTResolved } from "../../remoteREST/types";
 import type { HandleGraphQLRequest } from "../gql/handleGraphQLRequestFactory";
 import type { Auth } from "../../types/configuration";
 import type { Env } from "../../types/env";
 
 import { fragmentFanOut } from "../../__test/fragmentFanOut";
+import {
+  danglingRefs,
+  openApiTypescript,
+  sharedComponentsSpec,
+} from "../../__test/openApiDocument";
 
 const { getSchema } = await import("../getSchemas");
 const { StoreMSSQL } = await import("../../__test/dataset/store");
@@ -21,6 +27,7 @@ const { createMockMSSQL, createMockMySQL, createMockPG, createMockSQLite } =
 const { DatabaseStructureZod } = await import("../../types/db");
 const { ConfigurationZod } = await import("../../types/zod/configuration");
 const { transformRemoteSchema } = await import("../../remoteSchemas/transform");
+const { transformRemoteREST } = await import("../../remoteREST/transform");
 
 const options = {
   prefix: "",
@@ -567,6 +574,7 @@ describe("generateOpenAPI", () => {
       routes: [],
       openApiPaths: { "/payments/charges": { get: { responses: {} } } },
       openApiSchemas: {},
+      openApiComponents: {},
     };
 
     const role = getSchema({
@@ -629,6 +637,39 @@ describe("generateOpenAPI", () => {
       },
       required: ["answer", "queries"],
     });
+  });
+});
+
+describe("references of the document", () => {
+  const documentOf = (
+    operations: Record<string, unknown>,
+    remoteREST: RemoteRESTResolved[] = [],
+  ): OpenAPIV3_1.Document => {
+    const role = getSchema({
+      tables: StoreMSSQL.tables,
+      storedProcedures: [],
+      queues: [],
+      operations: OperationsZod.parse(operations),
+      remoteSchemas: [],
+      remoteREST,
+    });
+    return generateOpenAPI({ role, options });
+  };
+
+  const expectSelfContained = async (document: OpenAPIV3_1.Document) => {
+    expect(danglingRefs(document)).toEqual([]);
+    const { types, errors, exitCode } = await openApiTypescript(document);
+    expect({ errors, exitCode }).toEqual({ errors: "", exitCode: 0 });
+    return types;
+  };
+
+  it("holds what a remote REST API shares between its paths", async () => {
+    const shop = transformRemoteREST(sharedComponentsSpec, { name: "shop" });
+    const document = documentOf({}, [shop]);
+
+    expect(document.components!.securitySchemes).toHaveProperty("Admin Secret");
+    const types = await expectSelfContained(document);
+    expect(types).toContain('limit?: components["parameters"]["shop_Limit"]');
   });
 });
 
