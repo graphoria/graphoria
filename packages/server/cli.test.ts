@@ -122,7 +122,7 @@ describe("cli without env", () => {
     expect(result.stdout.toString()).toContain("Usage: graphoria");
     // The extras' flags follow the init menu's order.
     expect(result.stdout.toString()).toContain(
-      "[--frontend] [--trpc] [--auth] [--rate-limit] [--rabbitmq] [--cron] [--virtual-columns] [--redis] [--data-tools] [--ai] [--mcp] [--metrics] [--tracing]",
+      "[--frontend] [--rest] [--trpc] [--auth] [--rate-limit] [--rabbitmq] [--cron] [--virtual-columns] [--redis] [--data-tools] [--ai] [--mcp] [--metrics] [--tracing]",
     );
     expect(result.stdout.toString()).toContain(
       "graphoria codegen [--config <path>] [--out <dir>] [--types <file>]",
@@ -420,6 +420,16 @@ describe("cli init", () => {
       ].sort(),
     );
     expect(result.stdout.toString()).toContain("bun run types");
+  });
+
+  it.each(["books", "helpdesk"])("calls REST from the %s app only with --rest", async (example) => {
+    const plain = await init(["--yes", "--example", example, "--no-install"]);
+    const rest = await init(["--yes", "--example", example, "--rest", "--no-install"]);
+    cwds.push(plain.cwd, rest.cwd);
+
+    expect([plain.result.exitCode, rest.result.exitCode]).toEqual([0, 0]);
+    expect(await readFile(join(plain.cwd, "web", "App.tsx"), "utf8")).not.toContain("/rest/");
+    expect(await readFile(join(rest.cwd, "web", "App.tsx"), "utf8")).toContain("/rest/");
   });
 
   it("wires the add-book operation and its queue event with --rabbitmq --frontend", async () => {
@@ -806,6 +816,7 @@ describe("cli init", () => {
       "--no-redis",
       "--no-data-tools",
       "--no-frontend",
+      "--no-rest",
       "--no-trpc",
       "--no-cron",
       "--no-rate-limit",
@@ -829,7 +840,7 @@ describe("cli init", () => {
         ["Database name", "shop\r"],
         ["Database password", "\r"],
         ["Database port on this host", "\r"],
-        ["Select extras", " \x1b[B\x1b[B \x1b[B\x1b[B\x1b[B\x1b[B\x1b[B \r"],
+        ["Select extras", " \x1b[B\x1b[B\x1b[B \x1b[B\x1b[B\x1b[B\x1b[B\x1b[B \r"],
       ],
     );
     cwds.push(cwd);
@@ -853,7 +864,7 @@ describe("cli init", () => {
       [
         [
           "Example",
-          "\r\x1b[B\rBad\rshop\rSecret12\r3307\r \x1b[B\x1b[B \x1b[B\x1b[B\x1b[B\x1b[B\x1b[B \r",
+          "\r\x1b[B\rBad\rshop\rSecret12\r3307\r \x1b[B\x1b[B\x1b[B \x1b[B\x1b[B\x1b[B\x1b[B\x1b[B \r",
         ],
       ],
     );
@@ -1276,7 +1287,7 @@ describe("cli init", () => {
     expect(result.exitCode).toBe(2);
     expect(result.stderr.toString()).toContain("Usage: graphoria init");
     expect(result.stderr.toString()).toContain(
-      "[--frontend] [--trpc] [--auth] [--rate-limit] [--rabbitmq] [--cron] [--virtual-columns] [--redis] [--data-tools] [--ai] [--mcp] [--metrics] [--tracing]",
+      "[--frontend] [--rest] [--trpc] [--auth] [--rate-limit] [--rabbitmq] [--cron] [--virtual-columns] [--redis] [--data-tools] [--ai] [--mcp] [--metrics] [--tracing]",
     );
     expect(await readdir(cwd)).toEqual([]);
   });

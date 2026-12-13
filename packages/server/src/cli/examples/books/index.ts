@@ -99,6 +99,7 @@ export const booksExample = {
   mcpBlurb,
   extras: {
     frontend: { hint: "app at localhost:3000", default: true },
+    rest: { hint: "the app writes over REST, not GraphQL" },
     trpc: { hint: "operations as typed procedures at /trpc" },
     auth: { hint: "two roles, reader and editor", default: true },
     rateLimit: { hint: "requests a minute per caller" },

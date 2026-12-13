@@ -822,12 +822,36 @@ if (import.meta.hot) {
 `;
 };
 
-// What an agent runs. Only --auth signs one in, and grants the operations.
-const agentActions = (values: ProjectValues) => `  const [assignee, setAssignee] = useState("");
-  const [author, setAuthor] = useState("");
-  const [body, setBody] = useState("");
+const RESOLVE_TICKET_MUTATION = `
+const ResolveTicketMutation = graphql(\`
+  mutation ResolveTicket($input: resolveTicketInput!) {
+    resolveTicket(input: $input) {
+      id
+    }
+  }
+\`);
+`;
 
-  const post = (path: string, payload: object) =>
+const agentMutations = ({ trpc }: ProjectValues) => `
+// The write operations answer an agent's token only.
+const AssignTicketMutation = graphql(\`
+  mutation AssignTicket($input: assignTicketInput!) {
+    assignTicket(input: $input) {
+      id
+    }
+  }
+\`);
+${trpc ? "" : RESOLVE_TICKET_MUTATION}
+const AddCommentMutation = graphql(\`
+  mutation AddComment($input: addCommentInput!) {
+    addComment(input: $input) {
+      id
+    }
+  }
+\`);
+`;
+
+const POST = `  const post = (path: string, payload: object) =>
     fetch(path, {
       method: "POST",
       headers: {
@@ -836,10 +860,22 @@ const agentActions = (values: ProjectValues) => `  const [assignee, setAssignee]
       },
       body: JSON.stringify(payload),
     });
+`;
 
+const agentMutationHooks = ({ trpc }: ProjectValues) =>
+  `  const [, executeAssign] = useMutation(AssignTicketMutation);
+${trpc ? "" : "  const [, executeResolve] = useMutation(ResolveTicketMutation);\n"}  const [, executeComment] = useMutation(AddCommentMutation);
+`;
+
+// What an agent runs. Only --auth signs one in, and grants the operations.
+const agentActions = (values: ProjectValues) => `  const [assignee, setAssignee] = useState("");
+  const [author, setAuthor] = useState("");
+  const [body, setBody] = useState("");
+
+${values.rest ? POST : agentMutationHooks(values)}
   const assign = async (id: number) => {
     // The list refreshes when the table subscription sees the new assignee.
-    await post("/rest/assign-ticket", { id, assignee });
+    ${values.rest ? 'await post("/rest/assign-ticket", { id, assignee });' : "await executeAssign({ input: { id, assignee } });"}
   };
 
 ${
@@ -854,13 +890,18 @@ ${
   };`
     : `  const resolve = async (id: number) => {
     // The list refreshes when the table subscription sees the new status.
-    await post("/rest/resolve-ticket", { id });
+    ${values.rest ? 'await post("/rest/resolve-ticket", { id });' : "await executeResolve({ input: { id } });"}
   };`
 }
 
   const comment = async (ticketId: number) => {
-    const response = await post("/rest/add-comment", { ticketId, author, body });
-    if (!response.ok) return;
+${
+  values.rest
+    ? `    const response = await post("/rest/add-comment", { ticketId, author, body });
+    if (!response.ok) return;`
+    : `    const response = await executeComment({ input: { ticketId, author, body } });
+    if (response.error) return;`
+}
     // The subscription watches tickets, not their comments.
     reexecute({ requestPolicy: "network-only" });
     setBody("");
@@ -904,9 +945,10 @@ const AGENT_PANEL = `      {role === "agent" && current && (
 const appTsx = (values: ProjectValues) => {
   const schema = seedSchema(values);
   const auth = values.auth;
+  const mutations = auth && !values.rest;
   return `import { useEffect, useState } from "react";
-${auth ? 'import type { SubmitEvent } from "react";\n' : ""}import { useQuery, useSubscription } from "urql";
-${auth ? 'import { getAccessToken, useAuth } from "@graphoria/react";\n' : ""}
+${auth ? 'import type { SubmitEvent } from "react";\n' : ""}import { ${mutations ? "useMutation, " : ""}useQuery, useSubscription } from "urql";
+${auth ? `import { ${values.rest ? "getAccessToken, " : ""}useAuth } from "@graphoria/react";\n` : ""}
 import { graphql } from "./graphql.ts";
 ${values.trpc && auth ? 'import { trpc } from "./trpc.ts";\n' : ""}${auth ? '\nexport type Role = "requester" | "agent";\n' : ""}
 const TicketsQuery = graphql(\`
@@ -939,9 +981,9 @@ const TicketEvents = graphql(\`
     }
   }
 \`);
-${
-  auth
-    ? `
+${mutations ? agentMutations(values) : ""}${
+    auth
+      ? `
 function SignIn() {
   const { login, error } = useAuth<Role>();
   const [username, setUsername] = useState("");
@@ -989,8 +1031,8 @@ function SignIn() {
   );
 }
 `
-    : ""
-}
+      : ""
+  }
 export function App() {
 ${
   auth

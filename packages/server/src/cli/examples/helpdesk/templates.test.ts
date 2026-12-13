@@ -23,6 +23,7 @@ const BASE: ProjectValues = {
   redis: false,
   dataTools: false,
   frontend: false,
+  rest: false,
   trpc: false,
   cron: false,
   rateLimit: false,
@@ -192,8 +193,8 @@ describe("helpdesk frontend", () => {
   });
 
   it("leaves ticket refreshes to the table subscription", () => {
-    for (const trpc of [false, true]) {
-      const app = renderProject({ ...BASE, frontend: true, auth: true, trpc }, VERSIONS)[
+    for (const calls of [{}, { rest: true }, { trpc: true }, { rest: true, trpc: true }]) {
+      const app = renderProject({ ...BASE, frontend: true, auth: true, ...calls }, VERSIONS)[
         "web/App.tsx"
       ]!;
       const action = (start: string, end: string) =>
@@ -225,8 +226,33 @@ describe("helpdesk frontend", () => {
     expect(app).toContain("return <Inbox />;");
   });
 
-  it("sends the agent resolve through tRPC with --trpc", () => {
-    const app = renderProject({ ...BASE, frontend: true, auth: true, trpc: true }, VERSIONS)[
+  it("runs the agent actions through the GraphQL mutations", () => {
+    const app = renderProject({ ...BASE, frontend: true, auth: true }, VERSIONS)["web/App.tsx"]!;
+    for (const call of [
+      "await executeAssign({ input: { id, assignee } });",
+      "await executeResolve({ input: { id } });",
+      "const response = await executeComment({ input: { ticketId, author, body } });\n    if (response.error) return;",
+    ]) {
+      expect(app).toContain(call);
+    }
+  });
+
+  it("posts the agent actions with --rest, sending the token", () => {
+    const app = renderProject({ ...BASE, frontend: true, auth: true, rest: true }, VERSIONS)[
+      "web/App.tsx"
+    ]!;
+    for (const call of [
+      'await post("/rest/assign-ticket", { id, assignee });',
+      'await post("/rest/resolve-ticket", { id });',
+      'const response = await post("/rest/add-comment", { ticketId, author, body });',
+      'Authorization: "Bearer " + getAccessToken(),',
+    ]) {
+      expect(app).toContain(call);
+    }
+  });
+
+  it.each([false, true])("resolves a ticket through tRPC, with --rest %p", (rest) => {
+    const app = renderProject({ ...BASE, frontend: true, auth: true, trpc: true, rest }, VERSIONS)[
       "web/App.tsx"
     ]!;
     expect(app).toContain('from "./trpc.ts"');

@@ -18,6 +18,7 @@ export type InitAnswers = {
   redis: boolean;
   dataTools: boolean;
   frontend: boolean;
+  rest: boolean;
   trpc: boolean;
   cron: boolean;
   rateLimit: boolean;

@@ -63,6 +63,12 @@ describe("parseInitArgs", () => {
     expect(parseInitArgs([])).not.toHaveProperty("frontend");
   });
 
+  it("answers the REST question with --rest or --no-rest", () => {
+    expect(parseInitArgs(["--rest"]).rest).toBe(true);
+    expect(parseInitArgs(["--no-rest"]).rest).toBe(false);
+    expect(parseInitArgs([])).not.toHaveProperty("rest");
+  });
+
   it("answers the tRPC question with --trpc or --no-trpc", () => {
     expect(parseInitArgs(["--trpc"]).trpc).toBe(true);
     expect(parseInitArgs(["--no-trpc"]).trpc).toBe(false);
