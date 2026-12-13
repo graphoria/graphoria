@@ -22,6 +22,15 @@ updates:
           - "@graphiql/*"
           - "monaco-editor"
           - "monaco-graphql"
+      # The typed REST client `init` writes. A test holds these to the versions in
+      # packages/server/src/cli/examples/core.ts, so a bump stays red until they are
+      # edited there too: kept out of the weekly group, which it would hold up.
+      rest-client:
+        patterns:
+          - "@tanstack/react-query"
+          - "openapi-fetch"
+          - "openapi-react-query"
+          - "openapi-typescript"
       minor-and-patch:
         update-types:
           - minor

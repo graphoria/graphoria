@@ -7,6 +7,12 @@ const SERVER_SOURCE = join(import.meta.dir, "../../index.ts");
 const TRPC_SOURCE = join(import.meta.dir, "../../trpc/index.ts");
 const REACT_SOURCE = join(import.meta.dir, "../../../../react/src/index.ts");
 
+export const REST_CLIENT_PACKAGES = [
+  "@tanstack/react-query",
+  "openapi-fetch",
+  "openapi-react-query",
+] as const;
+
 export type TypeCheckProject = {
   name: string;
   files: Record<string, string>;
@@ -17,14 +23,29 @@ export type TypeCheckProject = {
 export type TypeCheckOptions = {
   // Replaces web/graphql.ts: gql.tada is not installed in the workspace.
   graphql?: string;
+  // The declarations of packages the workspace does not install either, by package name.
+  standIns?: Record<string, string>;
   include?: (name: string) => boolean;
 };
 
 const isTypeScript = (name: string) => /\.(?:ts|tsx)$/.test(name);
 
+// Symlinks installed packages into <dir>/node_modules, as `from` resolves them.
+export const linkPackages = async (
+  dir: string,
+  names: readonly string[],
+  from = import.meta.dir,
+): Promise<void> => {
+  for (const name of names) {
+    const path = join(dir, "node_modules", name);
+    await mkdir(dirname(path), { recursive: true });
+    await symlink(dirname(Bun.resolveSync(`${name}/package.json`, from)), path);
+  }
+};
+
 export const typeCheckScaffolds = async (
   projects: readonly TypeCheckProject[],
-  { graphql, include = isTypeScript }: TypeCheckOptions = {},
+  { graphql, standIns = {}, include = isTypeScript }: TypeCheckOptions = {},
 ): Promise<{ output: string; errors: string[] }> => {
   const dir = await mkdtemp(join(tmpdir(), "graphoria-init-types-"));
   try {
@@ -48,12 +69,17 @@ export const typeCheckScaffolds = async (
       }
     }
 
-    // web/trpc.ts imports @trpc/client by name, as the scaffold installs it.
-    await mkdir(join(dir, "node_modules/@trpc"), { recursive: true });
-    await symlink(
-      dirname(Bun.resolveSync("@trpc/client/package.json", import.meta.dir)),
-      join(dir, "node_modules/@trpc/client"),
-    );
+    // web/ imports these by name, as the scaffold installs them.
+    await linkPackages(dir, [
+      "@trpc/client",
+      ...REST_CLIENT_PACKAGES,
+      "@types/react",
+      "@types/react-dom",
+    ]);
+    for (const [name, declarations] of Object.entries(standIns)) {
+      await mkdir(join(dir, "node_modules", name), { recursive: true });
+      await writeFile(join(dir, "node_modules", name, "index.d.ts"), declarations);
+    }
 
     await writeFile(
       join(dir, "tsconfig.json"),

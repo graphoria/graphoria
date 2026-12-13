@@ -211,18 +211,22 @@ describe("helpdesk frontend", () => {
       expect(action("const assign =", "const resolve =")).not.toContain("reexecute");
       expect(action("const resolve =", "const comment =")).not.toContain("reexecute");
       // Comments are not part of the ticket subscription's selection.
-      expect(action("const comment =", "const tickets =")).toContain(
-        'reexecute({ requestPolicy: "network-only" })',
-      );
+      const commented =
+        "rest" in calls
+          ? action("const addComment =", "const assign =")
+          : action("const comment =", "const tickets =");
+      expect(commented).toContain('reexecute({ requestPolicy: "network-only" })');
+      // That one and the one for the subscription's event.
+      expect(app.match(/reexecute\(\{/g)).toHaveLength(2);
     }
   });
 
   // No role signs in to run them, and the anonymous role is granted no operation.
   it.each([false, true])("leaves the agent actions out without auth, with --trpc %p", (trpc) => {
-    const app = renderProject({ ...BASE, frontend: true, auth: false, trpc }, VERSIONS)[
+    const app = renderProject({ ...BASE, frontend: true, auth: false, rest: true, trpc }, VERSIONS)[
       "web/App.tsx"
     ]!;
-    for (const marker of ["Agent actions", "/rest/", "trpc."]) expect(app).not.toContain(marker);
+    for (const marker of ["Agent actions", "$api", "trpc."]) expect(app).not.toContain(marker);
     expect(app).toContain("return <Inbox />;");
   });
 
@@ -237,18 +241,32 @@ describe("helpdesk frontend", () => {
     }
   });
 
-  it("posts the agent actions with --rest, sending the token", () => {
+  // A refused comment leaves the reply and the list alone.
+  it("runs the agent actions through the REST hooks with --rest", () => {
     const app = renderProject({ ...BASE, frontend: true, auth: true, rest: true }, VERSIONS)[
       "web/App.tsx"
     ]!;
-    for (const call of [
-      'await post("/rest/assign-ticket", { id, assignee });',
-      'await post("/rest/resolve-ticket", { id });',
-      'const response = await post("/rest/add-comment", { ticketId, author, body });',
-      'Authorization: "Bearer " + getAccessToken(),',
-    ]) {
-      expect(app).toContain(call);
-    }
+    expect(app).toContain(`
+  const assignTicket = $api.useMutation("post", "/assign-ticket");
+  const resolveTicket = $api.useMutation("post", "/resolve-ticket");
+  // onSuccess belongs here: callbacks passed to mutate() run only for the latest call.
+  const addComment = $api.useMutation("post", "/add-comment", {
+    onSuccess: () => {
+      // The subscription watches tickets, not their comments.
+      reexecute({ requestPolicy: "network-only" });
+      setBody("");
+    },
+  });
+
+  const assign = (id: number): void => assignTicket.mutate({ body: { id, assignee } });
+
+  const resolve = (id: number): void => resolveTicket.mutate({ body: { id } });
+
+  const comment = (ticketId: number): void =>
+    addComment.mutate({ body: { ticketId, author, body } });
+`);
+    expect(app.match(/set(Assignee|Author|Body)\(""\)/g)).toEqual(['setBody("")']);
+    for (const gone of ["fetch(", "getAccessToken"]) expect(app).not.toContain(gone);
   });
 
   it.each([false, true])("resolves a ticket through tRPC, with --rest %p", (rest) => {

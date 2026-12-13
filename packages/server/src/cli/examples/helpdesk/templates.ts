@@ -12,15 +12,21 @@ import {
   INDEX_FRONTEND,
   MYSQL_CONNECTION_OPTIONS,
   PROMETHEUS_YML,
+  REST_HOOKS_IMPORT,
+  REST_PROVIDER_IMPORT,
+  REST_QUERY_CLIENT_IMPORT,
   SERVER_CONNECTION,
   STYLES,
   TSCONFIG,
+  apiTs,
+  appElement,
   dockerCompose,
   dockerfile,
   dockerignore,
   dotEnv,
   gitignore,
   grafanaDatasources,
+  hasRestClient,
   indexHtml,
   packageJson,
   seedSchema,
@@ -756,13 +762,14 @@ const SUBSCRIPTION_EXCHANGE = `    subscriptionExchange({
 
 const frontendTsx = (values: ProjectValues) => {
   const auth = values.auth;
+  const restClient = hasRestClient(values);
   return `import { StrictMode${auth ? ", useMemo" : ""} } from "react";
 ${auth ? 'import type { ReactNode } from "react";\n' : ""}import { createRoot } from "react-dom/client";
 import { Client, Provider, cacheExchange, fetchExchange } from "urql";
 import { subscriptionExchange } from "@urql/core";
 import { createClient as createWSClient } from "graphql-ws";
-${auth ? AUTH_IMPORTS : ""}
-import { App${auth ? ", type Role" : ""} } from "./App.tsx";
+${restClient ? REST_PROVIDER_IMPORT : ""}${auth ? AUTH_IMPORTS : ""}
+${restClient ? REST_QUERY_CLIENT_IMPORT : ""}import { App${auth ? ", type Role" : ""} } from "./App.tsx";
 ${auth ? AUTH_WS_CLIENT : PLAIN_WS_CLIENT}
 const createClient = () =>
   new Client({
@@ -796,8 +803,7 @@ const app = (
   <StrictMode>
     <AuthProvider<Role>>
       <GraphQLProvider>
-        <App />
-      </GraphQLProvider>
+${appElement(values, "        ")}      </GraphQLProvider>
     </AuthProvider>
   </StrictMode>
 );
@@ -851,20 +857,67 @@ const AddCommentMutation = graphql(\`
 \`);
 `;
 
-const POST = `  const post = (path: string, payload: object) =>
-    fetch(path, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: "Bearer " + getAccessToken(),
-      },
-      body: JSON.stringify(payload),
-    });
-`;
-
 const agentMutationHooks = ({ trpc }: ProjectValues) =>
   `  const [, executeAssign] = useMutation(AssignTicketMutation);
 ${trpc ? "" : "  const [, executeResolve] = useMutation(ResolveTicketMutation);\n"}  const [, executeComment] = useMutation(AddCommentMutation);
+`;
+
+const RESOLVE_TRPC = `  const resolve = async (id: number) => {
+    // The list refreshes when the table subscription sees the new status.
+    try {
+      await trpc.resolveTicket.mutate({ id });
+    } catch {
+      return;
+    }
+  };
+`;
+
+const RESOLVE_GRAPHQL = `  const resolve = async (id: number) => {
+    // The list refreshes when the table subscription sees the new status.
+    await executeResolve({ input: { id } });
+  };
+`;
+
+const agentActionsGraphQL = (values: ProjectValues) => `${agentMutationHooks(values)}
+  const assign = async (id: number) => {
+    // The list refreshes when the table subscription sees the new assignee.
+    await executeAssign({ input: { id, assignee } });
+  };
+
+${values.trpc ? RESOLVE_TRPC : RESOLVE_GRAPHQL}
+  const comment = async (ticketId: number) => {
+    const response = await executeComment({ input: { ticketId, author, body } });
+    if (response.error) return;
+    // The subscription watches tickets, not their comments.
+    reexecute({ requestPolicy: "network-only" });
+    setBody("");
+  };
+`;
+
+const RESOLVE_REST_HOOK = `  const resolveTicket = $api.useMutation("post", "/resolve-ticket");
+`;
+
+const RESOLVE_REST = `  const resolve = (id: number): void => resolveTicket.mutate({ body: { id } });
+`;
+
+const agentActionsRest = ({
+  trpc,
+}: ProjectValues) => `  // The list refreshes when the table subscription sees the change.
+  const assignTicket = $api.useMutation("post", "/assign-ticket");
+${trpc ? "" : RESOLVE_REST_HOOK}  // onSuccess belongs here: callbacks passed to mutate() run only for the latest call.
+  const addComment = $api.useMutation("post", "/add-comment", {
+    onSuccess: () => {
+      // The subscription watches tickets, not their comments.
+      reexecute({ requestPolicy: "network-only" });
+      setBody("");
+    },
+  });
+
+  const assign = (id: number): void => assignTicket.mutate({ body: { id, assignee } });
+
+${trpc ? RESOLVE_TRPC : RESOLVE_REST}
+  const comment = (ticketId: number): void =>
+    addComment.mutate({ body: { ticketId, author, body } });
 `;
 
 // What an agent runs. Only --auth signs one in, and grants the operations.
@@ -872,41 +925,7 @@ const agentActions = (values: ProjectValues) => `  const [assignee, setAssignee]
   const [author, setAuthor] = useState("");
   const [body, setBody] = useState("");
 
-${values.rest ? POST : agentMutationHooks(values)}
-  const assign = async (id: number) => {
-    // The list refreshes when the table subscription sees the new assignee.
-    ${values.rest ? 'await post("/rest/assign-ticket", { id, assignee });' : "await executeAssign({ input: { id, assignee } });"}
-  };
-
-${
-  values.trpc
-    ? `  const resolve = async (id: number) => {
-    // The list refreshes when the table subscription sees the new status.
-    try {
-      await trpc.resolveTicket.mutate({ id });
-    } catch {
-      return;
-    }
-  };`
-    : `  const resolve = async (id: number) => {
-    // The list refreshes when the table subscription sees the new status.
-    ${values.rest ? 'await post("/rest/resolve-ticket", { id });' : "await executeResolve({ input: { id } });"}
-  };`
-}
-
-  const comment = async (ticketId: number) => {
-${
-  values.rest
-    ? `    const response = await post("/rest/add-comment", { ticketId, author, body });
-    if (!response.ok) return;`
-    : `    const response = await executeComment({ input: { ticketId, author, body } });
-    if (response.error) return;`
-}
-    // The subscription watches tickets, not their comments.
-    reexecute({ requestPolicy: "network-only" });
-    setBody("");
-  };
-`;
+${hasRestClient(values) ? agentActionsRest(values) : agentActionsGraphQL(values)}`;
 
 const AGENT_PANEL = `      {role === "agent" && current && (
         <section className="mt-8 space-y-2 rounded border border-gray-200 p-4">
@@ -945,11 +964,12 @@ const AGENT_PANEL = `      {role === "agent" && current && (
 const appTsx = (values: ProjectValues) => {
   const schema = seedSchema(values);
   const auth = values.auth;
-  const mutations = auth && !values.rest;
+  const restClient = hasRestClient(values);
+  const mutations = auth && !restClient;
   return `import { useEffect, useState } from "react";
 ${auth ? 'import type { SubmitEvent } from "react";\n' : ""}import { ${mutations ? "useMutation, " : ""}useQuery, useSubscription } from "urql";
-${auth ? `import { ${values.rest ? "getAccessToken, " : ""}useAuth } from "@graphoria/react";\n` : ""}
-import { graphql } from "./graphql.ts";
+${auth ? 'import { useAuth } from "@graphoria/react";\n' : ""}
+${restClient ? REST_HOOKS_IMPORT : ""}import { graphql } from "./graphql.ts";
 ${values.trpc && auth ? 'import { trpc } from "./trpc.ts";\n' : ""}${auth ? '\nexport type Role = "requester" | "agent";\n' : ""}
 const TicketsQuery = graphql(\`
   query Tickets {
@@ -1126,9 +1146,7 @@ export const renderProject = (
     versions,
     values.frontend ? FRONTEND_SUBSCRIPTION_DEPENDENCIES : {},
   ),
-  "tsconfig.json": values.frontend
-    ? tsconfigFrontend(values.auth ? "agent" : "anonymous")
-    : TSCONFIG,
+  "tsconfig.json": values.frontend ? tsconfigFrontend(values) : TSCONFIG,
   "graphoria.ts": graphoriaConfig(values),
   "repository.ts": repository(values),
   "index.ts": values.frontend ? INDEX_FRONTEND : INDEX,
@@ -1148,5 +1166,6 @@ export const renderProject = (
     "grafana/datasources.yml": grafanaDatasources(values),
   }),
   ...(values.frontend && frontendFiles(values)),
+  ...(hasRestClient(values) && { "web/api.ts": apiTs(values) }),
   ...(values.frontend && values.auth && values.trpc && { "web/trpc.ts": TRPC_TS }),
 });
