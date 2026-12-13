@@ -72,7 +72,7 @@ bun test             # Run the full Bun test suite
 bun run prepublishOnly  # Type-check, build, and test (the publish gate)
 ```
 
-`bun test` runs every `*.test.ts` file using Bun's built-in runner. Unit tests live alongside their source files; shared fixtures live under `packages/server/src/__test/fixtures/`.
+`bun test` runs every `*.test.ts` file using Bun's built-in runner. Run `bun run build` once before it: some tests serve the playgrounds, which the build writes and git ignores. Unit tests live alongside their source files; shared fixtures live under `packages/server/src/__test/fixtures/`.
 
 ## Docker
 
