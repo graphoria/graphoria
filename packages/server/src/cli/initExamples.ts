@@ -24,6 +24,7 @@ export type Extra =
   | "redis"
   | "dataTools"
   | "frontend"
+  | "rest"
   | "trpc"
   | "cron"
   | "rateLimit"
@@ -39,6 +40,7 @@ export const EXTRA_FLAGS: Record<Extra, string> = {
   redis: "redis",
   dataTools: "data-tools",
   frontend: "frontend",
+  rest: "rest",
   trpc: "trpc",
   cron: "cron",
   rateLimit: "rate-limit",

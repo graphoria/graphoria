@@ -89,6 +89,7 @@ export const helpdeskExample = {
   mcpBlurb,
   extras: {
     frontend: { hint: "app at localhost:3000", default: true },
+    rest: { hint: "the app writes over REST, not GraphQL" },
     trpc: { hint: "operations as typed procedures at /trpc" },
     auth: { hint: "requester and agent roles", default: true },
     rateLimit: { hint: "requests a minute per caller" },

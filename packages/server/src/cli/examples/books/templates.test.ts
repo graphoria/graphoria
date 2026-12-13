@@ -45,6 +45,7 @@ const values = (database: DatabaseType): ProjectValues => ({
   redis: false,
   dataTools: false,
   frontend: false,
+  rest: false,
   trpc: false,
   cron: false,
   rateLimit: false,
@@ -1839,29 +1840,33 @@ describe("renderProject with the frontend", () => {
     },
   );
 
-  it("adds the book form to every frontend, refreshing on the queue event or after the POST", () => {
-    const queued = renderProject({ ...values("pg"), frontend: true, rabbitmq: true }, versions)[
-      "web/App.tsx"
-    ]!;
-    const plain = renderWeb("pg")["web/App.tsx"]!;
+  it.each([
+    { rest: false, call: "executeAdd({\n      input: { title, publishedYear: Number(year)," },
+    { rest: true, call: 'fetch("/rest/add-book"' },
+  ])(
+    "adds the book form, refreshing on the queue event or after the write, with --rest $rest",
+    ({ rest, call }) => {
+      const queued = renderWith({ frontend: true, rabbitmq: true, rest })["web/App.tsx"]!;
+      const plain = renderWith({ frontend: true, rest })["web/App.tsx"]!;
 
-    for (const app of [queued, plain]) {
-      expect(app).toContain('fetch("/rest/add-book"');
-      expect(app).toContain("Add book");
-    }
-    for (const marker of [
-      "const BookAddedSubscription = graphql(",
-      "events_onBookAdded {",
-      "const [subscription] = useSubscription({ query: BookAddedSubscription })",
-      'if (subscription.data) reexecute({ requestPolicy: "network-only" });',
-    ]) {
-      expect(queued).toContain(marker);
-    }
-    expect(plain).toContain('reexecute({ requestPolicy: "network-only" });');
-    for (const marker of ["useSubscription", "events_onBookAdded"]) {
-      expect(plain).not.toContain(marker);
-    }
-  });
+      for (const app of [queued, plain]) {
+        expect(app).toContain(call);
+        expect(app).toContain("Add book");
+      }
+      for (const marker of [
+        "const BookAddedSubscription = graphql(",
+        "events_onBookAdded {",
+        "const [subscription] = useSubscription({ query: BookAddedSubscription })",
+        'if (subscription.data) reexecute({ requestPolicy: "network-only" });',
+      ]) {
+        expect(queued).toContain(marker);
+      }
+      expect(plain).toContain('reexecute({ requestPolicy: "network-only" });');
+      for (const marker of ["useSubscription", "events_onBookAdded"]) {
+        expect(plain).not.toContain(marker);
+      }
+    },
+  );
 
   it.each(ENGINES)("queries the %s seed in the queue frontend too", (database) => {
     const app = renderProject({ ...values(database), frontend: true, rabbitmq: true }, versions)[
@@ -2179,15 +2184,41 @@ describe("renderProject with --auth --frontend", () => {
     expect(app).toContain('{error && <p className="text-red-600">{error}</p>}');
   });
 
-  it("shows the add-book form and Publish to an editor only, sending the token", () => {
+  it.each([false, true])(
+    "shows the add-book form and Publish to an editor only, with --rest %p",
+    (rest) => {
+      const app = renderAuthWeb("pg", { rest })["web/App.tsx"]!;
+
+      expect(app).toMatch(
+        /\{role === "editor" && \(\s*<form className="mb-8 space-y-2" onSubmit=\{addBook\}>/,
+      );
+      expect(app).toMatch(
+        /\{role === "editor" && \(\s*<button[\s\S]*?onClick=\{\(\) => void publish\(book\.id\)\}[\s\S]*?Publish/,
+      );
+    },
+  );
+
+  // The GraphQL client sends the token itself (web/frontend.tsx).
+  it("adds and publishes through the GraphQL mutations", () => {
     const app = renderAuthWeb("pg")["web/App.tsx"]!;
 
-    expect(app).toMatch(
-      /\{role === "editor" && \(\s*<form className="mb-8 space-y-2" onSubmit=\{addBook\}>/,
+    expect(app).toContain(
+      "    const response = await executeAdd({\n" +
+        "      input: { title, publishedYear: Number(year), authorId: Number(authorId) },\n" +
+        "    });\n" +
+        "    if (response.error) return;\n",
     );
-    expect(app).toMatch(
-      /\{role === "editor" && \(\s*<button[\s\S]*?onClick=\{\(\) => void publish\(book\.id\)\}[\s\S]*?Publish/,
+    expect(app).toContain(
+      "  const publish = async (id: number) => {\n" +
+        "    const response = await executePublish({ input: { id } });\n" +
+        '    if (!response.error) reexecute({ requestPolicy: "network-only" });\n' +
+        "  };\n",
     );
+  });
+
+  it("adds and publishes over REST with --rest, sending the token", () => {
+    const app = renderAuthWeb("pg", { rest: true })["web/App.tsx"]!;
+
     expect(app).toContain('post("/rest/add-book", {');
     expect(app).toContain('post("/rest/publish-book", { id });');
     expect(app).toContain("Authorization: `Bearer ${getAccessToken()}`,");
@@ -2278,8 +2309,8 @@ describe("renderProject with --auth --frontend --trpc", () => {
     }
   });
 
-  it("publishes a draft through tRPC, and still adds a book over REST", () => {
-    const app = renderTrpcWeb()["web/App.tsx"]!;
+  it.each([false, true])("publishes a draft through tRPC, with --rest %p", (rest) => {
+    const app = renderTrpcWeb({ rest })["web/App.tsx"]!;
 
     expect(app).toContain(
       'import { graphql } from "./graphql.ts";\nimport { trpc } from "./trpc.ts";',
@@ -2294,8 +2325,6 @@ describe("renderProject with --auth --frontend --trpc", () => {
         '    reexecute({ requestPolicy: "network-only" });\n' +
         "  };\n",
     );
-    expect(app).not.toContain("/rest/publish-book");
-    expect(app).toContain('post("/rest/add-book", {');
   });
 
   it("imports no tRPC client without --trpc", () => {

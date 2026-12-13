@@ -18,6 +18,7 @@ export type InitArgs = {
   redis?: boolean;
   dataTools?: boolean;
   frontend?: boolean;
+  rest?: boolean;
   trpc?: boolean;
   cron?: boolean;
   rateLimit?: boolean;
@@ -63,6 +64,7 @@ export const parseInitArgs = (argv: string[]): InitArgs => {
       redis: { type: "boolean" },
       "data-tools": { type: "boolean" },
       frontend: { type: "boolean" },
+      rest: { type: "boolean" },
       trpc: { type: "boolean" },
       cron: { type: "boolean" },
       "rate-limit": { type: "boolean" },
@@ -107,6 +109,7 @@ export const parseInitArgs = (argv: string[]): InitArgs => {
     ...(values.redis !== undefined && { redis: values.redis }),
     ...(values["data-tools"] !== undefined && { dataTools: values["data-tools"] }),
     ...(values.frontend !== undefined && { frontend: values.frontend }),
+    ...(values.rest !== undefined && { rest: values.rest }),
     ...(values.trpc !== undefined && { trpc: values.trpc }),
     ...(values.cron !== undefined && { cron: values.cron }),
     ...(values["rate-limit"] !== undefined && { rateLimit: values["rate-limit"] }),

@@ -280,13 +280,13 @@ const addBookComment = ({ auth, frontend, rabbitmq }: ProjectValues) => {
 `;
   }
   if (frontend && rabbitmq) {
-    return `    // The frontend posts a new book here. The handler stores it through the
+    return `    // The frontend adds a new book here. The handler stores it through the
     // repository (repository.ts), publishes events_bookAdded, the queued event the
     // frontend's subscription watches, and answers the stored row.
 `;
   }
   if (frontend) {
-    return `    // The frontend posts a new book here. The handler stores it through the
+    return `    // The frontend adds a new book here. The handler stores it through the
     // repository (repository.ts) and answers the stored row.
 `;
   }
@@ -846,12 +846,43 @@ const BOOK_ADDED_REFRESH = `  const [subscription] = useSubscription({ query: Bo
   }, [subscription.data, reexecute]);
 `;
 
+const urqlHooks = ({ rest, rabbitmq }: ProjectValues) =>
+  [...(rest ? [] : ["useMutation"]), "useQuery", ...(rabbitmq ? ["useSubscription"] : [])].join(
+    ", ",
+  );
+
+const ADD_BOOK_MUTATION = `const AddBookMutation = graphql(\`
+  mutation AddBook($input: addBookInput!) {
+    addBook(input: $input) {
+      id
+    }
+  }
+\`);
+`;
+
+const ADD_BOOK_HOOK = `  const [, executeAdd] = useMutation(AddBookMutation);
+`;
+
+const ADD_BOOK_GRAPHQL = `    const response = await executeAdd({
+      input: { title, publishedYear: Number(year), authorId: Number(authorId) },
+    });
+    if (response.error) return;
+`;
+
+const ADD_BOOK_FETCH = `    const response = await fetch("/rest/add-book", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title, publishedYear: Number(year), authorId: Number(authorId) }),
+    });
+    if (!response.ok) return;
+`;
+
 const appTsx = (values: ProjectValues) => {
   const schema = seedSchema(values);
 
   return `import { ${values.rabbitmq ? "useEffect, " : ""}useState } from "react";
 import type { SubmitEvent } from "react";
-import { useQuery${values.rabbitmq ? ", useSubscription" : ""} } from "urql";
+import { ${urqlHooks(values)} } from "urql";
 
 import { graphql } from "./graphql.ts";
 
@@ -868,27 +899,21 @@ const AuthorsQuery = graphql(\`
     }
   }
 \`);
-${values.rabbitmq ? BOOK_ADDED_SUBSCRIPTION : ""}
+${values.rabbitmq ? BOOK_ADDED_SUBSCRIPTION : ""}${values.rest ? "" : `\n${ADD_BOOK_MUTATION}`}
 export function App() {
   const [{ data, fetching, error }, reexecute] = useQuery({ query: AuthorsQuery });
-${values.rabbitmq ? BOOK_ADDED_REFRESH : ""}
+${values.rest ? "" : ADD_BOOK_HOOK}${values.rabbitmq ? BOOK_ADDED_REFRESH : ""}
   const [title, setTitle] = useState("");
   const [year, setYear] = useState("");
   const [authorId, setAuthorId] = useState("");
 
   const submit = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const response = await fetch("/rest/add-book", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ title, publishedYear: Number(year), authorId: Number(authorId) }),
-    });
-    if (!response.ok) return;
-${
-  values.rabbitmq
-    ? "    // The list refreshes when the queued book-added event arrives.\n"
-    : '    // No queued event announces the book, so fetch the list again.\n    reexecute({ requestPolicy: "network-only" });\n'
-}    setTitle("");
+${values.rest ? ADD_BOOK_FETCH : ADD_BOOK_GRAPHQL}${
+    values.rabbitmq
+      ? "    // The list refreshes when the queued book-added event arrives.\n"
+      : '    // No queued event announces the book, so fetch the list again.\n    reexecute({ requestPolicy: "network-only" });\n'
+  }    setTitle("");
     setYear("");
   };
 
@@ -1005,6 +1030,45 @@ const BOOK_REFRESH_AUTH = `  const [subscriptionAdded] = useSubscription({
   }, [subscriptionPublished.data, reexecute]);
 `;
 
+// The GraphQL client sends the token itself; a REST call has to.
+const POST = `const post = (path: string, body: object) =>
+  fetch(path, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: \`Bearer \${getAccessToken()}\`,
+    },
+    body: JSON.stringify(body),
+  });
+`;
+
+const PUBLISH_BOOK_MUTATION = `
+const PublishBookMutation = graphql(\`
+  mutation PublishBook($input: publishBookInput!) {
+    publishBook(input: $input) {
+      id
+    }
+  }
+\`);
+`;
+
+const PUBLISH_BOOK_HOOK = `  const [, executePublish] = useMutation(PublishBookMutation);
+`;
+
+const ADD_BOOK_POST = `    const response = await post("/rest/add-book", {
+      title,
+      publishedYear: Number(year),
+      authorId: Number(authorId),
+    });
+    if (!response.ok) return;
+`;
+
+const PUBLISH_GRAPHQL = `  const publish = async (id: number) => {
+    const response = await executePublish({ input: { id } });
+    if (!response.error) reexecute({ requestPolicy: "network-only" });
+  };
+`;
+
 const PUBLISH_REST = `  const publish = async (id: number) => {
     const response = await post("/rest/publish-book", { id });
     if (response.ok) reexecute({ requestPolicy: "network-only" });
@@ -1023,11 +1087,12 @@ const PUBLISH_TRPC = `  const publish = async (id: number) => {
 
 const appTsxAuth = (values: ProjectValues) => {
   const schema = seedSchema(values);
+  const publishOverGraphQL = !values.trpc && !values.rest;
 
   return `import { ${values.rabbitmq ? "useEffect, " : ""}useState } from "react";
 import type { SubmitEvent } from "react";
-import { useQuery${values.rabbitmq ? ", useSubscription" : ""} } from "urql";
-import { getAccessToken, useAuth } from "@graphoria/react";
+import { ${urqlHooks(values)} } from "urql";
+import { ${values.rest ? "getAccessToken, " : ""}useAuth } from "@graphoria/react";
 
 import { graphql } from "./graphql.ts";
 ${values.trpc ? 'import { trpc } from "./trpc.ts";\n' : ""}
@@ -1060,16 +1125,7 @@ const CatalogQuery = graphql(\`
 \`);
 ${values.rabbitmq ? BOOK_SUBSCRIPTIONS_AUTH : ""}
 // The write operations answer an editor's token only.
-const post = (path: string, body: object) =>
-  fetch(path, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: \`Bearer \${getAccessToken()}\`,
-    },
-    body: JSON.stringify(body),
-  });
-
+${values.rest ? POST : ADD_BOOK_MUTATION}${publishOverGraphQL ? PUBLISH_BOOK_MUTATION : ""}
 export function App() {
   const { user } = useAuth<Role>();
   return user ? <Catalog role={user.role} /> : <SignIn />;
@@ -1132,28 +1188,22 @@ function SignIn() {
 function Catalog({ role }: { role: Role }) {
   const { logout } = useAuth<Role>();
   const [{ data, fetching, error }, reexecute] = useQuery({ query: CatalogQuery });
-${values.rabbitmq ? BOOK_REFRESH_AUTH : ""}
+${values.rest ? "" : ADD_BOOK_HOOK}${publishOverGraphQL ? PUBLISH_BOOK_HOOK : ""}${values.rabbitmq ? BOOK_REFRESH_AUTH : ""}
   const [title, setTitle] = useState("");
   const [year, setYear] = useState("");
   const [authorId, setAuthorId] = useState("");
 
   const addBook = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const response = await post("/rest/add-book", {
-      title,
-      publishedYear: Number(year),
-      authorId: Number(authorId),
-    });
-    if (!response.ok) return;
-${
-  values.rabbitmq
-    ? "    // The list refreshes when the queued book-added event arrives.\n"
-    : '    // No queued event announces the book, so fetch the list again.\n    reexecute({ requestPolicy: "network-only" });\n'
-}    setTitle("");
+${values.rest ? ADD_BOOK_POST : ADD_BOOK_GRAPHQL}${
+    values.rabbitmq
+      ? "    // The list refreshes when the queued book-added event arrives.\n"
+      : '    // No queued event announces the book, so fetch the list again.\n    reexecute({ requestPolicy: "network-only" });\n'
+  }    setTitle("");
     setYear("");
   };
 
-${values.trpc ? PUBLISH_TRPC : PUBLISH_REST}
+${values.trpc ? PUBLISH_TRPC : values.rest ? PUBLISH_REST : PUBLISH_GRAPHQL}
   return (
     <main className="mx-auto max-w-2xl p-8 font-sans">
       <div className="mb-6 flex items-center justify-between">

@@ -93,6 +93,7 @@ describe("collectAnswers", () => {
     expect(answers.redis).toBe(false);
     expect(answers.dataTools).toBe(false);
     expect(answers.frontend).toBe(true);
+    expect(answers.rest).toBe(false);
     expect(answers.trpc).toBe(false);
     expect(answers.cron).toBe(false);
     expect(answers.rateLimit).toBe(false);
@@ -116,7 +117,7 @@ describe("collectAnswers", () => {
   it("takes the engine from the menu and the rest from the answers", async () => {
     const io = prompter([" shop ", "S3cret.pass", "13306"], {
       select: [0, 1],
-      multiSelect: [[2, 4]],
+      multiSelect: [[3, 5]],
     });
 
     expect(await collectAnswers(ARGS, io.io)).toEqual({
@@ -133,6 +134,7 @@ describe("collectAnswers", () => {
       redis: false,
       dataTools: false,
       frontend: false,
+      rest: false,
       trpc: false,
       cron: false,
       rateLimit: false,
@@ -308,7 +310,7 @@ describe("collectAnswers", () => {
   });
 
   it("adds the extras ticked in the list", async () => {
-    const io = prompter([], { multiSelect: [[0, 1, 2, 3, 4, 5, 6, 10, 11, 12]] });
+    const io = prompter([], { multiSelect: [[0, 1, 2, 3, 4, 5, 6, 7, 11, 12, 13]] });
     const answers = await collectAnswers(ARGS, io.io);
 
     expect(answers).toMatchObject({
@@ -317,6 +319,7 @@ describe("collectAnswers", () => {
       mcp: true,
       auth: true,
       frontend: true,
+      rest: true,
       trpc: true,
       cron: true,
       rateLimit: true,
@@ -338,6 +341,7 @@ describe("collectAnswers", () => {
       redis: false,
       dataTools: false,
       frontend: false,
+      rest: false,
       trpc: false,
       cron: false,
       rateLimit: false,
@@ -354,6 +358,7 @@ describe("collectAnswers", () => {
 
     expect(io.multiOptions[0]).toEqual([
       "React frontend",
+      "REST calls",
       "tRPC",
       "Login",
       "Rate limits",
@@ -368,6 +373,7 @@ describe("collectAnswers", () => {
       "Tracing",
     ]);
     expect(io.multiGroups[0]).toEqual([
+      "App",
       "App",
       "App",
       "Access",
@@ -396,6 +402,7 @@ describe("collectAnswers", () => {
         redis: false,
         dataTools: false,
         frontend: false,
+        rest: false,
         trpc: false,
         cron: false,
         rateLimit: false,
@@ -467,6 +474,17 @@ describe("collectAnswers", () => {
     expect(answers.frontend).toBe(frontend);
     expect(io.multiOptions[0]).not.toContain("React frontend");
   });
+
+  it.each(EXAMPLE_IDS.flatMap((example) => [true, false].map((rest) => ({ example, rest }))))(
+    "skips the REST extra of $example when --rest is $rest",
+    async ({ example, rest }) => {
+      const io = prompter();
+      const answers = await collectAnswers({ ...ARGS, example, rest }, io.io);
+
+      expect(answers.rest).toBe(rest);
+      expect(io.multiOptions[0]).not.toContain("REST calls");
+    },
+  );
 
   it.each([true, false])("skips the tRPC extra when --trpc is %p", async (trpc) => {
     const io = prompter();
@@ -540,6 +558,7 @@ describe("collectAnswers", () => {
       redis: false,
       dataTools: false,
       frontend: true,
+      rest: false,
       trpc: false,
       cron: false,
       rateLimit: false,
@@ -729,6 +748,7 @@ describe("portNotes", () => {
     redis: true,
     dataTools: true,
     frontend: false,
+    rest: false,
     trpc: false,
     cron: false,
     rateLimit: false,
@@ -820,6 +840,7 @@ const ANSWERS: InitAnswers = {
   redis: false,
   dataTools: false,
   frontend: false,
+  rest: false,
   trpc: false,
   cron: false,
   rateLimit: false,
@@ -842,6 +863,7 @@ describe("recreateCommand", () => {
           redis: true,
           dataTools: true,
           frontend: true,
+          rest: true,
           trpc: true,
           cron: true,
           rateLimit: true,
@@ -852,7 +874,7 @@ describe("recreateCommand", () => {
         true,
       ),
     ).toBe(
-      "bunx graphoria init --yes --example books --database pg --db-name app --db-port 5432 --frontend --trpc --auth --rate-limit --rabbitmq --cron --virtual-columns --redis --data-tools --ai --mcp --metrics --tracing",
+      "bunx graphoria init --yes --example books --database pg --db-name app --db-port 5432 --frontend --rest --trpc --auth --rate-limit --rabbitmq --cron --virtual-columns --redis --data-tools --ai --mcp --metrics --tracing",
     );
   });
 

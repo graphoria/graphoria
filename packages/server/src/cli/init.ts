@@ -46,6 +46,7 @@ const DATABASE_LABELS: Record<DatabaseType, string> = {
 
 const EXTRA_CHOICES: readonly { value: Extra; label: string; group: string }[] = [
   { value: "frontend", label: "React frontend", group: "App" },
+  { value: "rest", label: "REST calls", group: "App" },
   { value: "trpc", label: "tRPC", group: "App" },
   { value: "auth", label: "Login", group: "Access" },
   { value: "rateLimit", label: "Rate limits", group: "Access" },
@@ -224,6 +225,7 @@ export const collectAnswers = async (
     redis: args.redis ?? chosen.has("redis"),
     dataTools: args.dataTools ?? chosen.has("dataTools"),
     frontend: args.frontend ?? chosen.has("frontend"),
+    rest: args.rest ?? chosen.has("rest"),
     trpc: args.trpc ?? chosen.has("trpc"),
     cron: args.cron ?? chosen.has("cron"),
     rateLimit: args.rateLimit ?? chosen.has("rateLimit"),
@@ -348,6 +350,7 @@ export const recreateCommand = (answers: InitAnswers, installed: boolean, up = f
       ? [`--db-port ${answers.dbPort}`]
       : []),
     answers.frontend ? "--frontend" : "--no-frontend",
+    ...(answers.rest ? ["--rest"] : []),
     ...(answers.trpc ? ["--trpc"] : []),
     answers.auth ? "--auth" : "--no-auth",
     ...(answers.rateLimit ? ["--rate-limit"] : []),
@@ -528,7 +531,7 @@ export const nextSteps = (
 };
 
 export const USAGE =
-  "Usage: graphoria init [--yes] [--example books|helpdesk] [--database pg|mysql|mssql|sqlite] [--db-name <name>] [--db-port <port>] [--frontend] [--trpc] [--auth] [--rate-limit] [--rabbitmq] [--cron] [--virtual-columns] [--redis] [--data-tools] [--ai] [--mcp] [--metrics] [--tracing] [--no-install] [--up]";
+  "Usage: graphoria init [--yes] [--example books|helpdesk] [--database pg|mysql|mssql|sqlite] [--db-name <name>] [--db-port <port>] [--frontend] [--rest] [--trpc] [--auth] [--rate-limit] [--rabbitmq] [--cron] [--virtual-columns] [--redis] [--data-tools] [--ai] [--mcp] [--metrics] [--tracing] [--no-install] [--up]";
 
 const noTerminal = (question: string): never => {
   console.error(`init: no terminal to ask "${question}" in, so nothing was written.`);
