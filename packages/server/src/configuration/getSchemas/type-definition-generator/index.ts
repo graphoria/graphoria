@@ -5,11 +5,37 @@ import { columnFieldName } from "../../../databases/transformers/graphqlName";
 import { convertFromZod } from "../../rest/openApiErrors";
 import { type MergedEntities } from "../mergeEntities";
 
+type Definitions = Map<string, OpenAPIV3_1.SchemaObject>;
+
+// Zod defines a schema with an id under `$defs` and refers to it from there. It refers to a
+// recursive schema without one as `#` or `__schema<n>`, left out here: those references stay String.
+const definitionsOf = (schema: OpenAPIV3_1.SchemaObject): Definitions => {
+  const { $defs = {} } = schema as { $defs?: Record<string, OpenAPIV3_1.SchemaObject> };
+  return new Map(
+    Object.entries($defs)
+      .filter(([id]) => !/^__schema\d+$/.test(id))
+      .map(([id, definition]) => [
+        `#/$defs/${id.replaceAll("~", "~0").replaceAll("/", "~1")}`,
+        definition,
+      ]),
+  );
+};
+
+const dereference = (
+  schema: OpenAPIV3_1.SchemaObject,
+  definitions: Definitions,
+): OpenAPIV3_1.SchemaObject => {
+  const definition = definitions.get((schema as { $ref?: string }).$ref ?? "");
+  return definition ? dereference(definition, definitions) : schema;
+};
+
 // `.nullable()` converts a scalar to `type: [<type>, "null"]` and anything else
 // to `anyOf: [<schema>, { type: "null" }]`.
 const unwrapNullable = (
-  schema: OpenAPIV3_1.SchemaObject,
+  reference: OpenAPIV3_1.SchemaObject,
+  definitions: Definitions,
 ): { schema: OpenAPIV3_1.SchemaObject; nullable: boolean } => {
+  const schema = dereference(reference, definitions);
   if (Array.isArray(schema.type) && schema.type.includes("null")) {
     const types = schema.type.filter((type) => type !== "null");
     if (types.length === 1) {
@@ -18,19 +44,30 @@ const unwrapNullable = (
   }
   const branches = (schema.anyOf ?? []) as OpenAPIV3_1.SchemaObject[];
   const others = branches.filter((branch) => branch.type !== "null");
-  if (branches.length === 2 && others.length === 1) return { schema: others[0]!, nullable: true };
+  if (branches.length === 2 && others.length === 1) {
+    return { schema: dereference(others[0]!, definitions), nullable: true };
+  }
   return { schema, nullable: false };
 };
 
 // Map JSON Schema type to GraphQL type
-export const mapJSONSchemaToGraphQLType = (nullableSchema: OpenAPIV3_1.SchemaObject): string => {
+export const mapJSONSchemaToGraphQLType = (
+  nullableSchema: OpenAPIV3_1.SchemaObject,
+  definitions: Definitions,
+  openLists: OpenAPIV3_1.SchemaObject[] = [],
+): string => {
   if (!nullableSchema) return "String";
-  const { schema } = unwrapNullable(nullableSchema);
+  const { schema } = unwrapNullable(nullableSchema, definitions);
+
+  // A list that holds itself: GraphQL has no name to refer back to it by.
+  if (openLists.includes(schema)) return "String";
 
   // Handle arrays
   if (schema.type === "array") {
     const itemsSchema = schema.items as OpenAPIV3_1.SchemaObject | undefined;
-    const itemType = itemsSchema ? mapJSONSchemaToGraphQLType(itemsSchema) : "String";
+    const itemType = itemsSchema
+      ? mapJSONSchemaToGraphQLType(itemsSchema, definitions, [...openLists, schema])
+      : "String";
     return `[${itemType}]`;
   }
 
@@ -298,55 +335,76 @@ export const generateSubscriptionType = (mergedEntities: MergedEntities) => {
 const hasFields = (schema: OpenAPIV3_1.SchemaObject): boolean =>
   schema.type === "object" && Object.keys(schema.properties ?? {}).length > 0;
 
+interface TypeCollector {
+  definitions: Definitions;
+  // The type of each object met so far: one with an id can be met again, inside itself too.
+  names: Map<OpenAPIV3_1.SchemaObject, string>;
+  sdl: string[];
+}
+
 const generateGraphQLTypeFromSchema = (
   schema: OpenAPIV3_1.SchemaObject,
   typeName: string,
-  collector: string[],
+  collector: TypeCollector,
   keyword: "type" | "input" = "type",
 ): string => {
+  const { definitions, names, sdl } = collector;
+
   if (schema.type === "array") {
     const items = schema.items as OpenAPIV3_1.SchemaObject | undefined;
-    const element = items && unwrapNullable(items).schema;
+    const element = items && unwrapNullable(items, definitions).schema;
     if (element && hasFields(element)) {
-      generateGraphQLTypeFromSchema(element, typeName, collector, keyword);
-      return `[${typeName}]`;
+      return `[${generateGraphQLTypeFromSchema(element, typeName, collector, keyword)}]`;
     }
-    return `[${mapJSONSchemaToGraphQLType(items ?? {})}]`;
+    return `[${mapJSONSchemaToGraphQLType(items ?? {}, definitions)}]`;
   }
 
   if (schema.type === "object" && schema.properties) {
+    const knownName = names.get(schema);
+    if (knownName) return knownName;
+    names.set(schema, typeName);
+
     const fields = Object.entries(schema.properties).map(([key, propSchema]) => {
-      const { schema: prop, nullable } = unwrapNullable(propSchema as OpenAPIV3_1.SchemaObject);
+      const { schema: prop, nullable } = unwrapNullable(
+        propSchema as OpenAPIV3_1.SchemaObject,
+        definitions,
+      );
       const isRequired = !nullable && (schema.required?.includes(key) ?? false);
       const bang = isRequired ? "!" : "";
 
       if (hasFields(prop)) {
-        const nestedName = `${typeName}${key}`;
-        generateGraphQLTypeFromSchema(prop, nestedName, collector, keyword);
+        const nestedName = generateGraphQLTypeFromSchema(
+          prop,
+          `${typeName}${key}`,
+          collector,
+          keyword,
+        );
         return `${key}: ${nestedName}${bang}`;
       }
 
       if (prop.type === "array") {
         const items = prop.items as OpenAPIV3_1.SchemaObject | undefined;
-        const element = items && unwrapNullable(items).schema;
+        const element = items && unwrapNullable(items, definitions).schema;
         if (element && hasFields(element)) {
-          const nestedName = `${typeName}${key}`;
-          generateGraphQLTypeFromSchema(element, nestedName, collector, keyword);
+          const nestedName = generateGraphQLTypeFromSchema(
+            element,
+            `${typeName}${key}`,
+            collector,
+            keyword,
+          );
           return `${key}: [${nestedName}]${bang}`;
         }
-        return `${key}: ${mapJSONSchemaToGraphQLType(prop)}${bang}`;
+        return `${key}: ${mapJSONSchemaToGraphQLType(prop, definitions)}${bang}`;
       }
 
-      return `${key}: ${mapJSONSchemaToGraphQLType(prop)}${bang}`;
+      return `${key}: ${mapJSONSchemaToGraphQLType(prop, definitions)}${bang}`;
     });
 
-    collector.push(
-      `${keyword} ${typeName} {\n            ${fields.join("\n            ")}\n          }`,
-    );
+    sdl.push(`${keyword} ${typeName} {\n            ${fields.join("\n            ")}\n          }`);
     return typeName;
   }
 
-  return mapJSONSchemaToGraphQLType(schema);
+  return mapJSONSchemaToGraphQLType(schema, definitions);
 };
 
 export const generateMutationType = (mergedEntities: MergedEntities, hasRoles: boolean = false) => {
@@ -369,9 +427,15 @@ export const generateMutationType = (mergedEntities: MergedEntities, hasRoles: b
   const operationsWithMutations = Object.entries(mergedEntities.operations)
     .filter(([, operationConfig]) => operationConfig.graphql && operationConfig.type === "mutation")
     .map(([operationName, operationConfig]) => {
-      const inputShape = convertFromZod(operationConfig.input);
+      const inputSchema = convertFromZod(operationConfig.input);
+      const inputDefinitions = definitionsOf(inputSchema);
+      const inputShape = dereference(inputSchema, inputDefinitions);
+
+      const outputSchema = convertFromZod(operationConfig.output);
+      const outputDefinitions = definitionsOf(outputSchema);
       const { schema: outputShape, nullable: nullableOutput } = unwrapNullable(
-        convertFromZod(operationConfig.output),
+        outputSchema,
+        outputDefinitions,
       );
 
       const hasInputProperties =
@@ -392,15 +456,23 @@ export const generateMutationType = (mergedEntities: MergedEntities, hasRoles: b
       return {
         input: (() => {
           if (!hasInputProperties) return "";
-          const collector: string[] = [];
+          const collector: TypeCollector = {
+            definitions: inputDefinitions,
+            names: new Map(),
+            sdl: [],
+          };
           generateGraphQLTypeFromSchema(inputShape, `${mutationName}Input`, collector, "input");
-          return collector.join("\n");
+          return collector.sdl.join("\n");
         })(),
         output: (() => {
           if (!hasOutputProperties) return "";
-          const collector: string[] = [];
+          const collector: TypeCollector = {
+            definitions: outputDefinitions,
+            names: new Map(),
+            sdl: [],
+          };
           generateGraphQLTypeFromSchema(outputShape, `${mutationName}Output`, collector);
-          return collector.join("\n");
+          return collector.sdl.join("\n");
         })(),
         resolver: hasInputProperties
           ? `

@@ -320,6 +320,157 @@ describe("Type definition generator", () => {
       expect(fieldsOf(schema, "publishBookInput")).toEqual({ id: "Int!", meta: "String!" });
       expect(fieldsOf(schema, "publishBookOutput")).toEqual({ id: "Int!", meta: "String!" });
     });
+
+    // Zod answers a schema with an id as `{ $ref, $defs }`, at any depth.
+    describe("of a schema with an id", () => {
+      const address = z.object({ city: z.string() }).meta({ id: "Address" });
+
+      const argumentsOf = (schema: GraphQLSchema) =>
+        schema
+          .getMutationType()!
+          .getFields()
+          .publishBook!.args.map(({ name, type }) => `${name}: ${type.toString()}`);
+
+      it("types the input's argument", () => {
+        const schema = schemaFor(book, z.object({ title: z.string() }).meta({ id: "NewBook" }));
+
+        expect(argumentsOf(schema)).toEqual(["input: publishBookInput!"]);
+        expect(fieldsOf(schema, "publishBookInput")).toEqual({ title: "String!" });
+      });
+
+      it("types the output, nullable or not", () => {
+        const output = z.object({ title: z.string() }).meta({ id: "Book" });
+
+        expect(mutationField(output)).toBe("publishBookOutput!");
+        expect(mutationField(output.nullable())).toBe("publishBookOutput");
+        expect(mutationField(output.nullable().meta({ id: "MaybeBook" }))).toBe(
+          "publishBookOutput",
+        );
+        expect(fieldsOf(schemaFor(output), "publishBookOutput")).toEqual({ title: "String!" });
+      });
+
+      it("types a nested property, and a list of them, as types of their own", () => {
+        const withAddress = z.object({
+          home: address,
+          // An id over an id is a reference to a reference.
+          work: z.object({ floor: z.number().int() }).meta({ id: "Office" }).meta({ id: "Work" }),
+          past: z.array(z.object({ year: z.number().int() }).meta({ id: "Past" }).nullable()),
+          next: z.object({ city: z.string() }).meta({ id: "a/b~c d" }).nullable(),
+        });
+        const schema = schemaFor(withAddress, withAddress);
+
+        for (const name of ["publishBookInput", "publishBookOutput"]) {
+          expect(fieldsOf(schema, name)).toEqual({
+            home: `${name}home!`,
+            work: `${name}work!`,
+            past: `[${name}past]!`,
+            next: `${name}next`,
+          });
+          expect(fieldsOf(schema, `${name}home`)).toEqual({ city: "String!" });
+          expect(fieldsOf(schema, `${name}work`)).toEqual({ floor: "Int!" });
+          expect(fieldsOf(schema, `${name}past`)).toEqual({ year: "Int!" });
+          expect(fieldsOf(schema, `${name}next`)).toEqual({ city: "String!" });
+        }
+        expect(isInputObjectType(schema.getType("publishBookInputhome"))).toBe(true);
+        expect(isObjectType(schema.getType("publishBookOutputhome"))).toBe(true);
+      });
+
+      it("types a scalar property, and a list of them, as that scalar", () => {
+        const year = z.number().int().meta({ id: "Year" });
+        const schema = schemaFor(
+          z.object({
+            year,
+            sold: year.nullable(),
+            reprints: z.array(year),
+            prices: z.array(z.number()).meta({ id: "Prices" }),
+          }),
+        );
+
+        expect(fieldsOf(schema, "publishBookOutput")).toEqual({
+          year: "Int!",
+          sold: "Int",
+          reprints: "[Int]!",
+          prices: "[Float]!",
+        });
+      });
+
+      it("types it once for the input and once for the output, under the first key that holds it", () => {
+        const order = z.object({ billing: address, shipping: address.nullable() });
+        const schema = schemaFor(order, order);
+
+        expect(fieldsOf(schema, "publishBookInput")).toEqual({
+          billing: "publishBookInputbilling!",
+          shipping: "publishBookInputbilling",
+        });
+        expect(fieldsOf(schema, "publishBookOutput")).toEqual({
+          billing: "publishBookOutputbilling!",
+          shipping: "publishBookOutputbilling",
+        });
+      });
+
+      it("types a recursive schema by its own name, as the whole input and output", () => {
+        const category: z.ZodType = z
+          .object({
+            name: z.string(),
+            parent: z.lazy(() => category.nullable()),
+            children: z.lazy(() => z.array(category)),
+          })
+          .meta({ id: "Category" });
+        const schema = schemaFor(category, category);
+
+        expect(argumentsOf(schema)).toEqual(["input: publishBookInput!"]);
+        expect(mutationField(category)).toBe("publishBookOutput!");
+        for (const name of ["publishBookInput", "publishBookOutput"]) {
+          expect(fieldsOf(schema, name)).toEqual({
+            name: "String!",
+            parent: name,
+            children: `[${name}]!`,
+          });
+        }
+      });
+
+      it("types schemas that hold each other, below a property", () => {
+        const author: z.ZodType = z
+          .object({ name: z.string(), books: z.lazy(() => z.array(novel)) })
+          .meta({ id: "Author" });
+        const novel: z.ZodType = z
+          .object({ title: z.string(), author: z.lazy(() => author.nullable()) })
+          .meta({ id: "Novel" });
+        const schema = schemaFor(z.object({ author, best: novel }));
+
+        expect(fieldsOf(schema, "publishBookOutput")).toEqual({
+          author: "publishBookOutputauthor!",
+          best: "publishBookOutputauthorbooks!",
+        });
+        expect(fieldsOf(schema, "publishBookOutputauthor")).toEqual({
+          name: "String!",
+          books: "[publishBookOutputauthorbooks]!",
+        });
+        expect(fieldsOf(schema, "publishBookOutputauthorbooks")).toEqual({
+          title: "String!",
+          author: "publishBookOutputauthor",
+        });
+      });
+
+      // GraphQL has no name for a list, so nothing can refer back to one.
+      it("ends a list that holds only itself with String", () => {
+        const nested: z.ZodType = z.array(z.lazy(() => nested)).meta({ id: "Nested" });
+
+        expect(fieldsOf(schemaFor(z.object({ nested })), "publishBookOutput")).toEqual({
+          nested: "[String]!",
+        });
+      });
+    });
+
+    it("types an object without an id once per key that holds it", () => {
+      const address = z.object({ city: z.string() });
+      const schema = schemaFor(z.object({ billing: address, shipping: address }));
+
+      expect(fieldsOf(schema, "publishBookOutput")).toEqual({
+        billing: "publishBookOutputbilling!",
+        shipping: "publishBookOutputshipping!",
+      });
+    });
   });
 
   // Table and column names legal in PostgreSQL, MySQL and SQL Server but not in
