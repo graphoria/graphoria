@@ -54,8 +54,8 @@ Exactly one of `specUrl` or `specPath` must be provided. Both JSON and YAML are 
 ## What happens at startup
 
 1. **Parse**: Graphoria fetches (or reads) the spec and parses it into an `OpenAPIV3_1.Document`.
-2. **Transform**: every path is rewritten as `/{prefix}/<original>`. Component schemas are renamed `{prefix}_{Name}` and `$ref` strings are rewritten consistently. Routes are extracted into a flat list keyed by method and prefixed path.
-3. **Resolve**: the prefixed paths and schemas are tagged for the merged OpenAPI document; the route list is registered with the REST handler.
+2. **Transform**: every path is rewritten as `/{prefix}/<original>`. Component schemas are renamed `{prefix}_{Name}`, and so are the shared parameters, responses, request bodies and other components that the paths refer to; `$ref` strings and `discriminator.mapping` values are rewritten consistently. A reference that the spec itself leaves unresolved is left out, with a warning in the log. Routes are extracted into a flat list keyed by method and prefixed path.
+3. **Resolve**: the prefixed paths and components are tagged for the merged OpenAPI document; the route list is registered with the REST handler.
 4. **Merge**: when the server serves `/openapi.json`, the prefixed entries are merged into your unified spec under tags named after the remote (`petstore`, `billing`, …).
 
 If the spec is unreachable or invalid, the server logs the failure and continues without that remote. Routes from successfully-loaded remotes still work.
