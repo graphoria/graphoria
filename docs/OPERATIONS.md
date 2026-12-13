@@ -75,6 +75,7 @@ When this operation is registered:
 - No GraphQL field: it declares no `graphql`, which serves mutations only (see [Surfaces](#surfaces)).
 - The result is cached for 30 seconds, with up to 1000 distinct cache entries (LRU eviction; in-process store, see [Caching](#caching)).
 - The `output` schema is reflected into the OpenAPI spec at `/openapi.json` so SDK generators and API clients see the response shape.
+- A schema with an id (`z.object({ … }).meta({ id: "Book" })`), in `output` or in `rest`, is listed once in that document, as `components.schemas.Book`, and referred to from each operation that uses it. A recursive schema without an id is listed under its operation's name, as `createCategory_body`.
 
 If `output` is omitted, the OpenAPI document describes the response from the query's own selection, typed as the server answers it, `__typename` at any level and the root `__type` and `__schema` included. Types come from the GraphQL schema, with these exceptions: a field under a transform directive types as the directive answers (`@uppercase` a string, `@round` a number, `@default` a string on a string column and untyped elsewhere); a PostgreSQL `money` or `bit` column and a MySQL `bit` column type as the strings those engines answer, and a MySQL `year` column as a number; a PostgreSQL or MySQL JSON or array column, a remote's custom scalar and an interface or union field are untyped. The `output` schema is purely descriptive — it is not used to validate the response at runtime, since the GraphQL query result already conforms to the schema's types.
 

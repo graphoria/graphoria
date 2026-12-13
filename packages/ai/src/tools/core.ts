@@ -541,6 +541,7 @@ export const describeEntityCore = (
         routes: rr.routes,
         openApiPaths: rr.openApiPaths,
         openApiSchemas: rr.openApiSchemas,
+        openApiComponents: rr.openApiComponents,
       };
     },
     stored_procedure: () => {
