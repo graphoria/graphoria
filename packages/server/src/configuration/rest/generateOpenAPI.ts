@@ -403,7 +403,7 @@ export const generateOpenAPI = ({
 
   // Filled further while the paths are built: a schema they refer to becomes a component.
   const schemas = { ...errors, ...remoteSchemas };
-  const { convert, resolve } = createSchemaConverter(schemas);
+  const { convert, resolve, refusesEmpty } = createSchemaConverter(schemas);
 
   return {
     openapi: "3.1.0",
@@ -479,7 +479,10 @@ export const generateOpenAPI = ({
         const bodySchema = convert(value.rest!.body, `${owner}_body`);
         const bodyParametersPOJO = resolve(bodySchema);
 
-        const hasBody = Object.keys(bodyParametersPOJO.properties ?? {}).length > 0;
+        // A union, a record or an array has no `properties`, and is a body all the same.
+        const hasBody =
+          value.rest!.body !== undefined &&
+          (!bodyParametersPOJO.properties || Object.keys(bodyParametersPOJO.properties).length > 0);
 
         const finalPath = value.rest!.path.replace(/:(\w+)/g, "{$1}");
 
@@ -513,7 +516,7 @@ export const generateOpenAPI = ({
               ...(hasBody && value.rest!.method !== "GET"
                 ? {
                     requestBody: {
-                      ...(bodyParametersPOJO.required?.length ? { required: true } : {}),
+                      ...(refusesEmpty(bodySchema) ? { required: true } : {}),
                       content: {
                         "application/json": {
                           schema: bodySchema.properties

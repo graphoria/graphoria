@@ -95,5 +95,18 @@ export const createSchemaConverter = (components: Record<string, OpenAPIV3_1.Sch
       ? resolve(components[schema.$ref.slice(COMPONENT_REF.length)] as Schema)
       : schema;
 
-  return { convert, resolve };
+  /** Whether `schema` refuses `{}`, which the server reads an absent body as. */
+  const refusesEmpty = (schema: Schema): boolean => {
+    const { type, required, anyOf, oneOf, allOf } = resolve(schema);
+    const options = (anyOf ?? oneOf) as Schema[] | undefined;
+
+    return (
+      (type !== undefined && type !== "object") ||
+      Boolean(required?.length) ||
+      Boolean(options?.every(refusesEmpty)) ||
+      Boolean((allOf as Schema[] | undefined)?.some(refusesEmpty))
+    );
+  };
+
+  return { convert, resolve, refusesEmpty };
 };

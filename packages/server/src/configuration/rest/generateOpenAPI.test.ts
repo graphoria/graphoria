@@ -803,6 +803,56 @@ describe("references of the document", () => {
     await expectSelfContained(document);
   });
 
+  it("describes a body that is not one plain object", async () => {
+    const Circle = z.object({ kind: z.literal("circle"), radius: z.number() });
+    const Square = z.object({ kind: z.literal("square"), side: z.number() }).meta({ id: "Square" });
+    const document = documentOf({
+      draw: operation("/draw", { body: z.discriminatedUnion("kind", [Circle, Square]) }),
+      tag: operation("/tag", { body: z.record(z.string(), z.string()) }),
+      list: operation("/list", { body: z.array(z.string()) }),
+      ping: operation("/ping", { body: z.object({}) }),
+      poke: operation("/poke", {}),
+    });
+
+    expect(bodyOf(document, "/draw")).toEqual({
+      oneOf: [
+        {
+          type: "object",
+          properties: { kind: { type: "string", const: "circle" }, radius: { type: "number" } },
+          required: ["kind", "radius"],
+        },
+        { $ref: "#/components/schemas/Square" },
+      ],
+    });
+    expect(bodyOf(document, "/tag")).toMatchObject({ additionalProperties: { type: "string" } });
+    expect(bodyOf(document, "/list")).toEqual({ type: "array", items: { type: "string" } });
+    expect(post(document, "/ping")).not.toHaveProperty("requestBody");
+    expect(post(document, "/poke")).not.toHaveProperty("requestBody");
+
+    const types = await expectSelfContained(document);
+    expect(types).toMatch(
+      /kind: "circle";\s+radius: number;\s+} \| components\["schemas"\]\["Square"\]/,
+    );
+  });
+
+  it("marks any body as required when the server refuses a request without one", () => {
+    const Named = z.object({ title: z.string() }).meta({ id: "Named" });
+    const Note = z.object({ note: z.string().optional() });
+    const requiredOf = (body: z.ZodType) =>
+      post(documentOf({ send: operation("/send", { body }) }), "/send").requestBody.required;
+
+    expect(requiredOf(Named)).toBe(true);
+    expect(requiredOf(Category)).toBe(true);
+    expect(requiredOf(z.union([Named, z.object({ isbn: z.string() })]))).toBe(true);
+    expect(requiredOf(z.intersection(Note, z.union([Named, Category])))).toBe(true);
+    expect(requiredOf(z.array(z.string()))).toBe(true);
+
+    expect(requiredOf(z.union([Named, Note]))).toBeUndefined();
+    expect(requiredOf(z.record(z.string(), z.string()))).toBeUndefined();
+    expect(requiredOf(z.json())).toBeUndefined();
+    expect(requiredOf(z.unknown())).toBeUndefined();
+  });
+
   it("holds what a remote REST API shares between its paths", async () => {
     const shop = transformRemoteREST(sharedComponentsSpec, { name: "shop" });
     const document = documentOf({}, [shop]);
