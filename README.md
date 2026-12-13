@@ -381,7 +381,7 @@ Start with the **[Quickstart](docs/QUICKSTART.md)**, then the **[Configuration r
 - [ ] Use a reverse proxy (nginx, Caddy) for TLS termination; see [Deployment](docs/DEPLOYMENT.md#reverse-proxy-and-tls).
 - [ ] Pin an exact Graphoria version (`bun add --exact @graphoria/server`) until v1.0.
 
-Three limits ship on and need no action: query depth, page size, and a timeout on every statement (10 seconds, or 5 for a stored procedure call). [Resource Limits](docs/LIMITS.md) lists every default, variable and override path.
+Three limits ship on and need no action: query depth, page size, and a statement timeout (10 seconds, or 5 for a stored procedure call). On MySQL the timeout covers only generated reads and stored procedure calls, and SQLite has none. [Resource Limits](docs/LIMITS.md) lists every default, variable and override path.
 
 ### Logging
 

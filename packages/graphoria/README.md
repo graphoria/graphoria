@@ -18,6 +18,6 @@ bunx graphoria init
 | `graphoria seed-auth`         | Adds a user to the configured auth database                                                                                                                                                  |
 | `graphoria -c ./graphoria.ts` | Starts the server from a configuration file                                                                                                                                                  |
 
-`graphoria --help` lists every option.
+`graphoria --help` lists the commands and the server's options.
 
 Start with the [Quickstart](https://github.com/graphoria/graphoria/blob/main/docs/QUICKSTART.md).
