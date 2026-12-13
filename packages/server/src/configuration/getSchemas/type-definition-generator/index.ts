@@ -7,18 +7,15 @@ import { type MergedEntities } from "../mergeEntities";
 
 type Definitions = Map<string, OpenAPIV3_1.SchemaObject>;
 
-// Zod defines a schema with an id under `$defs` and refers to it from there. It refers to a
-// recursive schema without one as `#` or `__schema<n>`, left out here: those references stay String.
+// Zod defines a schema with an id, or a recursive one, under `$defs` and refers to it from there.
+// `#` is the whole schema, when it is recursive and has no id.
 const definitionsOf = (schema: OpenAPIV3_1.SchemaObject): Definitions => {
   const { $defs = {} } = schema as { $defs?: Record<string, OpenAPIV3_1.SchemaObject> };
-  return new Map(
-    Object.entries($defs)
-      .filter(([id]) => !/^__schema\d+$/.test(id))
-      .map(([id, definition]) => [
-        `#/$defs/${id.replaceAll("~", "~0").replaceAll("/", "~1")}`,
-        definition,
-      ]),
-  );
+  const definitions: Definitions = new Map([["#", schema]]);
+  for (const [id, definition] of Object.entries($defs)) {
+    definitions.set(`#/$defs/${id.replaceAll("~", "~0").replaceAll("/", "~1")}`, definition);
+  }
+  return definitions;
 };
 
 const dereference = (
@@ -337,7 +334,7 @@ const hasFields = (schema: OpenAPIV3_1.SchemaObject): boolean =>
 
 interface TypeCollector {
   definitions: Definitions;
-  // The type of each object met so far: one with an id can be met again, inside itself too.
+  // The type of each object met so far: one Zod refers to can be met again, inside itself too.
   names: Map<OpenAPIV3_1.SchemaObject, string>;
   sdl: string[];
 }

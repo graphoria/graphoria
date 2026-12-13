@@ -344,7 +344,7 @@ operation({
 - An operation without `rest` has no REST route and no `/openapi.json` path: one that declares only `graphql`, or only `trpc`, is served there alone. One with only `rest` stays off GraphQL and tRPC, as endpoints that need REST semantics (file uploads, webhooks) may. When every surface an operation declares is turned off (`REST_ENABLED`, `GRAPHQL_ENABLED` or `TRPC_ENABLED` set to `false`), the boot warns, naming it: no endpoint serves it.
 - `rest.pathParams` / `queryParams` / `body` are where a REST call takes its input: each source is parsed by its schema, and a source without one is ignored. Every method but `GET` reads the body, and only when `rest.body` parses it: without `rest.body` no body is read, and `rest.body` on a `GET` route fails the boot. `input` types the GraphQL mutation's argument, a nested object or a list of them as an input type of its own (`<name>Input<key>`), and parses what a GraphQL call sends: defaults are applied and refinements enforced, and a value it rejects answers `Invalid input for "<name>": <path>: <message>` (`input` as the path of a refinement of the whole object). REST does not read it.
 - Over GraphQL, a field declared `.optional()` takes no value, not `null`, though the SDL types it nullable: `input` refuses `null` there, as REST and tRPC do, so declare the field `.nullish()` to accept it. A field without fixed properties (`z.record(...)`, `z.object({})`, a union of objects) stays `String`, which its schema refuses, so no GraphQL call can send it: call such an operation over REST or tRPC.
-- A schema with an `id` (`.meta({ id: "Address" })`) is one GraphQL type in an operation's `input` and one in its `output`, named after the first key that holds it: with `billing` and `shipping` both an `Address`, both are `<name>Inputbilling`. A recursive schema needs an `id` to be typed over GraphQL: without one, the fields that hold the schema itself are `String`.
+- A schema with an `id` (`.meta({ id: "Address" })`), or a recursive one, is one GraphQL type in an operation's `input` and one in its `output`, named after the first key that holds it: with `billing` and `shipping` both an `Address`, both are `<name>Inputbilling`.
 - `output` types the mutation's result: an object schema gives `<name>Output!`, a nullable object (`.nullable()`) a nullable `<name>Output`, and any other output, or none, `Boolean!`. A `Boolean!` field answers the operation's result when it is a boolean and `true` otherwise, so a query operation's data comes back only through an object `output`. A nullable field inside `output` or `input` is a nullable field of its own type. A handler's REST answer is the JSON of what it returns, `null` included; a handler that returns nothing answers an empty body. `/openapi.json` describes that answer with the `output` schema as is, without the `data` envelope a query operation's answer has.
 - Over GraphQL, the operation gets the values the caller sent, as graphql-js reads them from the request's document and variables: a string such as `"$5 off"` or `"$session.sub"` in a caller's document arrives as typed. A query operation runs its `query` with those values, or what its `beforeRequest` returns, as its variables, as the caller, as on REST: the caller's row filters apply, and a role granted the operation but not what its `query` reads gets `You are not authorized`.
 - Path and query values arrive as strings: declare a number `z.coerce.number()`. A parameter declared `z.boolean()` is converted before validation, accepting `true`/`1`/`yes`/`on`/`y`/`enabled` and `false`/`0`/`no`/`off`/`n`/`disabled` (case-insensitive); any other value fails validation. Declaring it `z.boolean()` rather than `z.stringbool()` is also what makes the OpenAPI spec describe it as a boolean, so the docs render a true/false picker instead of a free-text box.
@@ -374,6 +374,22 @@ With auth on, an operation keyed `login`, `logout`, `refresh` or `me` now fails 
 An operation's hooks now run when GraphQL calls it, as on tRPC: `init` on each role's first call, from any surface, `beforeRequest` with the parsed `input` (`pathParams`, `queryParams` and `body` are `undefined`), and `afterRequest` on the result, which becomes the answer. A hook that reads a REST source must fall back to `input`, as one that serves tRPC does.
 
 A GraphQL mutation to an operation now parses its input with the operation's `input` schema, as REST and tRPC do, so a call that schema rejects, which 0.7 passed to the handler, answers `Invalid input for "<name>": …`: a `null` sent for a field declared `.optional()` (declare it `.nullish()`), text sent for a field without fixed properties (`z.record(...)`, `z.object({})`), which GraphQL types `String` (call such an operation over REST or tRPC), and a value one of its refinements rejects.
+
+A schema with an `id` (`.meta({ id })`), or a recursive one, now has a GraphQL type of its own in an operation's `input` and `output`. 0.7 typed a property that held one `String`, and an `output` with an `id` `Boolean!`, and answered the JSON of either. Select the fields you read:
+
+```graphql
+mutation {
+  saveCategory(input: { name: "Home" }) {
+    name
+    # 0.7: children, with no fields selected
+    children {
+      name
+    }
+  }
+}
+```
+
+An `input` with an `id` had no argument in 0.7. It now takes `input`, which is required, as any other `input` with fields does.
 
 A `PUT`, `PATCH` or `DELETE` operation's body is now parsed by its `rest.body`, as a `POST`'s is: 0.7 never read it, and the handler got none of it. A body that `rest.body` refuses fails the call (`400` on REST). Without `rest.body` no body is read, on any method, so a `POST` whose body is not JSON no longer answers `400`. `rest.body` on a `GET` route now fails the boot, since a `GET` route reads no body: move that schema to `queryParams`, or declare another method.
 

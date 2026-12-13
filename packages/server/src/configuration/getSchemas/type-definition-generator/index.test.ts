@@ -462,6 +462,57 @@ describe("Type definition generator", () => {
       });
     });
 
+    // Zod refers to a recursive schema without an id as `#` when it is the whole schema, and as
+    // `#/$defs/__schema<n>` anywhere else.
+    describe("of a recursive schema without an id", () => {
+      const category = z.object({
+        name: z.string(),
+        get parent() {
+          return category.nullable();
+        },
+        get children() {
+          return z.array(category);
+        },
+      });
+
+      it("types it by its own name, as the whole input and output", () => {
+        const schema = schemaFor(category, category);
+
+        for (const name of ["publishBookInput", "publishBookOutput"]) {
+          expect(fieldsOf(schema, name)).toEqual({
+            name: "String!",
+            parent: name,
+            children: `[${name}]!`,
+          });
+        }
+      });
+
+      it("types it as a nullable output", () => {
+        const schema = schemaFor(category.nullable());
+
+        expect(mutationField(category.nullable())).toBe("publishBookOutput");
+        expect(fieldsOf(schema, "publishBookOutput")).toEqual({
+          name: "String!",
+          parent: "publishBookOutput",
+          children: "[publishBookOutput]!",
+        });
+      });
+
+      it("types it once below a property, under the first key that holds it", () => {
+        const schema = schemaFor(z.object({ main: category, others: z.array(category) }));
+
+        expect(fieldsOf(schema, "publishBookOutput")).toEqual({
+          main: "publishBookOutputmain!",
+          others: "[publishBookOutputmain]!",
+        });
+        expect(fieldsOf(schema, "publishBookOutputmain")).toEqual({
+          name: "String!",
+          parent: "publishBookOutputmain",
+          children: "[publishBookOutputmain]!",
+        });
+      });
+    });
+
     it("types an object without an id once per key that holds it", () => {
       const address = z.object({ city: z.string() });
       const schema = schemaFor(z.object({ billing: address, shipping: address }));
