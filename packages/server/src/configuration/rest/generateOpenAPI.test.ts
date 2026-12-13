@@ -7,6 +7,7 @@ import { z } from "zod";
 
 import type { RemoteRESTResolved } from "../../remoteREST/types";
 import type { HandleGraphQLRequest } from "../gql/handleGraphQLRequestFactory";
+import type { Auth } from "../../types/configuration";
 import type { Env } from "../../types/env";
 
 import { fragmentFanOut } from "../../__test/fragmentFanOut";
@@ -489,6 +490,58 @@ describe("generateOpenAPI", () => {
     expect(
       Object.keys(operation.requestBody.content["application/json"].schema.properties),
     ).toEqual(["title"]);
+  });
+
+  it.each(["post", "put", "patch", "delete"] as const)(
+    "marks a %s route's body as required when a field of it is",
+    (method) => {
+      const bodyOf = (body: z.ZodObject) => {
+        const role = getSchema({
+          tables: StoreMSSQL.tables,
+          storedProcedures: [],
+          queues: [],
+          operations: OperationsZod.parse({
+            editBook: {
+              output: z.boolean(),
+              handler: () => true,
+              rest: { path: "/books", method: method.toUpperCase(), body },
+            },
+          }),
+          remoteSchemas: [],
+          remoteREST: [],
+        });
+
+        // oxlint-disable-next-line typescript/no-explicit-any
+        return (generateOpenAPI({ role, options }).paths as any)["/books"][method].requestBody;
+      };
+
+      expect(bodyOf(z.object({ title: z.string(), note: z.string().optional() })).required).toBe(
+        true,
+      );
+      expect(
+        bodyOf(z.object({ note: z.string().optional(), pages: z.number().default(1) })),
+      ).not.toHaveProperty("required");
+    },
+  );
+
+  it("marks the login's body as required", () => {
+    const role = getSchema(
+      {
+        tables: StoreMSSQL.tables,
+        storedProcedures: [],
+        queues: [],
+        operations: OperationsZod.parse({}),
+        remoteSchemas: [],
+        remoteREST: [],
+      },
+      { enabled: true } as Auth,
+    );
+
+    // oxlint-disable-next-line typescript/no-explicit-any
+    const paths = generateOpenAPI({ role, options }).paths as any;
+
+    expect(paths["/auth/login"].post.requestBody.required).toBe(true);
+    expect(paths["/auth/logout"].post).not.toHaveProperty("requestBody");
   });
 
   it("documents no path for an operation without a REST route", () => {

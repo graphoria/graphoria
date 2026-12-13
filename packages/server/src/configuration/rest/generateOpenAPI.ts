@@ -500,6 +500,7 @@ export const generateOpenAPI = ({
               ...(hasBody && value.rest!.method !== "GET"
                 ? {
                     requestBody: {
+                      ...(bodyParametersPOJO.required?.length ? { required: true } : {}),
                       content: {
                         "application/json": {
                           schema: {
