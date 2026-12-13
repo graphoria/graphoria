@@ -21,8 +21,10 @@ import {
   GRAFANA_FILES,
   METRICS_FILES,
   PROJECT_FILES,
+  REST_CLIENT_FILES,
   TRPC_ENV_FILES,
   TRPC_FILES,
+  hasRestClient,
   upSteps,
 } from "./examples/core";
 import { PLAIN_PAINT, paintFor } from "./paint";
@@ -403,6 +405,11 @@ export const nextSteps = (
   ].join(" ");
 
   const typesScript = answers.frontend || answers.trpc;
+  const generated = [
+    ...(answers.frontend ? ["web/graphql-env.d.ts, which types the app's queries"] : []),
+    ...(hasRestClient(answers) ? ["web/openapi-env.d.ts, which types its REST calls"] : []),
+    ...(answers.trpc ? ["graphoria-env.d.ts, which types the plain-string operations"] : []),
+  ];
 
   const sqliteHost = [
     `${up ? "Or run" : "Run"} it on this machine; the first ${typesScript ? inline("bun run types") : "boot"} creates ${answers.dbName}.db and seeds it:`,
@@ -482,14 +489,7 @@ export const nextSteps = (
       ? [
           "",
           `${inline("bun run types")} reads the database, with no server running, and writes`,
-          `${[
-            ...(answers.frontend ? ["web/graphql-env.d.ts, which types the app's queries"] : []),
-            ...(answers.trpc
-              ? ["graphoria-env.d.ts, which types the plain-string operations"]
-              : []),
-          ].join(
-            ", and ",
-          )}. Commit ${answers.frontend && answers.trpc ? "both" : "it"}, and run it again`,
+          `${[generated.slice(0, -1).join(", "), generated.at(-1)].filter(Boolean).join(", and ")}. Commit ${["it", "both", "all three"][generated.length - 1]}, and run it again`,
           "after a change to the tables or to graphoria.ts.",
         ]
       : []),
@@ -623,7 +623,11 @@ export const initCommand = async (argv: string[]): Promise<never> => {
   const io = args.yes ? NO_PROMPT_IO : interactive() ? TERMINAL_IO : NO_TERMINAL_IO;
   const answers = await collectAnswers(args, io);
   if (answers.frontend)
-    refuseExisting([...FRONTEND_FILES, ...(answers.auth && answers.trpc ? TRPC_FILES : [])]);
+    refuseExisting([
+      ...FRONTEND_FILES,
+      ...(hasRestClient(answers) ? REST_CLIENT_FILES : []),
+      ...(answers.auth && answers.trpc ? TRPC_FILES : []),
+    ]);
   if (answers.trpc) refuseExisting([...TRPC_ENV_FILES]);
   if (answers.metrics || answers.tracing)
     refuseExisting([...(answers.metrics ? METRICS_FILES : []), ...GRAFANA_FILES]);

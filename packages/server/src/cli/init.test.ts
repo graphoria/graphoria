@@ -1361,6 +1361,29 @@ describe("nextSteps", () => {
     );
   });
 
+  it("names the types of the REST calls too, where the app makes some", () => {
+    const rest = { ...ANSWERS, frontend: true, rest: true };
+    const graphql = "web/graphql-env.d.ts, which types the app's queries";
+    const openapi = "web/openapi-env.d.ts, which types its REST calls";
+    const trpc = "graphoria-env.d.ts, which types the plain-string operations";
+
+    expect(nextSteps(rest, true)).toContain(
+      `\n${graphql}, and ${openapi}. Commit both, and run it again\n`,
+    );
+    expect(nextSteps({ ...rest, trpc: true }, true)).toContain(
+      `\n${graphql}, ${openapi}, and ${trpc}. Commit all three, and run it again\n`,
+    );
+    for (const none of [
+      { ...rest, rest: false },
+      { ...rest, example: "helpdesk" as const },
+    ]) {
+      expect(nextSteps(none, true)).toContain(`\n${graphql}. Commit it, and run it again\n`);
+    }
+    expect(nextSteps({ ...rest, frontend: false, trpc: true }, true)).toContain(
+      `\n${trpc}. Commit it, and run it again\n`,
+    );
+  });
+
   it("starts the broker and Redis too for a host run", () => {
     const both = { ...ANSWERS, rabbitmq: true, redis: true };
 

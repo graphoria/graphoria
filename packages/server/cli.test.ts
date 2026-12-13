@@ -229,8 +229,16 @@ describe("cli init", () => {
     "tsconfig.json",
   ];
 
-  const init = async (args: string[], stdin?: string, extraEnv: Record<string, string> = {}) => {
+  const init = async (
+    args: string[],
+    stdin?: string,
+    extraEnv: Record<string, string> = {},
+    existing: Record<string, string> = {},
+  ) => {
     const cwd = await mkdtemp(join(tmpdir(), "graphoria-cli-init-"));
+    for (const [path, content] of Object.entries(existing)) {
+      await Bun.write(join(cwd, path), content);
+    }
     // process.execPath, not "bun": the PATH in extraEnv may lead to a fake bun.
     const result = Bun.spawnSync(
       [process.execPath, join(import.meta.dir, "cli.ts"), "init", ...args],
@@ -422,15 +430,25 @@ describe("cli init", () => {
     expect(result.stdout.toString()).toContain("bun run types");
   });
 
-  it.each(["books", "helpdesk"])("calls REST from the %s app only with --rest", async (example) => {
-    const plain = await init(["--yes", "--example", example, "--no-install"]);
-    const rest = await init(["--yes", "--example", example, "--rest", "--no-install"]);
-    cwds.push(plain.cwd, rest.cwd);
+  it.each(["books", "helpdesk"])(
+    "writes the %s app's REST client only with --rest",
+    async (example) => {
+      const plain = await init(["--yes", "--example", example, "--no-install"]);
+      const rest = await init(["--yes", "--example", example, "--rest", "--no-install"]);
+      cwds.push(plain.cwd, rest.cwd);
 
-    expect([plain.result.exitCode, rest.result.exitCode]).toEqual([0, 0]);
-    expect(await readFile(join(plain.cwd, "web", "App.tsx"), "utf8")).not.toContain("/rest/");
-    expect(await readFile(join(rest.cwd, "web", "App.tsx"), "utf8")).toContain("/rest/");
-  });
+      expect([plain.result.exitCode, rest.result.exitCode]).toEqual([0, 0]);
+      for (const [{ cwd, result }, written] of [
+        [plain, false],
+        [rest, true],
+      ] as const) {
+        const app = await readFile(join(cwd, "web", "App.tsx"), "utf8");
+        expect(existsSync(join(cwd, "web", "api.ts"))).toBe(written);
+        expect(app.includes('from "./api.ts"')).toBe(written);
+        expect(result.stdout.toString().includes("web/openapi-env.d.ts")).toBe(written);
+      }
+    },
+  );
 
   it("wires the add-book operation and its queue event with --rabbitmq --frontend", async () => {
     const { cwd, result } = await init([
@@ -663,6 +681,54 @@ describe("cli init", () => {
     expect(result.stderr.toString()).toContain("web/trpc.ts");
     expect((await readdir(cwd, { recursive: true })).sort()).toEqual(["web", "web/trpc.ts"]);
     expect(await readFile(join(cwd, "web", "trpc.ts"), "utf8")).toBe("mine");
+  });
+
+  it("writes nothing when the REST client it would create exists, and names every conflict at once", async () => {
+    const existing = {
+      "web/App.tsx": "mine",
+      "web/api.ts": "mine",
+      "web/openapi-env.d.ts": "mine",
+    };
+    const { cwd, result } = await init(
+      ["--yes", "--rest", "--no-install"],
+      undefined,
+      {},
+      existing,
+    );
+    cwds.push(cwd);
+    const refusal = result.stderr.toString();
+
+    expect(result.exitCode).toBe(1);
+    expect(refusal).toContain("  web/App.tsx\n  web/api.ts\n");
+    // bun run types writes this one, not init.
+    expect(refusal).not.toContain("web/openapi-env.d.ts");
+    expect((await readdir(cwd, { recursive: true })).sort()).toEqual([
+      "web",
+      ...Object.keys(existing),
+    ]);
+    expect(await readFile(join(cwd, "web", "api.ts"), "utf8")).toBe("mine");
+  });
+
+  it.each([
+    { why: "without --rest", args: [] },
+    { why: "without the frontend", args: ["--no-frontend", "--rest"] },
+    {
+      why: "in the helpdesk example without a login",
+      args: ["--example", "helpdesk", "--no-auth", "--rest"],
+    },
+  ])("leaves web/api.ts alone $why", async ({ args }) => {
+    const { cwd, result } = await init(
+      ["--yes", ...args, "--no-install"],
+      undefined,
+      {},
+      {
+        "web/api.ts": "mine",
+      },
+    );
+    cwds.push(cwd);
+
+    expect(result.exitCode).toBe(0);
+    expect(await readFile(join(cwd, "web", "api.ts"), "utf8")).toBe("mine");
   });
 
   it("writes nothing when the graphoria-env.d.ts it would create exists, with --trpc", async () => {

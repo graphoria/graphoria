@@ -119,6 +119,8 @@ export const FRONTEND_FILES = [
   "web/styles.css",
 ] as const;
 
+export const REST_CLIENT_FILES = ["web/api.ts"] as const;
+
 export const TRPC_FILES = ["web/trpc.ts"] as const;
 
 export const TRPC_ENV_FILES = ["graphoria-env.d.ts"] as const;
@@ -151,6 +153,17 @@ const FRONTEND_DEPENDENCIES = {
 
 const FRONTEND_DEV_DEPENDENCIES = { "@types/react": "19.3.3", "@types/react-dom": "19.3.0" };
 
+// The typed REST client, and the generator of its types. Exact: a test holds them to
+// packages/server's own devDependencies, which dependabot bumps. openapi-react-query accepts one
+// minor of openapi-fetch, so those two move together.
+const REST_CLIENT_DEPENDENCIES = {
+  "@tanstack/react-query": "5.108.7",
+  "openapi-fetch": "0.17.0",
+  "openapi-react-query": "0.5.4",
+};
+
+const REST_CLIENT_DEV_DEPENDENCIES = { "openapi-typescript": "7.13.0" };
+
 // The queue demo's websocket subscription client; urql core already rides
 // along as urql's dependency, declared here because App.tsx imports it.
 export const FRONTEND_SUBSCRIPTION_DEPENDENCIES = {
@@ -162,6 +175,34 @@ export const FRONTEND_SUBSCRIPTION_DEPENDENCIES = {
 // it. Exact: a test holds both to packages/server's own devDependencies, which
 // dependabot bumps.
 const TRPC_VERSION = "11.36.8";
+
+type AppAnswers = Pick<InitAnswers, "example" | "frontend" | "rest" | "auth">;
+
+/**
+ * Whether the app writes over REST, which it does through the typed client of web/api.ts.
+ *
+ * Without a login the helpdesk app writes nothing.
+ */
+export const hasRestClient = ({ example, frontend, rest, auth }: AppAnswers): boolean =>
+  frontend && rest && (example === "books" || auth);
+
+const SIGNED_IN_ROLES: Record<ExampleId, string> = { books: "editor", helpdesk: "agent" };
+
+// The role whose schema types the app's queries and whose OpenAPI document types its REST calls:
+// the anonymous one, or with --auth the one that holds everything the app sends.
+const appRole = ({ example, auth }: Pick<InitAnswers, "example" | "auth">) =>
+  auth ? SIGNED_IN_ROLES[example] : "anonymous";
+
+const typesScript = (answers: AppAnswers) =>
+  [
+    "graphoria codegen",
+    ...(answers.frontend ? ["gql-tada generate output"] : []),
+    ...(hasRestClient(answers)
+      ? [
+          `openapi-typescript .graphoria/openapi/openapi_${appRole(answers)}.json -o web/openapi-env.d.ts`,
+        ]
+      : []),
+  ].join(" && ");
 
 const startDatabase = (compose: string[]): Step => ({
   doing: "Starting the database",
@@ -214,39 +255,41 @@ export const upSteps = (
 };
 
 export const packageJson = (
-  { name, database, rabbitmq, ai, mcp, auth, frontend, trpc }: ProjectValues,
+  values: ProjectValues,
   { graphoria }: Versions,
   extraDependencies: Record<string, string> = {},
 ) =>
   JSON.stringify(
     {
-      name,
+      name: values.name,
       private: true,
       type: "module",
       scripts: {
         dev: "bun --watch index.ts",
         start: "bun index.ts",
-        ...((frontend || trpc) && {
-          types: frontend ? "graphoria codegen && gql-tada generate output" : "graphoria codegen",
-          up: upSteps({ database, frontend, trpc }, { quiet: true })
+        ...((values.frontend || values.trpc) && {
+          types: typesScript(values),
+          up: upSteps(values, { quiet: true })
             .map(({ command }) => command.join(" "))
             .join(" && "),
         }),
       },
       dependencies: {
         "@graphoria/server": `^${graphoria}`,
-        ...(rabbitmq && { "@graphoria/queues": `^${graphoria}` }),
-        ...((ai || mcp) && { "@graphoria/ai": `^${graphoria}` }),
-        ...(auth && frontend && { "@graphoria/react": `^${graphoria}` }),
-        ...(trpc && auth && frontend && { "@trpc/client": TRPC_VERSION }),
-        ...(trpc && { "@trpc/server": TRPC_VERSION }),
-        ...(frontend && FRONTEND_DEPENDENCIES),
-        ...(frontend && rabbitmq && FRONTEND_SUBSCRIPTION_DEPENDENCIES),
+        ...(values.rabbitmq && { "@graphoria/queues": `^${graphoria}` }),
+        ...((values.ai || values.mcp) && { "@graphoria/ai": `^${graphoria}` }),
+        ...(values.auth && values.frontend && { "@graphoria/react": `^${graphoria}` }),
+        ...(values.trpc && values.auth && values.frontend && { "@trpc/client": TRPC_VERSION }),
+        ...(values.trpc && { "@trpc/server": TRPC_VERSION }),
+        ...(values.frontend && FRONTEND_DEPENDENCIES),
+        ...(values.frontend && values.rabbitmq && FRONTEND_SUBSCRIPTION_DEPENDENCIES),
+        ...(hasRestClient(values) && REST_CLIENT_DEPENDENCIES),
         ...extraDependencies,
       },
       devDependencies: {
         "@types/bun": "latest",
-        ...(frontend && FRONTEND_DEV_DEPENDENCIES),
+        ...(values.frontend && FRONTEND_DEV_DEPENDENCIES),
+        ...(hasRestClient(values) && REST_CLIENT_DEV_DEPENDENCIES),
         typescript: "^6.0.0",
       },
     },
@@ -268,9 +311,7 @@ export const TSCONFIG = `{
 }
 `;
 
-// gql.tada types the app's queries from one role's schema: the anonymous one, or
-// with --auth the editor's, which holds every query the app sends.
-export const tsconfigFrontend = (role: string) => `{
+export const tsconfigFrontend = (values: ProjectValues) => `{
   "compilerOptions": {
     "lib": ["ESNext", "DOM"],
     "target": "ESNext",
@@ -280,12 +321,12 @@ export const tsconfigFrontend = (role: string) => `{
     "jsx": "react-jsx",
     "allowImportingTsExtensions": true,
     "strict": true,
-    "skipLibCheck": true,
+${hasRestClient(values) ? '    "noUncheckedIndexedAccess": true,\n' : ""}    "skipLibCheck": true,
     "noEmit": true,
     "plugins": [
       {
         "name": "gql.tada/ts-plugin",
-        "schema": "./.graphoria/schemas/schema_${role}.graphql",
+        "schema": "./.graphoria/schemas/schema_${appRole(values)}.graphql",
         "tadaOutputLocation": "./web/graphql-env.d.ts"
       }
     ]
@@ -894,3 +935,64 @@ export const indexHtml = ({ name }: ProjectValues) => `<!doctype html>
 `;
 
 export const STYLES = `@import "tailwindcss";\n`;
+
+const onResponse = (indent: string) =>
+  `${indent}// The hooks look only for an error body, so a failure without one would
+${indent}// count as a success.
+${indent}onResponse({ response }) {
+${indent}  if (!response.ok) {
+${indent}    throw new Error(\`\${response.url}: \${response.status} \${response.statusText}\`);
+${indent}  }
+${indent}},
+`;
+
+const MIDDLEWARE_AUTH = `client.use(
+  {
+    // Read for every request: @graphoria/react replaces the token when it refreshes.
+    onRequest({ request }) {
+      const token = getAccessToken();
+      if (token) request.headers.set("Authorization", \`Bearer \${token}\`);
+    },
+  },
+  {
+${onResponse("    ")}  },
+);
+`;
+
+const MIDDLEWARE = `client.use({
+${onResponse("  ")}});
+`;
+
+export const apiTs = (values: ProjectValues) => {
+  const role = appRole(values);
+  return `import { QueryClient } from "@tanstack/react-query";
+import createFetchClient from "openapi-fetch";
+import createHooks from "openapi-react-query";
+${values.auth ? 'import { getAccessToken } from "@graphoria/react";\n' : ""}
+// \`bun run types\` writes this file, from the ${values.auth ? `${role}'s` : `${role} role's`} OpenAPI document.
+import type { paths } from "./openapi-env.d.ts";
+
+${values.auth ? `// The write operations answer an ${role}'s token only.\n` : ""}const client = createFetchClient<paths>({ baseUrl: "/rest" });
+
+${values.auth ? MIDDLEWARE_AUTH : MIDDLEWARE}
+export const $api = createHooks(client);
+
+// By default, a write made offline waits and is sent on reconnect.
+export const queryClient = new QueryClient({
+  defaultOptions: { mutations: { networkMode: "always" } },
+});
+`;
+};
+
+export const REST_PROVIDER_IMPORT = `import { QueryClientProvider } from "@tanstack/react-query";\n`;
+export const REST_QUERY_CLIENT_IMPORT = `import { queryClient } from "./api.ts";\n`;
+export const REST_HOOKS_IMPORT = `import { $api } from "./api.ts";\n`;
+
+/** web/frontend.tsx's <App />, inside the provider its REST hooks read their client from. */
+export const appElement = (values: ProjectValues, indent: string) =>
+  hasRestClient(values)
+    ? `${indent}<QueryClientProvider client={queryClient}>
+${indent}  <App />
+${indent}</QueryClientProvider>
+`
+    : `${indent}<App />\n`;

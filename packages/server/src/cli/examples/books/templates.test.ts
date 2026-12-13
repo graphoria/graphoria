@@ -1842,7 +1842,10 @@ describe("renderProject with the frontend", () => {
 
   it.each([
     { rest: false, call: "executeAdd({\n      input: { title, publishedYear: Number(year)," },
-    { rest: true, call: 'fetch("/rest/add-book"' },
+    {
+      rest: true,
+      call: "addBook.mutate({\n      body: { title, publishedYear: Number(year), authorId: Number(authorId) },\n    });",
+    },
   ])(
     "adds the book form, refreshing on the queue event or after the write, with --rest $rest",
     ({ rest, call }) => {
@@ -2184,17 +2187,26 @@ describe("renderProject with --auth --frontend", () => {
     expect(app).toContain('{error && <p className="text-red-600">{error}</p>}');
   });
 
-  it.each([false, true])(
-    "shows the add-book form and Publish to an editor only, with --rest %p",
-    (rest) => {
+  it.each([
+    {
+      rest: false,
+      form: /\{role === "editor" && \(\s*<form className="mb-8 space-y-2" onSubmit=\{addBook\}>/,
+      publish:
+        /\{role === "editor" && \(\s*<button[\s\S]*?onClick=\{\(\) => void publish\(book\.id\)\}[\s\S]*?Publish/,
+    },
+    {
+      rest: true,
+      form: /\{role === "editor" && \(\s*<form className="mb-8 space-y-2" onSubmit=\{submit\}>/,
+      publish:
+        /\{role === "editor" && \(\s*<button[\s\S]*?onClick=\{\(\) => publishBook\.mutate\(\{ body: \{ id: book\.id \} \}\)\}[\s\S]*?Publish/,
+    },
+  ])(
+    "shows the add-book form and Publish to an editor only, with --rest $rest",
+    ({ rest, form, publish }) => {
       const app = renderAuthWeb("pg", { rest })["web/App.tsx"]!;
 
-      expect(app).toMatch(
-        /\{role === "editor" && \(\s*<form className="mb-8 space-y-2" onSubmit=\{addBook\}>/,
-      );
-      expect(app).toMatch(
-        /\{role === "editor" && \(\s*<button[\s\S]*?onClick=\{\(\) => void publish\(book\.id\)\}[\s\S]*?Publish/,
-      );
+      expect(app).toMatch(form);
+      expect(app).toMatch(publish);
     },
   );
 
@@ -2216,13 +2228,60 @@ describe("renderProject with --auth --frontend", () => {
     );
   });
 
-  it("adds and publishes over REST with --rest, sending the token", () => {
-    const app = renderAuthWeb("pg", { rest: true })["web/App.tsx"]!;
-
-    expect(app).toContain('post("/rest/add-book", {');
-    expect(app).toContain('post("/rest/publish-book", { id });');
-    expect(app).toContain("Authorization: `Bearer ${getAccessToken()}`,");
+  // Otherwise the browser submits the form itself, which reloads the page.
+  it.each([
+    { rest: false, call: "const response = await executeAdd({" },
+    { rest: true, call: "addBook.mutate({" },
+  ])("prevents the add-book form's own submit, with --rest $rest", ({ rest, call }) => {
+    for (const files of [renderAuthWeb("pg", { rest }), renderWith({ frontend: true, rest })]) {
+      expect(files["web/App.tsx"]).toContain(`    event.preventDefault();\n    ${call}\n`);
+    }
   });
+
+  // A refused write leaves the form and the list alone.
+  it.each([
+    {
+      rabbitmq: false,
+      refresh:
+        "      // No queued event announces the book, so fetch the list again.\n" +
+        '      reexecute({ requestPolicy: "network-only" });\n',
+    },
+    {
+      rabbitmq: true,
+      refresh: "      // The list refreshes when the queued book-added event arrives.\n",
+    },
+  ])(
+    "clears the form and refreshes from the REST hooks' own onSuccess, with --rabbitmq $rabbitmq",
+    ({ rabbitmq, refresh }) => {
+      const addBook =
+        '  const addBook = $api.useMutation("post", "/add-book", {\n' +
+        "    onSuccess: () => {\n" +
+        refresh +
+        '      setTitle("");\n' +
+        '      setYear("");\n' +
+        "    },\n" +
+        "  });\n";
+      const publishBook =
+        '  const publishBook = $api.useMutation("post", "/publish-book", {\n' +
+        '    onSuccess: () => reexecute({ requestPolicy: "network-only" }),\n' +
+        "  });\n";
+      const signedIn = renderAuthWeb("pg", { rest: true, rabbitmq })["web/App.tsx"]!;
+      const open = renderWith({ frontend: true, rest: true, rabbitmq })["web/App.tsx"]!;
+
+      expect(signedIn).toContain(addBook + publishBook);
+      expect(open).toContain(addBook);
+      expect(open).not.toContain("publishBook");
+      for (const app of [signedIn, open]) {
+        expect(app.match(/set(Title|Year|AuthorId)\(""\)/g)).toEqual([
+          'setTitle("")',
+          'setYear("")',
+        ]);
+        for (const gone of ["fetch(", "getAccessToken", "useMutation("]) {
+          expect(app.replaceAll("$api.useMutation(", "")).not.toContain(gone);
+        }
+      }
+    },
+  );
 
   it("shows the catalog loading as a spinner by the heading, with or without login", () => {
     for (const app of [

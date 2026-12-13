@@ -34,10 +34,10 @@
   "files": [
     "src/**/*.ts",
     "!src/**/*.test.ts",
-    "!src/__test/**",
+    "!src/**/__test/**",
     "playgrounds/**/*.html",
     "dist",
-    "!dist/src/__test/**",
+    "!dist/src/**/__test/**",
     "!dist/bench/**",
     "!dist/**/*.test.*",
     "!dist/**/*.tsbuildinfo",
@@ -104,9 +104,13 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@tanstack/react-query": "5.108.7",
     "@trpc/client": "11.36.8",
     "@trpc/server": "11.36.8",
-    "@types/mssql": "12.3.2"
+    "@types/mssql": "12.3.2",
+    "openapi-fetch": "0.17.0",
+    "openapi-react-query": "0.5.4",
+    "openapi-typescript": "7.13.0"
   },
   "peerDependencies": {
     "@graphoria/ai": "0.7.1",

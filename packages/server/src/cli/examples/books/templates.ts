@@ -12,15 +12,21 @@ import {
   INDEX_FRONTEND,
   MYSQL_CONNECTION_OPTIONS,
   PROMETHEUS_YML,
+  REST_HOOKS_IMPORT,
+  REST_PROVIDER_IMPORT,
+  REST_QUERY_CLIENT_IMPORT,
   SERVER_CONNECTION,
   STYLES,
   TSCONFIG,
+  apiTs,
+  appElement,
   dockerCompose,
   dockerfile,
   dockerignore,
   dotEnv,
   gitignore,
   grafanaDatasources,
+  hasRestClient,
   indexHtml,
   packageJson,
   seedSchema,
@@ -662,12 +668,13 @@ const SEEDS: Record<DatabaseType, (values: ProjectValues) => string> = {
 };
 
 const frontendTsx = (values: ProjectValues) => {
+  const restClient = hasRestClient(values);
   if (!values.rabbitmq) {
     return `import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { Client, Provider, cacheExchange, fetchExchange } from "urql";
-
-import { App } from "./App.tsx";
+${restClient ? REST_PROVIDER_IMPORT : ""}
+${restClient ? REST_QUERY_CLIENT_IMPORT : ""}import { App } from "./App.tsx";
 
 const client = new Client({
   url: "/graphql",
@@ -679,8 +686,7 @@ const client = new Client({
 const app = (
   <StrictMode>
     <Provider value={client}>
-      <App />
-    </Provider>
+${appElement(values, "      ")}    </Provider>
   </StrictMode>
 );
 
@@ -699,8 +705,8 @@ import { createRoot } from "react-dom/client";
 import { Client, Provider, cacheExchange, fetchExchange } from "urql";
 import { subscriptionExchange } from "@urql/core";
 import { createClient as createWSClient } from "graphql-ws";
-
-import { App } from "./App.tsx";
+${restClient ? REST_PROVIDER_IMPORT : ""}
+${restClient ? REST_QUERY_CLIENT_IMPORT : ""}import { App } from "./App.tsx";
 
 // Graphoria upgrades GET /graphql to its websocket; the queued book-added
 // events arrive through the events_onBookAdded subscription.
@@ -731,8 +737,7 @@ const client = new Client({
 const app = (
   <StrictMode>
     <Provider value={client}>
-      <App />
-    </Provider>
+${appElement(values, "      ")}    </Provider>
   </StrictMode>
 );
 
@@ -773,16 +778,14 @@ const AUTH_SUBSCRIPTION_EXCHANGE = `      subscriptionExchange({
       }),
 `;
 
-const frontendTsxAuth = ({
-  rabbitmq,
-}: ProjectValues) => `import { StrictMode, useMemo } from "react";
+const frontendTsxAuth = (values: ProjectValues) => `import { StrictMode, useMemo } from "react";
 import type { ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { Client, Provider, cacheExchange, fetchExchange } from "urql";
-${rabbitmq ? 'import { subscriptionExchange } from "@urql/core";\nimport { createClient as createWSClient } from "graphql-ws";\n' : ""}import { AuthProvider, getAccessToken, ${rabbitmq ? "subscribeAccessToken, " : ""}useAuth } from "@graphoria/react";
+${values.rabbitmq ? 'import { subscriptionExchange } from "@urql/core";\nimport { createClient as createWSClient } from "graphql-ws";\n' : ""}${hasRestClient(values) ? REST_PROVIDER_IMPORT : ""}import { AuthProvider, getAccessToken, ${values.rabbitmq ? "subscribeAccessToken, " : ""}useAuth } from "@graphoria/react";
 
-import { App, type Role } from "./App.tsx";
-${rabbitmq ? AUTH_WS_CLIENT : ""}
+${hasRestClient(values) ? REST_QUERY_CLIENT_IMPORT : ""}import { App, type Role } from "./App.tsx";
+${values.rabbitmq ? AUTH_WS_CLIENT : ""}
 // Every request carries the signed-in user's access token; without one the
 // server reads it as anonymous.
 const createClient = () =>
@@ -797,7 +800,7 @@ const createClient = () =>
     exchanges: [
       cacheExchange,
       fetchExchange,
-${rabbitmq ? AUTH_SUBSCRIPTION_EXCHANGE : ""}    ],
+${values.rabbitmq ? AUTH_SUBSCRIPTION_EXCHANGE : ""}    ],
   });
 
 // A new client per role: no cached result crosses a login or a logout.
@@ -811,8 +814,7 @@ const app = (
   <StrictMode>
     <AuthProvider<Role>>
       <GraphQLProvider>
-        <App />
-      </GraphQLProvider>
+${appElement(values, "        ")}      </GraphQLProvider>
     </AuthProvider>
   </StrictMode>
 );
@@ -846,10 +848,12 @@ const BOOK_ADDED_REFRESH = `  const [subscription] = useSubscription({ query: Bo
   }, [subscription.data, reexecute]);
 `;
 
-const urqlHooks = ({ rest, rabbitmq }: ProjectValues) =>
-  [...(rest ? [] : ["useMutation"]), "useQuery", ...(rabbitmq ? ["useSubscription"] : [])].join(
-    ", ",
-  );
+const urqlHooks = (values: ProjectValues) =>
+  [
+    ...(hasRestClient(values) ? [] : ["useMutation"]),
+    "useQuery",
+    ...(values.rabbitmq ? ["useSubscription"] : []),
+  ].join(", ");
 
 const ADD_BOOK_MUTATION = `const AddBookMutation = graphql(\`
   mutation AddBook($input: addBookInput!) {
@@ -863,28 +867,63 @@ const ADD_BOOK_MUTATION = `const AddBookMutation = graphql(\`
 const ADD_BOOK_HOOK = `  const [, executeAdd] = useMutation(AddBookMutation);
 `;
 
-const ADD_BOOK_GRAPHQL = `    const response = await executeAdd({
+// What follows an added book: a fresh list, and the form cleared for the author's next one.
+const bookAdded = ({ rabbitmq }: ProjectValues, indent: string) =>
+  [
+    ...(rabbitmq
+      ? ["// The list refreshes when the queued book-added event arrives."]
+      : [
+          "// No queued event announces the book, so fetch the list again.",
+          'reexecute({ requestPolicy: "network-only" });',
+        ]),
+    'setTitle("");',
+    'setYear("");',
+  ]
+    .map((line) => `${indent}${line}\n`)
+    .join("");
+
+const addBookGraphQL = (
+  values: ProjectValues,
+  handler: string,
+) => `  const ${handler} = async (event: SubmitEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const response = await executeAdd({
       input: { title, publishedYear: Number(year), authorId: Number(authorId) },
     });
     if (response.error) return;
+${bookAdded(values, "    ")}  };
 `;
 
-const ADD_BOOK_FETCH = `    const response = await fetch("/rest/add-book", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ title, publishedYear: Number(year), authorId: Number(authorId) }),
+const PUBLISH_BOOK_REST_HOOK = `  const publishBook = $api.useMutation("post", "/publish-book", {
+    onSuccess: () => reexecute({ requestPolicy: "network-only" }),
+  });
+`;
+
+const addBookRest = (
+  values: ProjectValues,
+) => `  // onSuccess belongs here: callbacks passed to mutate() run only for the latest call.
+  const addBook = $api.useMutation("post", "/add-book", {
+    onSuccess: () => {
+${bookAdded(values, "      ")}    },
+  });
+${values.auth && !values.trpc ? PUBLISH_BOOK_REST_HOOK : ""}
+  const submit = (event: SubmitEvent<HTMLFormElement>): void => {
+    event.preventDefault();
+    addBook.mutate({
+      body: { title, publishedYear: Number(year), authorId: Number(authorId) },
     });
-    if (!response.ok) return;
+  };
 `;
 
 const appTsx = (values: ProjectValues) => {
   const schema = seedSchema(values);
+  const restClient = hasRestClient(values);
 
   return `import { ${values.rabbitmq ? "useEffect, " : ""}useState } from "react";
 import type { SubmitEvent } from "react";
 import { ${urqlHooks(values)} } from "urql";
 
-import { graphql } from "./graphql.ts";
+${restClient ? REST_HOOKS_IMPORT : ""}import { graphql } from "./graphql.ts";
 
 const AuthorsQuery = graphql(\`
   query Authors {
@@ -899,24 +938,15 @@ const AuthorsQuery = graphql(\`
     }
   }
 \`);
-${values.rabbitmq ? BOOK_ADDED_SUBSCRIPTION : ""}${values.rest ? "" : `\n${ADD_BOOK_MUTATION}`}
+${values.rabbitmq ? BOOK_ADDED_SUBSCRIPTION : ""}${restClient ? "" : `\n${ADD_BOOK_MUTATION}`}
 export function App() {
   const [{ data, fetching, error }, reexecute] = useQuery({ query: AuthorsQuery });
-${values.rest ? "" : ADD_BOOK_HOOK}${values.rabbitmq ? BOOK_ADDED_REFRESH : ""}
+${restClient ? "" : ADD_BOOK_HOOK}${values.rabbitmq ? BOOK_ADDED_REFRESH : ""}
   const [title, setTitle] = useState("");
   const [year, setYear] = useState("");
   const [authorId, setAuthorId] = useState("");
 
-  const submit = async (event: SubmitEvent<HTMLFormElement>) => {
-    event.preventDefault();
-${values.rest ? ADD_BOOK_FETCH : ADD_BOOK_GRAPHQL}${
-    values.rabbitmq
-      ? "    // The list refreshes when the queued book-added event arrives.\n"
-      : '    // No queued event announces the book, so fetch the list again.\n    reexecute({ requestPolicy: "network-only" });\n'
-  }    setTitle("");
-    setYear("");
-  };
-
+${restClient ? addBookRest(values) : addBookGraphQL(values, "submit")}
   return (
     <main className="mx-auto max-w-2xl p-8 font-sans">
       <div className="mb-6 flex items-center gap-3">
@@ -1030,18 +1060,6 @@ const BOOK_REFRESH_AUTH = `  const [subscriptionAdded] = useSubscription({
   }, [subscriptionPublished.data, reexecute]);
 `;
 
-// The GraphQL client sends the token itself; a REST call has to.
-const POST = `const post = (path: string, body: object) =>
-  fetch(path, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: \`Bearer \${getAccessToken()}\`,
-    },
-    body: JSON.stringify(body),
-  });
-`;
-
 const PUBLISH_BOOK_MUTATION = `
 const PublishBookMutation = graphql(\`
   mutation PublishBook($input: publishBookInput!) {
@@ -1055,27 +1073,19 @@ const PublishBookMutation = graphql(\`
 const PUBLISH_BOOK_HOOK = `  const [, executePublish] = useMutation(PublishBookMutation);
 `;
 
-const ADD_BOOK_POST = `    const response = await post("/rest/add-book", {
-      title,
-      publishedYear: Number(year),
-      authorId: Number(authorId),
-    });
-    if (!response.ok) return;
-`;
+const editorMutations = ({ trpc }: ProjectValues) => `
+// The write operations answer an editor's token only.
+${ADD_BOOK_MUTATION}${trpc ? "" : PUBLISH_BOOK_MUTATION}`;
 
-const PUBLISH_GRAPHQL = `  const publish = async (id: number) => {
+const PUBLISH_GRAPHQL = `
+  const publish = async (id: number) => {
     const response = await executePublish({ input: { id } });
     if (!response.error) reexecute({ requestPolicy: "network-only" });
   };
 `;
 
-const PUBLISH_REST = `  const publish = async (id: number) => {
-    const response = await post("/rest/publish-book", { id });
-    if (response.ok) reexecute({ requestPolicy: "network-only" });
-  };
-`;
-
-const PUBLISH_TRPC = `  const publish = async (id: number) => {
+const PUBLISH_TRPC = `
+  const publish = async (id: number) => {
     try {
       await trpc.publishBook.mutate({ id });
     } catch {
@@ -1087,14 +1097,16 @@ const PUBLISH_TRPC = `  const publish = async (id: number) => {
 
 const appTsxAuth = (values: ProjectValues) => {
   const schema = seedSchema(values);
-  const publishOverGraphQL = !values.trpc && !values.rest;
+  const restClient = hasRestClient(values);
+  const publishOverGraphQL = !values.trpc && !restClient;
+  const publishOverRest = !values.trpc && restClient;
 
   return `import { ${values.rabbitmq ? "useEffect, " : ""}useState } from "react";
 import type { SubmitEvent } from "react";
 import { ${urqlHooks(values)} } from "urql";
-import { ${values.rest ? "getAccessToken, " : ""}useAuth } from "@graphoria/react";
+import { useAuth } from "@graphoria/react";
 
-import { graphql } from "./graphql.ts";
+${restClient ? REST_HOOKS_IMPORT : ""}import { graphql } from "./graphql.ts";
 ${values.trpc ? 'import { trpc } from "./trpc.ts";\n' : ""}
 export type Role = "reader" | "editor";
 
@@ -1123,9 +1135,7 @@ const CatalogQuery = graphql(\`
     }
   }
 \`);
-${values.rabbitmq ? BOOK_SUBSCRIPTIONS_AUTH : ""}
-// The write operations answer an editor's token only.
-${values.rest ? POST : ADD_BOOK_MUTATION}${publishOverGraphQL ? PUBLISH_BOOK_MUTATION : ""}
+${values.rabbitmq ? BOOK_SUBSCRIPTIONS_AUTH : ""}${restClient ? "" : editorMutations(values)}
 export function App() {
   const { user } = useAuth<Role>();
   return user ? <Catalog role={user.role} /> : <SignIn />;
@@ -1188,22 +1198,12 @@ function SignIn() {
 function Catalog({ role }: { role: Role }) {
   const { logout } = useAuth<Role>();
   const [{ data, fetching, error }, reexecute] = useQuery({ query: CatalogQuery });
-${values.rest ? "" : ADD_BOOK_HOOK}${publishOverGraphQL ? PUBLISH_BOOK_HOOK : ""}${values.rabbitmq ? BOOK_REFRESH_AUTH : ""}
+${restClient ? "" : ADD_BOOK_HOOK}${publishOverGraphQL ? PUBLISH_BOOK_HOOK : ""}${values.rabbitmq ? BOOK_REFRESH_AUTH : ""}
   const [title, setTitle] = useState("");
   const [year, setYear] = useState("");
   const [authorId, setAuthorId] = useState("");
 
-  const addBook = async (event: SubmitEvent<HTMLFormElement>) => {
-    event.preventDefault();
-${values.rest ? ADD_BOOK_POST : ADD_BOOK_GRAPHQL}${
-    values.rabbitmq
-      ? "    // The list refreshes when the queued book-added event arrives.\n"
-      : '    // No queued event announces the book, so fetch the list again.\n    reexecute({ requestPolicy: "network-only" });\n'
-  }    setTitle("");
-    setYear("");
-  };
-
-${values.trpc ? PUBLISH_TRPC : values.rest ? PUBLISH_REST : PUBLISH_GRAPHQL}
+${restClient ? addBookRest(values) : addBookGraphQL(values, "addBook")}${values.trpc ? PUBLISH_TRPC : ""}${publishOverGraphQL ? PUBLISH_GRAPHQL : ""}
   return (
     <main className="mx-auto max-w-2xl p-8 font-sans">
       <div className="mb-6 flex items-center justify-between">
@@ -1226,7 +1226,7 @@ ${values.trpc ? PUBLISH_TRPC : values.rest ? PUBLISH_REST : PUBLISH_GRAPHQL}
         </p>
       </div>
       {role === "editor" && (
-        <form className="mb-8 space-y-2" onSubmit={addBook}>
+        <form className="mb-8 space-y-2" onSubmit={${restClient ? "submit" : "addBook"}}>
           <input
             className="block w-full rounded border border-gray-300 p-2"
             placeholder="Title"
@@ -1281,7 +1281,7 @@ ${values.trpc ? PUBLISH_TRPC : values.rest ? PUBLISH_REST : PUBLISH_GRAPHQL}
                             <button
                               className="ml-2 text-sm underline"
                               type="button"
-                              onClick={() => void publish(book.id)}
+                              onClick={() => ${publishOverRest ? "publishBook.mutate({ body: { id: book.id } })" : "void publish(book.id)"}}
                             >
                               Publish
                             </button>
@@ -1345,9 +1345,7 @@ export const renderProject = (
   versions: Versions,
 ): Record<string, string> => ({
   "package.json": packageJson(values, versions),
-  "tsconfig.json": values.frontend
-    ? tsconfigFrontend(values.auth ? "editor" : "anonymous")
-    : TSCONFIG,
+  "tsconfig.json": values.frontend ? tsconfigFrontend(values) : TSCONFIG,
   "graphoria.ts": graphoriaConfig(values),
   "repository.ts": repository(values),
   "index.ts": values.frontend ? INDEX_FRONTEND : INDEX,
@@ -1359,6 +1357,7 @@ export const renderProject = (
   "seed.sql": SEEDS[values.database](values),
   ...(values.trpc && { "graphoria-env.d.ts": EMPTY_OPERATION_TYPES }),
   ...(values.frontend && frontendFiles(values)),
+  ...(hasRestClient(values) && { "web/api.ts": apiTs(values) }),
   ...(values.frontend && values.auth && values.trpc && { "web/trpc.ts": TRPC_TS }),
   ...(values.metrics && {
     "prometheus.yml": PROMETHEUS_YML,
