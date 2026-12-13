@@ -655,6 +655,44 @@ describe("references of the document", () => {
     });
     return generateOpenAPI({ role, options });
   };
+  const operation = (path: string, { body, queryParams, pathParams, output }: z.ZodRawShape) => ({
+    type: "mutation",
+    handler: () => null,
+    output: output ?? z.boolean(),
+    rest: { path, method: "POST", pathParams, queryParams, body },
+  });
+  // oxlint-disable-next-line typescript/no-explicit-any
+  const post = (document: OpenAPIV3_1.Document, path: string) => document.paths![path]!.post as any;
+  const bodyOf = (document: OpenAPIV3_1.Document, path: string) =>
+    post(document, path).requestBody?.content["application/json"].schema;
+  const answerOf = (document: OpenAPIV3_1.Document, path: string) =>
+    post(document, path).responses[200].content["application/json"].schema;
+  const ownSchemas = Object.keys(documentOf({}).components!.schemas!);
+  const addedSchemas = (document: OpenAPIV3_1.Document) =>
+    Object.keys(document.components!.schemas!)
+      .filter((name) => !ownSchemas.includes(name))
+      .sort();
+
+  const Book = z.object({ title: z.string() }).meta({ id: "Book" });
+  const bookSchema = {
+    type: "object",
+    properties: { title: { type: "string" } },
+    required: ["title"],
+  };
+  const Category = z.object({
+    name: z.string(),
+    get children() {
+      return z.array(Category);
+    },
+  });
+  const categorySchema = (name: string) => ({
+    type: "object",
+    properties: {
+      name: { type: "string" },
+      children: { type: "array", items: { $ref: `#/components/schemas/${name}` } },
+    },
+    required: ["name", "children"],
+  });
 
   const expectSelfContained = async (document: OpenAPIV3_1.Document) => {
     expect(danglingRefs(document)).toEqual([]);
@@ -662,6 +700,108 @@ describe("references of the document", () => {
     expect({ errors, exitCode }).toEqual({ errors: "", exitCode: 0 });
     return types;
   };
+
+  it("holds a schema with an id as a component, wherever an operation names it", async () => {
+    const document = documentOf({
+      nested: operation("/nested/:key", {
+        pathParams: z.object({ key: z.string().meta({ id: "Key" }) }),
+        queryParams: z.object({ filter: Book.optional() }),
+        body: z.object({ book: Book }),
+        output: z.array(Book),
+      }),
+    });
+
+    const book = { $ref: "#/components/schemas/Book" };
+    expect(document.components!.schemas).toMatchObject({
+      Book: bookSchema,
+      Key: { type: "string" },
+    });
+    expect(addedSchemas(document)).toEqual(["Book", "Key"]);
+    expect(post(document, "/nested/{key}").parameters).toEqual([
+      { name: "key", in: "path", required: true, schema: { $ref: "#/components/schemas/Key" } },
+      { name: "filter", in: "query", required: false, schema: book },
+    ]);
+    expect(bodyOf(document, "/nested/{key}").properties).toEqual({ book });
+    expect(answerOf(document, "/nested/{key}")).toEqual({ type: "array", items: book });
+    expect(JSON.stringify(document)).not.toContain("$defs");
+    await expectSelfContained(document);
+  });
+
+  it("reads the parameters and the body of a route whose whole schema has an id", async () => {
+    const document = documentOf({
+      whole: operation("/whole/:slug", {
+        pathParams: z.object({ slug: z.string() }).meta({ id: "Params" }),
+        queryParams: z.object({ page: z.number(), size: z.number().optional() }).meta({ id: "Q" }),
+        body: Book,
+        output: Book,
+      }),
+    });
+
+    expect(post(document, "/whole/{slug}").parameters).toEqual([
+      { name: "slug", in: "path", required: true, schema: { type: "string" } },
+      { name: "page", in: "query", required: true, schema: { type: "number" } },
+      { name: "size", in: "query", required: false, schema: { type: "number" } },
+    ]);
+    expect(bodyOf(document, "/whole/{slug}")).toEqual({ $ref: "#/components/schemas/Book" });
+    expect(answerOf(document, "/whole/{slug}")).toEqual({ $ref: "#/components/schemas/Book" });
+    await expectSelfContained(document);
+  });
+
+  it("names a recursive schema without an id after its operation", async () => {
+    const document = documentOf({
+      "save/category": operation("/categories", {
+        queryParams: z.object({ under: Category.optional() }),
+        body: Category,
+        output: z.object({ saved: Category, extra: z.json() }),
+      }),
+    });
+
+    const { schemas } = document.components!;
+    expect(addedSchemas(document)).toEqual([
+      "save_category_body",
+      "save_category_output_schema0",
+      "save_category_output_schema1",
+      "save_category_query_schema0",
+    ]);
+    expect(schemas!["save_category_body"]).toEqual(categorySchema("save_category_body") as never);
+    expect(bodyOf(document, "/categories")).toEqual({
+      $ref: "#/components/schemas/save_category_body",
+    });
+    await expectSelfContained(document);
+  });
+
+  it("keeps apart two schemas with one id, and an id the document already uses", async () => {
+    const other = z.object({ isbn: z.number() }).meta({ id: "Book" });
+    const Shelf = (book: z.ZodType) => z.object({ book }).meta({ id: "Shelf" });
+    const document = documentOf({
+      first: operation("/first", { body: Shelf(Book) }),
+      second: operation("/second", { body: Shelf(other) }),
+      third: operation("/third", { body: Shelf(Book) }),
+      fourth: operation("/fourth", {
+        body: z.object({ mine: z.string() }).meta({ id: "ValidationError" }),
+      }),
+    });
+
+    const { schemas } = document.components!;
+    const shelfOf = (path: string) =>
+      // oxlint-disable-next-line typescript/no-explicit-any
+      schemas![bodyOf(document, path).$ref.split("/").pop()] as any;
+    const bookOf = (path: string) =>
+      schemas![shelfOf(path).properties.book.$ref.split("/").pop() as string];
+
+    expect(bookOf("/first")).toEqual(bookSchema as never);
+    expect(Object.keys(bookOf("/second")!.properties!)).toEqual(["isbn"]);
+    expect(bodyOf(document, "/third")).toEqual(bodyOf(document, "/first"));
+    expect(addedSchemas(document)).toEqual([
+      "Book",
+      "Book_2",
+      "Shelf",
+      "Shelf_2",
+      "ValidationError_2",
+    ]);
+    expect(Object.keys(schemas!["ValidationError"]!.properties!)).toContain("fields");
+    await expectSelfContained(document);
+  });
 
   it("holds what a remote REST API shares between its paths", async () => {
     const shop = transformRemoteREST(sharedComponentsSpec, { name: "shop" });
