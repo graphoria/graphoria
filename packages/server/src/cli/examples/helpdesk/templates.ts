@@ -762,7 +762,7 @@ import { Client, Provider, cacheExchange, fetchExchange } from "urql";
 import { subscriptionExchange } from "@urql/core";
 import { createClient as createWSClient } from "graphql-ws";
 ${auth ? AUTH_IMPORTS : ""}
-import { App, type Role } from "./App.tsx";
+import { App${auth ? ", type Role" : ""} } from "./App.tsx";
 ${auth ? AUTH_WS_CLIENT : PLAIN_WS_CLIENT}
 const createClient = () =>
   new Client({
@@ -822,17 +822,93 @@ if (import.meta.hot) {
 `;
 };
 
+// What an agent runs. Only --auth signs one in, and grants the operations.
+const agentActions = (values: ProjectValues) => `  const [assignee, setAssignee] = useState("");
+  const [author, setAuthor] = useState("");
+  const [body, setBody] = useState("");
+
+  const post = (path: string, payload: object) =>
+    fetch(path, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + getAccessToken(),
+      },
+      body: JSON.stringify(payload),
+    });
+
+  const assign = async (id: number) => {
+    // The list refreshes when the table subscription sees the new assignee.
+    await post("/rest/assign-ticket", { id, assignee });
+  };
+
+${
+  values.trpc
+    ? `  const resolve = async (id: number) => {
+    // The list refreshes when the table subscription sees the new status.
+    try {
+      await trpc.resolveTicket.mutate({ id });
+    } catch {
+      return;
+    }
+  };`
+    : `  const resolve = async (id: number) => {
+    // The list refreshes when the table subscription sees the new status.
+    await post("/rest/resolve-ticket", { id });
+  };`
+}
+
+  const comment = async (ticketId: number) => {
+    const response = await post("/rest/add-comment", { ticketId, author, body });
+    if (!response.ok) return;
+    // The subscription watches tickets, not their comments.
+    reexecute({ requestPolicy: "network-only" });
+    setBody("");
+  };
+`;
+
+const AGENT_PANEL = `      {role === "agent" && current && (
+        <section className="mt-8 space-y-2 rounded border border-gray-200 p-4">
+          <h2 className="text-xl font-semibold">Agent actions</h2>
+          <input
+            className="block w-full rounded border border-gray-300 p-2"
+            placeholder="Assignee"
+            value={assignee}
+            onChange={(event) => setAssignee(event.target.value)}
+          />
+          <button className="rounded bg-black px-3 py-1 text-white" type="button" onClick={() => void assign(current!.id)}>
+            Assign
+          </button>
+          <button className="rounded bg-black px-3 py-1 text-white" type="button" onClick={() => void resolve(current!.id)}>
+            Resolve
+          </button>
+          <input
+            className="block w-full rounded border border-gray-300 p-2"
+            placeholder="Your name"
+            value={author}
+            onChange={(event) => setAuthor(event.target.value)}
+          />
+          <textarea
+            className="block w-full rounded border border-gray-300 p-2"
+            placeholder="Reply"
+            value={body}
+            onChange={(event) => setBody(event.target.value)}
+          />
+          <button className="rounded bg-black px-3 py-1 text-white" type="button" onClick={() => void comment(current!.id)}>
+            Comment
+          </button>
+        </section>
+      )}
+`;
+
 const appTsx = (values: ProjectValues) => {
   const schema = seedSchema(values);
   const auth = values.auth;
   return `import { useEffect, useState } from "react";
-import type { SubmitEvent } from "react";
-import { useQuery, useSubscription } from "urql";
+${auth ? 'import type { SubmitEvent } from "react";\n' : ""}import { useQuery, useSubscription } from "urql";
 ${auth ? 'import { getAccessToken, useAuth } from "@graphoria/react";\n' : ""}
 import { graphql } from "./graphql.ts";
-${values.trpc && auth ? 'import { trpc } from "./trpc.ts";\n' : ""}
-export type Role = "requester" | "agent";
-
+${values.trpc && auth ? 'import { trpc } from "./trpc.ts";\n' : ""}${auth ? '\nexport type Role = "requester" | "agent";\n' : ""}
 const TicketsQuery = graphql(\`
   query Tickets {
     ${schema}_tickets(orderBy: { created_at: DESC }) {
@@ -924,7 +1000,7 @@ ${
 }
 }
 
-function Inbox({ role }: { role${auth ? "" : "?"}: Role }) {
+function Inbox(${auth ? "{ role }: { role: Role }" : ""}) {
 ${auth ? `  const { logout } = useAuth<Role>();\n` : ""}  const [{ data, fetching, error }, reexecute] = useQuery({ query: TicketsQuery });
   const [event] = useSubscription({ query: TicketEvents });
 
@@ -933,56 +1009,9 @@ ${auth ? `  const { logout } = useAuth<Role>();\n` : ""}  const [{ data, fetchin
   }, [event.data, reexecute]);
 
   const [selected, setSelected] = useState<number | null>(null);
-  const [assignee, setAssignee] = useState("");
-  const [author, setAuthor] = useState("");
-  const [body, setBody] = useState("");
-
-  const post = (path: string, payload: object) =>
-    fetch(path, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",${
-          auth
-            ? `
-        Authorization: "Bearer " + getAccessToken(),`
-            : ""
-        }
-      },
-      body: JSON.stringify(payload),
-    });
-
-  const assign = async (id: number) => {
-    // The list refreshes when the table subscription sees the new assignee.
-    await post("/rest/assign-ticket", { id, assignee });
-  };
-
-${
-  values.trpc
-    ? `  const resolve = async (id: number) => {
-    // The list refreshes when the table subscription sees the new status.
-    try {
-      await trpc.resolveTicket.mutate({ id });
-    } catch {
-      return;
-    }
-  };`
-    : `  const resolve = async (id: number) => {
-    // The list refreshes when the table subscription sees the new status.
-    await post("/rest/resolve-ticket", { id });
-  };`
-}
-
-  const comment = async (ticketId: number) => {
-    const response = await post("/rest/add-comment", { ticketId, author, body });
-    if (!response.ok) return;
-    // The subscription watches tickets, not their comments.
-    reexecute({ requestPolicy: "network-only" });
-    setBody("");
-  };
-
+${auth ? agentActions(values) : ""}
   const tickets = data?.${schema}_tickets ?? [];
-  const current = tickets.find((ticket) => ticket.id === selected) ?? null;
-
+${auth ? "  const current = tickets.find((ticket) => ticket.id === selected) ?? null;\n" : ""}
   return (
     <main className="mx-auto max-w-3xl p-8 font-sans">
       <div className="mb-6 flex items-center justify-between">
@@ -1024,39 +1053,7 @@ ${
           </li>
         ))}
       </ul>
-      {role === "agent" && current && (
-        <section className="mt-8 space-y-2 rounded border border-gray-200 p-4">
-          <h2 className="text-xl font-semibold">Agent actions</h2>
-          <input
-            className="block w-full rounded border border-gray-300 p-2"
-            placeholder="Assignee"
-            value={assignee}
-            onChange={(event) => setAssignee(event.target.value)}
-          />
-          <button className="rounded bg-black px-3 py-1 text-white" type="button" onClick={() => void assign(current!.id)}>
-            Assign
-          </button>
-          <button className="rounded bg-black px-3 py-1 text-white" type="button" onClick={() => void resolve(current!.id)}>
-            Resolve
-          </button>
-          <input
-            className="block w-full rounded border border-gray-300 p-2"
-            placeholder="Your name"
-            value={author}
-            onChange={(event) => setAuthor(event.target.value)}
-          />
-          <textarea
-            className="block w-full rounded border border-gray-300 p-2"
-            placeholder="Reply"
-            value={body}
-            onChange={(event) => setBody(event.target.value)}
-          />
-          <button className="rounded bg-black px-3 py-1 text-white" type="button" onClick={() => void comment(current!.id)}>
-            Comment
-          </button>
-        </section>
-      )}
-    </main>
+${auth ? AGENT_PANEL : ""}    </main>
   );
 }
 `;

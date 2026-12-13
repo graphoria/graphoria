@@ -216,9 +216,13 @@ describe("helpdesk frontend", () => {
     }
   });
 
-  it("hides agent actions without auth", () => {
-    const app = renderProject({ ...BASE, frontend: true, auth: false }, VERSIONS)["web/App.tsx"]!;
-    expect(app).toContain('role === "agent"');
+  // No role signs in to run them, and the anonymous role is granted no operation.
+  it.each([false, true])("leaves the agent actions out without auth, with --trpc %p", (trpc) => {
+    const app = renderProject({ ...BASE, frontend: true, auth: false, trpc }, VERSIONS)[
+      "web/App.tsx"
+    ]!;
+    for (const marker of ["Agent actions", "/rest/", "trpc."]) expect(app).not.toContain(marker);
+    expect(app).toContain("return <Inbox />;");
   });
 
   it("sends the agent resolve through tRPC with --trpc", () => {
