@@ -35,4 +35,6 @@ export type RemoteRESTResolved = {
   openApiPaths: Record<string, OpenAPIV3_1.PathItemObject>;
   /** Prefixed component schemas for merging */
   openApiSchemas: Record<string, OpenAPIV3_1.SchemaObject>;
+  /** The other prefixed components that the paths and schemas refer to, for merging */
+  openApiComponents: Omit<OpenAPIV3_1.ComponentsObject, "schemas" | "securitySchemes">;
 };

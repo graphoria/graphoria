@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 
 import type { OpenAPIV3_1 } from "openapi-types";
 
+import { sharedComponentsSpec } from "../__test/openApiDocument";
 import { transformRemoteREST } from "./transform";
 
 const buildTestSpec = (
@@ -235,6 +236,165 @@ describe("Remote REST Transform", () => {
     expect(response.links).toEqual({ next: { operationId: "getOrder" } });
     expect(result.openApiPaths["/shop/orders"]!.get!.responses!["404"]).toBeNull();
     expect(JSON.stringify(result.openApiPaths)).not.toContain("internal");
+  });
+
+  it("copies the shared components its paths reach, under the prefix", () => {
+    const upstream = structuredClone(sharedComponentsSpec);
+
+    const { openApiPaths, openApiComponents } = transformRemoteREST(sharedComponentsSpec, {
+      name: "shop",
+    });
+
+    expect(sharedComponentsSpec).toEqual(upstream);
+    expect(
+      Object.fromEntries(
+        Object.entries(openApiComponents).map(([section, shared]) => [
+          section,
+          Object.keys(shared).sort(),
+        ]),
+      ),
+    ).toEqual({
+      parameters: ["shop_Limit", "shop_Trace"],
+      examples: ["shop_Few"],
+      headers: ["shop_Total"],
+      links: ["shop_Again"],
+      responses: ["shop_Failure", "shop_Pets"],
+      requestBodies: ["shop_Pet"],
+      callbacks: ["shop_Adopted"],
+      pathItems: ["shop_Adopted"],
+    });
+
+    const pets = openApiPaths["/shop/pets"]!;
+    expect(pets.parameters).toEqual([{ $ref: "#/components/parameters/shop_Trace" }]);
+    expect(pets.get!.parameters).toEqual([{ $ref: "#/components/parameters/shop_Limit" }]);
+    expect(pets.get!.responses).toEqual({
+      "200": { $ref: "#/components/responses/shop_Pets" },
+      default: { $ref: "#/components/responses/shop_Failure" },
+    });
+    expect(openApiComponents.parameters!["shop_Limit"]).toEqual({
+      name: "limit",
+      in: "query",
+      schema: { $ref: "#/components/schemas/shop_Limit" },
+      examples: { few: { $ref: "#/components/examples/shop_Few" } },
+    });
+  });
+
+  it("points a reference into another path at the prefixed one", () => {
+    const { openApiPaths, openApiComponents } = transformRemoteREST(sharedComponentsSpec, {
+      name: "shop",
+    });
+
+    const created = openApiPaths["/shop/pets"]!.post!.responses![
+      "201"
+    ] as OpenAPIV3_1.ResponseObject;
+    expect(created.content!["application/json"].schema).toEqual({
+      $ref: "#/paths/~1shop~1pets~1%7Bid%7D/get/responses/200/content/application~1json/schema",
+    });
+    expect(openApiComponents.links!["shop_Again"]).toEqual({
+      operationRef: "#/paths/~1shop~1pets/get",
+    });
+  });
+
+  it("keeps the upstream's own server out of the shared links and responses", () => {
+    const { openApiComponents } = transformRemoteREST(sharedComponentsSpec, { name: "shop" });
+
+    expect(JSON.stringify(openApiComponents)).not.toContain("internal");
+  });
+
+  it("points a discriminator's mapping at the prefixed schemas", () => {
+    const mapping = {
+      cat: "#/components/schemas/Cat",
+      dog: "Dog",
+      bird: "#/components/schemas/Bird",
+      fish: "https://example.com/fish.json",
+    };
+    const spec = buildTestSpec(
+      {},
+      {
+        Pet: { oneOf: [], discriminator: { propertyName: "kind", mapping } },
+        // Not a discriminator: a property by that name.
+        Cat: {
+          type: "object",
+          properties: { discriminator: { $ref: "#/components/schemas/Dog" } },
+        },
+        Dog: { type: "object", properties: { discriminator: { type: "string" } } },
+      },
+    );
+
+    const { openApiSchemas } = transformRemoteREST(spec, { name: "shop" });
+
+    expect(openApiSchemas["shop_Pet"]!.discriminator).toEqual({
+      propertyName: "kind",
+      mapping: {
+        cat: "#/components/schemas/shop_Cat",
+        dog: "#/components/schemas/shop_Dog",
+        fish: "https://example.com/fish.json",
+      },
+    });
+    expect(openApiSchemas["shop_Cat"]!.properties).toEqual({
+      discriminator: { $ref: "#/components/schemas/shop_Dog" },
+    });
+    expect(openApiSchemas["shop_Dog"]!.properties).toEqual({ discriminator: { type: "string" } });
+  });
+
+  it("drops a reference the upstream spec itself leaves unresolved", () => {
+    const spec = buildTestSpec(
+      {
+        "/orders": {
+          get: {
+            parameters: [{ $ref: "#/components/parameters/Missing" }],
+            responses: { "200": { $ref: "#/components/responses/Missing" } },
+          },
+        },
+      },
+      {
+        Order: {
+          type: "object",
+          properties: {
+            total: { description: "The total", $ref: "#/definitions/Money" } as never,
+            parent: { $ref: "#" },
+            item: { $ref: "#/components/schemas/Item/properties/id" },
+            // A bundler's pointer can go through another reference.
+            buyer: { $ref: "#/components/schemas/Order/properties/owner/properties/name" },
+            owner: { $ref: "#/components/schemas/Person" },
+            elsewhere: { $ref: "https://example.com/order.json#/components/schemas/Order" },
+          },
+        },
+        Item: { type: "object" },
+        Person: { type: "object", properties: { name: { type: "string" } } },
+      },
+    );
+
+    const { openApiPaths, openApiSchemas } = transformRemoteREST(spec, { name: "shop" });
+
+    expect(openApiPaths["/shop/orders"]!.get).toMatchObject({
+      parameters: [{}],
+      responses: { "200": {} },
+    });
+    expect(openApiSchemas["shop_Order"]!.properties).toEqual({
+      total: { description: "The total" },
+      parent: {},
+      item: {},
+      buyer: { $ref: "#/components/schemas/shop_Order/properties/owner/properties/name" },
+      owner: { $ref: "#/components/schemas/shop_Person" },
+      elsewhere: { $ref: "https://example.com/order.json#/components/schemas/Order" },
+    });
+  });
+
+  it("names the components of a prefix with a slash so that a reference reaches them", () => {
+    const { openApiPaths, openApiComponents, openApiSchemas } = transformRemoteREST(
+      sharedComponentsSpec,
+      { name: "shop", prefix: "v1/shop" },
+    );
+
+    expect(openApiSchemas).toHaveProperty("v1_shop_Pet");
+    expect(openApiComponents.requestBodies).toHaveProperty("v1_shop_Pet");
+    expect(openApiPaths["/v1/shop/pets"]!.post!.requestBody).toEqual({
+      $ref: "#/components/requestBodies/v1_shop_Pet",
+    });
+    expect(openApiComponents.links!["v1_shop_Again"]).toEqual({
+      operationRef: "#/paths/~1v1~1shop~1pets/get",
+    });
   });
 
   it("should strip trailing slash from base URL", () => {

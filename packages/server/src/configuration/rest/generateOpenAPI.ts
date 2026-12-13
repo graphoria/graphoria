@@ -31,7 +31,8 @@ import { resolveSelections } from "../../analyzeQuery/resolveSelections";
 import { getFieldType, unwrapType } from "../../analyzeQuery/typeUtils";
 import { DIRECTIVE_RESULT_TYPES, isDirectiveName } from "../../databases/directives";
 import { columnFieldName } from "../../databases/transformers/graphqlName";
-import { convertFromZod, errors } from "./openApiErrors";
+import { errors } from "./openApiErrors";
+import { createSchemaConverter } from "./schemaComponents";
 
 // Deliberately coarse: Int and Float both map to "number", so a column keeps
 // the OpenAPI type it had when types were read off the SQL data type.
@@ -385,16 +386,24 @@ export const generateOpenAPI = ({
   // Build remote REST paths and schemas
   const remotePaths: Record<string, OpenAPIV3_1.PathItemObject> = {};
   const remoteSchemas: Record<string, OpenAPIV3_1.SchemaObject> = {};
+  const remoteComponents: Record<string, Record<string, unknown>> = {};
   const remoteTags: OpenAPIV3_1.TagObject[] = [];
 
   for (const rr of role.remoteRESTApis) {
     Object.assign(remotePaths, rr.openApiPaths);
     Object.assign(remoteSchemas, rr.openApiSchemas);
+    for (const [section, components] of Object.entries(rr.openApiComponents)) {
+      remoteComponents[section] = { ...remoteComponents[section], ...components };
+    }
     remoteTags.push({
       name: rr.prefix,
       description: `Remote REST API: ${rr.config.name}`,
     });
   }
+
+  // Filled further while the paths are built: a schema they refer to becomes a component.
+  const schemas = { ...errors, ...remoteSchemas };
+  const { convert, resolve, refusesEmpty } = createSchemaConverter(schemas);
 
   return {
     openapi: "3.1.0",
@@ -428,7 +437,8 @@ export const generateOpenAPI = ({
       ...remoteTags,
     ],
     components: {
-      schemas: { ...errors, ...remoteSchemas },
+      schemas,
+      ...remoteComponents,
       securitySchemes: {
         "HTTP Bearer Token": {
           description: "HTTP authentication with bearer token",
@@ -453,20 +463,26 @@ export const generateOpenAPI = ({
           return acc;
         }
 
+        const owner = key.replace(/[^\w.-]/g, "_");
+
         // Build response schema: from responseSchema (custom handler) or queryStructure (query-based)
         const responseDataSchema = value.output
-          ? convertFromZod(value.output)
+          ? convert(value.output, `${owner}_output`)
           : operationDataSchema(value, role);
 
         const hasParameters = value.input;
         // Only a query can run a stored procedure that fails; a handler answers what it returns.
         const answersProcedureErrors = !value.handler && value.type === "mutation";
 
-        const pathParametersPOJO = convertFromZod(value.rest!.pathParams!);
-        const queryParametersPOJO = convertFromZod(value.rest!.queryParams!);
-        const bodyParametersPOJO = convertFromZod(value.rest!.body!);
+        const pathParametersPOJO = resolve(convert(value.rest!.pathParams, `${owner}_path`));
+        const queryParametersPOJO = resolve(convert(value.rest!.queryParams, `${owner}_query`));
+        const bodySchema = convert(value.rest!.body, `${owner}_body`);
+        const bodyParametersPOJO = resolve(bodySchema);
 
-        const hasBody = Object.keys(bodyParametersPOJO.properties ?? {}).length > 0;
+        // A union, a record or an array has no `properties`, and is a body all the same.
+        const hasBody =
+          value.rest!.body !== undefined &&
+          (!bodyParametersPOJO.properties || Object.keys(bodyParametersPOJO.properties).length > 0);
 
         const finalPath = value.rest!.path.replace(/:(\w+)/g, "{$1}");
 
@@ -500,27 +516,16 @@ export const generateOpenAPI = ({
               ...(hasBody && value.rest!.method !== "GET"
                 ? {
                     requestBody: {
-                      ...(bodyParametersPOJO.required?.length ? { required: true } : {}),
+                      ...(refusesEmpty(bodySchema) ? { required: true } : {}),
                       content: {
                         "application/json": {
-                          schema: {
-                            type: "object",
-                            properties: Object.entries(
-                              bodyParametersPOJO.properties ?? ({} as OpenAPIV3_1.SchemaObject),
-                            ).reduce<
-                              Record<
-                                string,
-                                {
-                                  type: string;
-                                }
-                              >
-                            >((acc, [key, value]) => {
-                              acc[key] = value;
-
-                              return acc;
-                            }, {}),
-                            required: bodyParametersPOJO.required,
-                          },
+                          schema: bodySchema.properties
+                            ? {
+                                type: "object",
+                                properties: bodySchema.properties,
+                                required: bodySchema.required,
+                              }
+                            : bodySchema,
                         },
                       },
                     },

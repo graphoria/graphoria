@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { z } from "zod";
 
 import type { ConfigurationFn } from "../../config";
 
@@ -19,6 +20,15 @@ let dir: string;
 let engine: Awaited<ReturnType<typeof import("../../index").createGraphQLEngine>>;
 // What `greet`'s beforeRequest saw as its REST sources, per call.
 const restSources: unknown[] = [];
+
+const category = z
+  .object({
+    name: z.string().min(3),
+    get children() {
+      return z.array(category).optional();
+    },
+  })
+  .meta({ id: "Category" });
 
 const configure = (({ operation, z }) => ({
   name: "operation-fields-test",
@@ -150,6 +160,13 @@ const configure = (({ operation, z }) => ({
       rest: { path: "/items-from", method: "POST" },
       hooks: { beforeRequest: ({ input }) => ({ minId: input.from }) },
     }),
+    saveCategory: operation({
+      input: category,
+      output: category,
+      graphql: {},
+      rest: { path: "/save-category", method: "POST" },
+      handler: async (_options, input) => input,
+    }),
     greet: operation({
       input: z.object({ name: z.string() }),
       output: z.object({ text: z.string() }),
@@ -218,6 +235,23 @@ describe("an operation's input", () => {
         { sku: "A1" },
       ),
     ).toEqual({ data: { echo: { address: { city: "Rome" }, items: [{ sku: "A1" }] } } });
+  });
+
+  it("takes a recursive schema with an id, at any depth, and answers one", async () => {
+    const saved = { name: "Home", children: [{ name: "Garden", children: [{ name: "Tools" }] }] };
+
+    expect(
+      await asAna(
+        "mutation ($in: saveCategoryInput!) { saveCategory(input: $in) { name children { name children { name } } } }",
+        { in: saved },
+      ),
+    ).toEqual({ data: { saveCategory: saved } });
+
+    await expect(
+      asAna(
+        'mutation { saveCategory(input: { name: "Home", children: [{ name: "x" }] }) { name } }',
+      ),
+    ).rejects.toThrow('Invalid input for "saveCategory": children.0.name: ');
   });
 
   it("comes whole from one variable", async () => {
