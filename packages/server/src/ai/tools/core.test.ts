@@ -10,11 +10,13 @@ import type { MergedEntities } from "../../configuration/getSchemas/mergeEntitie
 import type { AiToolDeps, RoleEntities } from "../adapter";
 
 import { fragmentFanOut } from "../../__test/fragmentFanOut";
+import { danglingRefs, sharedComponentsSpec } from "../../__test/openApiDocument";
 
 const { env } = await import("../../singletons/env");
 const { makeAiToolDeps } = await import("../../singletons/ai");
 const { handleGraphQLRequestFactory } =
   await import("../../configuration/gql/handleGraphQLRequestFactory");
+const { transformRemoteREST } = await import("../../remoteREST/transform");
 const { describeEntityCore, executeGraphqlCore, makeValidateQuery } =
   await import("../../../../ai/src/tools/core");
 
@@ -364,6 +366,7 @@ describe("describeEntityCore", () => {
         routes: [],
         openApiPaths: {},
         openApiSchemas: {},
+        openApiComponents: {},
       },
     ],
     storedProcedures: [],
@@ -411,6 +414,26 @@ describe("describeEntityCore", () => {
     expect(text).toContain("billing");
     expect(text).toContain("payments");
     expect(text).not.toContain("internal");
+  });
+
+  it("holds every component that a remote API's paths refer to", () => {
+    const shop = transformRemoteREST(sharedComponentsSpec, { name: "shop" });
+    const described = describeEntityCore(
+      deps,
+      { ...describing, remoteRESTApis: [shop] },
+      { name: "shop", kind: "remote_rest" },
+    ) as Pick<typeof shop, "openApiPaths" | "openApiSchemas" | "openApiComponents">;
+
+    expect(described.openApiComponents).toHaveProperty("parameters.shop_Limit");
+    expect(
+      danglingRefs({
+        openapi: "3.1.0",
+        info: sharedComponentsSpec.info,
+        paths: described.openApiPaths,
+        components: { ...described.openApiComponents, schemas: described.openApiSchemas },
+      }),
+    ).toEqual([]);
+    expect(JSON.stringify(described)).not.toContain("internal");
   });
 
   // The zod schemas of `rest` would reach the agent and MCP as their internals.
