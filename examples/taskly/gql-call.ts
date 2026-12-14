@@ -1,6 +1,8 @@
 import { createGraphQLEngine } from "@graphoria/server";
 
-const { execute } = await createGraphQLEngine();
+import config from "./graphoria";
+
+const { execute } = await createGraphQLEngine({ configuration: config });
 
 const data = await execute(
   `

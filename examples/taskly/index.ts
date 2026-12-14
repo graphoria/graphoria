@@ -1,8 +1,11 @@
 import { createHandlers } from "@graphoria/server";
 import { serve } from "bun";
 import fe from "./fe/index.html";
+import config from "./graphoria";
 
-const { serverHandlers, prefixes, logger, handleSignals } = await createHandlers();
+const { serverHandlers, prefixes, logger, handleSignals } = await createHandlers({
+  configuration: config,
+});
 
 const server = serve({
   ...serverHandlers,
