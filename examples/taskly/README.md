@@ -79,6 +79,7 @@ which carries no FKs; its relationships are declared in
 demonstrate the config-declared relationships feature. `org_id` is denormalized
 onto every other tenant-scoped table so each RBAC row filter is a one-liner;
 `task_tags` reads it from its task, through a [virtual column](#virtual-columns).
+`group` is there for its name, a reserved word on every engine: no role is granted it.
 
 The same schema + seed is ported to SQL Server
 ([`seed.mssql.sql`](./seed.mssql.sql)) and MySQL ([`seed.mysql.sql`](./seed.mysql.sql));
@@ -258,13 +259,16 @@ query Tour($withDesc: Boolean = false) {
 ### Stored procedures
 
 The `project_stats` SQL function ([`seed.pg.sql`](./seed.pg.sql)) is exposed and gated
-by the `storedProcedures` permission key (manager + admin only).
+by the `storedProcedures` permission key (manager + admin only). The mutation
+`pg_project_stats(p_project_id: 1)` answers `true` when the call succeeded, not the
+counts.
 
 ### Authentication + token strategies
 
 `auth.enabled` turns on `auth_login` / `auth_refresh` / `auth_logout` and the
 user table. Default strategy is JWT; swap to PASETO with the `tokenStrategy` field
-(or the `AUTH_STRATEGY` env var) — same database, no schema change.
+(or the `AUTH_STRATEGY` env var) — same database, no schema change. PASETO needs its
+own [key](../../docs/AUTHENTICATION.md#token-strategies) in `.env`, or the boot stops.
 
 ### RBAC: roles, rows, columns, ordering, session variables
 
@@ -310,6 +314,8 @@ mutation {
 }
 ```
 
+The new task is in `mysql_tasks`. `dashboard` reads `pg_tasks`, so it does not list it.
+
 ### Queues + Subscriptions (RabbitMQ)
 
 The `taskAssigned` publisher becomes a GraphQL mutation `events_taskAssigned`
@@ -338,6 +344,7 @@ over-run guard).
 ### AI agent + MCP
 
 `ai.enabled` adds NL→DB Q&A for the roles granted `ai` (`POST /rest/ai` + GraphQL `ask`).
+No role here is, so only the admin secret can ask.
 `ai.mcp.enabled` adds the `POST /mcp` Model Context Protocol endpoint. → `ai`.
 
 ```bash
