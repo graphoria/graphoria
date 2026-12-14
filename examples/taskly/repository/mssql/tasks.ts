@@ -3,7 +3,7 @@ import type { Public_Tasks } from "../../models/tasks";
 
 import { type InsertTaskInput } from "../schemas";
 
-// Row models are the PostgreSQL-generated ones (models/tasks.ts): the column
+// Row models are the ones every engine shares (models/tasks.ts): the column
 // shape is identical across the three seeds, only the schema prefix differs.
 export const insertTask =
   (pool: ConnectionPool) =>

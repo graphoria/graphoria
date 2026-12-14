@@ -3,7 +3,7 @@ import type { Public_Tasks } from "../../models/tasks";
 
 import { type InsertTaskInput } from "../schemas";
 
-// The insert schema is dialect-independent, so it stays in tasks.ts — only the
+// The insert schema is dialect-independent, so it stays in ../schemas.ts — only the
 // statement changes here.
 export const insertTask =
   (sql: SQL) =>

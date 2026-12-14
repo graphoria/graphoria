@@ -258,7 +258,7 @@ export default {
         },
       },
 
-      // Org-scoped via the hoisted claim $session.org_id.
+      // Org-scoped via the claim $session.claims.org_id.
       member: {
         tables: {
           pg_projects: { columns: "ALL", filter: { org_id: { eq: "$session.claims.org_id" } } },

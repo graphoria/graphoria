@@ -3,12 +3,12 @@ import type { Public_Comments } from "../../models/comments";
 
 import { type InsertCommentInput } from "../schemas";
 
-// The insert schema is dialect-independent, so it stays in comment.ts — only the
+// The insert schema is dialect-independent, so it stays in ../schemas.ts — only the
 // statement changes here.
 export const insertComment =
   (sql: SQL) =>
   (c: InsertCommentInput): Promise<Public_Comments[]> =>
-    // Same two reasons as tasks.mysql.ts: no RETURNING, LAST_INSERT_ID() is
+    // Same two reasons as tasks.ts: no RETURNING, LAST_INSERT_ID() is
     // per-connection, and NOW() cannot ride inside the object helper.
     sql.begin(async (tx) => {
       await tx`

@@ -1,20 +1,21 @@
 # Taskly — a feature tour of Graphoria
 
-Taskly is a **multi-tenant team task tracker** built to exercise (nearly) every
-Graphoria feature across **three databases at once** — PostgreSQL, MySQL and SQL
+Taskly is a **multi-tenant team task tracker** built to exercise most of
+Graphoria's features across **three databases at once** — PostgreSQL, MySQL and SQL
 Server, each holding the same schema and all merged into one API. Two tenants —
-_Acme_ and _Globex_ — share that schema; row-level RBAC keeps them apart.
+_Acme_ and _Globex_ — share that schema; row-level RBAC lets each read only
+its own rows.
 
 **Ready to go.** Clone, start the services, `bun install`, create `.env`, seed
-the users and `bun run index.ts` (sections 1–4) — you're live with a full
-GraphQL + REST API backed by your own database in minutes. Every feature below
-is exercised by this single runnable project.
+the users and `bun run index.ts` (sections 1–4) — you're live with a GraphQL API
+and REST operations over your own databases in minutes. Every feature below is
+exercised by this single runnable project.
 
 This folder is a runnable, documented example:
 
 | File                                 | What it is                                                                                   |
 | ------------------------------------ | -------------------------------------------------------------------------------------------- |
-| [`graphoria.ts`](./graphoria.ts)     | The full assembled configuration — every feature wired up.                                   |
+| [`graphoria.ts`](./graphoria.ts)     | The full assembled configuration — every feature of the tour wired up.                       |
 | [`seed.pg.sql`](./seed.pg.sql)       | Schema (real FKs, except `task_tags`), the virtual-column function, stored proc, seed rows.  |
 | [`seed.mssql.sql`](./seed.mssql.sql) | The same schema + seed ported to SQL Server (dialect notes in the file header).              |
 | [`seed.mysql.sql`](./seed.mysql.sql) | The same schema + seed ported to MySQL (dialect notes in the file header).                   |
@@ -27,9 +28,9 @@ The sections below are a tour: each feature points at the part of
 [`graphoria.ts`](./graphoria.ts) (or [`seed.pg.sql`](./seed.pg.sql)) that turns it on,
 and shows how to exercise it.
 
-> **One caveat.** The only features Taskly doesn't wire up are the MSSQL-only
-> virtual-column helpers (`createOneToBooleanMSSQL`, `createYAndNToBooleanMSSQL`).
-> Everything else is exercised.
+> **Not covered**, among others: remote GraphQL schemas, remote REST APIs, tRPC,
+> operation hooks, Kafka, SQLite, and the MSSQL-only virtual-column helpers
+> (`createOneToBooleanMSSQL`, `createYAndNToBooleanMSSQL`).
 
 ---
 
@@ -52,8 +53,9 @@ docker compose -f ../docker-compose.yml up -d
 
 Each engine serves a `my_app` database; Postgres and MySQL create it from the
 compose environment, and the one-shot `mssql-init` service creates it on SQL
-Server once the engine is healthy. All three connections are hard-coded in
-[`graphoria.ts`](./graphoria.ts) under `databases[*].connection`.
+Server once the engine is healthy. All three connections are set in
+[`graphoria.ts`](./graphoria.ts) under `databases[*].connection`; `PG_HOST`,
+`MYSQL_HOST` and `MSSQL_HOST` override the host.
 
 DBGate (http://localhost:9000) is pre-wired with a connection per engine.
 
@@ -66,12 +68,11 @@ a virtual column), the `project_stats` stored procedure, and seed rows for both
 tenants. You don't apply it by hand — each database's `onConnect` hook in
 [`graphoria.ts`](./graphoria.ts) runs its own seed file on every boot, and
 every statement is idempotent (`IF NOT EXISTS` / `ON CONFLICT DO NOTHING`) so
-restarts never clash. Only Postgres wraps the seed in a transaction: MySQL
-implicitly commits on every DDL statement, and MSSQL drives its own explicit
-transaction object.
+restarts never clash. Postgres and SQL Server run the seed in a transaction; MySQL
+does not, since it implicitly commits on every DDL statement.
 
 Tables: `organizations`, `projects`, `tasks`, `comments`, `tags`, `task_tags`,
-`audit_log`. Most relationships are **real foreign keys** — Graphoria introspects
+`audit_log`, `group`. Most relationships are **real foreign keys** — Graphoria introspects
 them into the generated API graph automatically. The exception is `task_tags`,
 which carries no FKs; its relationships are declared in
 [`graphoria.ts`](./graphoria.ts) instead (see [Relationships](#relationships)) to
@@ -108,7 +109,7 @@ block, which is keyed on the schema-derived name and so always reads
 
 Users live in Graphoria's auto-created `auth."user"` table — **not** in a
 `public.users` table. Each user's `role` drives RBAC; tenant + profile data lives
-in `claims`, hoisted into filters as `$session.<key>`. The task/project/comment
+in `claims`, read by filters as `$session.claims.<key>`. The task/project/comment
 rows reference these usernames.
 
 Install Taskly's dependencies first. The folder has its own `package.json` and
@@ -161,6 +162,12 @@ curl -s localhost:3000/graphql -H 'content-type: application/json' \
 # export TOKEN=<access_token>
 ```
 
+The token lasts five minutes; set `JWT_EXPIRES_IN` in `.env` for longer. Without a
+valid one you are `anonymous`, and a query answers
+`Cannot query field "pg_tasks" on type "Query"`: log in again. The `graphql` blocks
+below run in [GraphiQL](http://localhost:3000/graphiql), which keeps the token of an
+`auth_login` you run in it.
+
 ---
 
 ## 5. Feature tour
@@ -168,15 +175,16 @@ curl -s localhost:3000/graphql -H 'content-type: application/json' \
 Each feature names the part of [`graphoria.ts`](./graphoria.ts) that enables it,
 plus a way to exercise it.
 
-### Auto-generated CRUD (GraphQL + REST)
+### Auto-generated queries (GraphQL)
 
-Listing a database under `databases` generates filter / order / paginate queries
-and insert / update / delete mutations for every table, on both `/graphql` and
-`/rest/*`.
+Listing a database under `databases` gives every table three queries on `/graphql`:
+a list with filter / order / paginate, a `_single` and an `_aggregate`. Tables are
+read-only: writes go through operations, stored procedures and queue publishers.
+`/rest/*` serves operations, not tables.
 
 ```graphql
 query {
-  pg_tasks(where: { status: { eq: "todo" } }, order_by: { priority: desc }, limit: 10) {
+  pg_tasks(where: { status: { eq: "todo" } }, orderBy: { priority: DESC }, limit: 10) {
     id
     title
     priority
@@ -187,7 +195,7 @@ query {
 ### Description overrides
 
 Tables/columns inherit Postgres comments; config overrides win and surface in the
-SDL, Scalar docs, and MCP `describe_entity`. → `schema.database.public_tasks.description` / `columnDescriptions`.
+SDL and MCP `describe_entity`, not in `/openapi.json`. → `schema.database.public_tasks.description` / `columnDescriptions`.
 
 ### Relationships
 
@@ -215,7 +223,18 @@ virtualColumnExpression("is_overdue", "boolean", false,
 virtualColumnFunction("age_days", "int", false, "task_age_days", ["created_at"]),
 ```
 
-`select { id is_overdue age_days }` — task 1 and 4 return `is_overdue: true`.
+```graphql
+query {
+  pg_tasks(orderBy: { id: ASC }) {
+    id
+    is_overdue
+    age_days
+  }
+}
+```
+
+Tasks 1, 2 and 4 return `is_overdue: true`; task 3 is done. `evan` sees tasks 1 to 3,
+since task 4 is Globex's.
 
 ### Directives
 
@@ -226,7 +245,7 @@ query Tour($withDesc: Boolean = false) {
   pg_tasks {
     title @uppercase @truncate(length: 20)
     created_at @dateFormat(format: "YYYY-MM-DD")
-    description @when(and: ["$withDesc"])
+    description @when(and: [$withDesc])
   }
 }
 ```
@@ -245,20 +264,24 @@ user table. Default strategy is JWT; swap to PASETO with the `tokenStrategy` fie
 ### RBAC: roles, rows, columns, ordering, session variables
 
 Each role gets its own compiled schema → `auth.permissions`. The headline demo is
-tenant isolation via the hoisted `$session.org_id` claim. `anonymous` is limited
+tenant isolation via the `$session.claims.org_id` claim. `anonymous` is limited
 to `visibility = "public"` projects with a column allow-list; `member` filters
 every tenant table by `org_id` and gets a per-role default `orderBy`.
 
 Verify: `evan` (org 1) and `max` (org 2) running the same `pg_tasks` query
 see disjoint rows. `superadmin` (admin-secret header) sees everything.
 
-### Operations (query + handler, hooks, cache, repository, OpenAPI)
+### Operations (query + handler, cache, repository, OpenAPI)
 
-`Dashboard` is a **query operation** — cached, REST + GraphQL, with a
-`beforeRequest` hook. `createTaskWithComment` is a **handler operation** — it writes
-through `repository.mysql` (each database gets its own typed raw-SQL repository,
-reached by config `name`), runs an `init` hook once at boot, and fans out a
-queue event. Both Zod `input`/`output` schemas feed `/openapi.json`. → `operations`.
+`dashboard` is a **query operation** — cached, and REST only, since only a mutation
+operation can be a GraphQL field. `createTaskWithComment` is a **handler operation**
+on REST and GraphQL — it writes through `repository.mysql` (each database gets its
+own typed raw-SQL repository, reached by config `name`) and fans out a queue event.
+Neither has a hook. The Zod `input`/`output` schemas feed `/openapi.json`. → `operations`.
+
+Row filters do not cover a handler: `createTaskWithComment` trusts the `org_id` of its
+input, so a caller can write into the other tenant. In your app, take it from
+`caller.session`.
 
 ```bash
 curl "localhost:3000/rest/dashboard?assignee=evan" -H "Authorization: Bearer $TOKEN"
@@ -286,8 +309,9 @@ mutation {
 
 The `taskAssigned` publisher becomes a GraphQL mutation `events_taskAssigned`
 (also called from the handler above). The `taskFeed` subscriber becomes a GraphQL
-subscription `events_taskFeed` _and_ invalidates the `Dashboard` cache on every
-message. → `queues`.
+subscription `events_taskFeed` _and_ invalidates the `dashboard` cache on every
+message. Every subscriber receives every message, the other tenant's included: a
+message is not a row, so no row filter applies. → `queues`.
 
 ```graphql
 subscription {
@@ -327,7 +351,7 @@ curl -X POST localhost:3000/rest/ai -H "x-admin-secret: my_admin_secret" \
 
 | Feature                          | Location                                                         |
 | -------------------------------- | ---------------------------------------------------------------- |
-| Auto CRUD, filter/order/paginate | `graphoria.ts` → `databases[*]`                                  |
+| Reads with filter/order/paginate | `graphoria.ts` → `databases[*]`                                  |
 | Multi-database + field naming    | `databases[*].name` + `fieldNaming`                              |
 | Description overrides            | `databases[0].schema.database.public_tasks`                      |
 | Relationships (FK + config)      | `seed.pg.sql` FKs · `schema.database.*.relationships`            |
@@ -338,8 +362,8 @@ curl -X POST localhost:3000/rest/ai -H "x-admin-secret: my_admin_secret" \
 | Auth + token strategies          | `tokenStrategy`, `auth`                                          |
 | RBAC rows/cols/orderBy/session   | `auth.permissions`                                               |
 | Admin-secret bypass              | `x-admin-secret` header → `superadmin`                           |
-| Operations (query + handler)     | `operations.Dashboard`, `operations.createTaskWithComment`       |
-| Hooks / cache / OpenAPI          | `operations.*.hooks` / `.cache` / `.input` + `.output`           |
+| Operations (query + handler)     | `operations.dashboard`, `operations.createTaskWithComment`       |
+| Cache / OpenAPI                  | `operations.*.cache` / `.input` + `.output`                      |
 | Queues + publishers              | `queues[0].publishers.taskAssigned`                              |
 | Subscriptions                    | `queues[0].subscribers.taskFeed`                                 |
 | Cron                             | `cron`                                                           |
