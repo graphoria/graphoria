@@ -437,6 +437,26 @@ describe.skipIf(!integrationEnabled)("query · mssql", () => {
       expect(data.nullable).toEqual({ notes: "none" });
     });
 
+    it("pads a value beyond ASCII, and with a character beyond ASCII", async () => {
+      await sql(`INSERT INTO app.tags (id, name) VALUES (90, N'日本')`);
+
+      try {
+        const data = await run<Record<string, Record<string, unknown>>>(`
+          query {
+            app_tags_single(where: { id: { eq: 90 } }) {
+              left:  name @pad(length: 4, char: "*", side: "left")
+              right: name @pad(length: 4, char: "é", side: "right")
+              id     @pad(length: 4, char: "0")
+            }
+          }
+        `);
+
+        expect(data.app_tags_single).toEqual({ left: "**日本", right: "日本éé", id: "0090" });
+      } finally {
+        await sql(`DELETE FROM app.tags WHERE id = 90`);
+      }
+    });
+
     it("multiplies and divides by a fraction", async () => {
       const data = await run<Record<string, Record<string, unknown>>>(`
         query {

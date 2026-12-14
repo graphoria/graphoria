@@ -223,7 +223,7 @@ describe("Directive Handlers", () => {
           { name: "pad", arguments: { length: 10 } },
           "mssql",
         );
-        expect(result).toBe("RIGHT(REPLICATE(' ', 10) + CAST(code AS VARCHAR(MAX)), 10)");
+        expect(result).toBe("RIGHT(REPLICATE(' ', 10) + CAST(code AS NVARCHAR(MAX)), 10)");
       });
 
       test("should left pad with custom character", () => {
@@ -232,7 +232,7 @@ describe("Directive Handlers", () => {
           { name: "pad", arguments: { length: 8, char: "0" } },
           "mssql",
         );
-        expect(result).toBe("RIGHT(REPLICATE('0', 8) + CAST(id AS VARCHAR(MAX)), 8)");
+        expect(result).toBe("RIGHT(REPLICATE('0', 8) + CAST(id AS NVARCHAR(MAX)), 8)");
       });
 
       test("should right pad when specified", () => {
@@ -241,7 +241,7 @@ describe("Directive Handlers", () => {
           { name: "pad", arguments: { length: 10, side: "right" } },
           "mssql",
         );
-        expect(result).toBe("LEFT(CAST(code AS VARCHAR(MAX)) + REPLICATE(' ', 10), 10)");
+        expect(result).toBe("LEFT(CAST(code AS NVARCHAR(MAX)) + REPLICATE(' ', 10), 10)");
       });
     });
   });
@@ -491,7 +491,7 @@ describe("applyDirectives", () => {
       [{ name: "pad", arguments: { length: 5, char: "0" } }],
       "mssql",
     );
-    expect(resultMssql).toBe("RIGHT(REPLICATE('0', 5) + CAST(id AS VARCHAR(MAX)), 5)");
+    expect(resultMssql).toBe("RIGHT(REPLICATE('0', 5) + CAST(id AS NVARCHAR(MAX)), 5)");
   });
 
   test("should handle mathematical operations chain", () => {
@@ -890,7 +890,7 @@ describe("Edge Cases and Real-World Scenarios", () => {
           [{ name: "pad", arguments: { length: 5, char: "0" } }],
           "mssql",
         );
-        expect(result).toBe("RIGHT(REPLICATE('0', 5) + CAST(id AS VARCHAR(MAX)), 5)");
+        expect(result).toBe("RIGHT(REPLICATE('0', 5) + CAST(id AS NVARCHAR(MAX)), 5)");
       });
 
       test("should handle right padding in PostgreSQL", () => {
@@ -917,7 +917,7 @@ describe("Edge Cases and Real-World Scenarios", () => {
           [{ name: "pad", arguments: { length: 8, side: "right", char: "X" } }],
           "mssql",
         );
-        expect(result).toBe("LEFT(CAST(code AS VARCHAR(MAX)) + REPLICATE('X', 8), 8)");
+        expect(result).toBe("LEFT(CAST(code AS NVARCHAR(MAX)) + REPLICATE('X', 8), 8)");
       });
     });
 
@@ -1038,7 +1038,7 @@ describe("Edge Cases and Real-World Scenarios", () => {
         "mssql",
       );
       expect(result).toBe(
-        "CONCAT('PROD-', RIGHT(REPLICATE('0', 10) + CAST(UPPER(TRIM(product_code)) AS VARCHAR(MAX)), 10))",
+        "CONCAT('PROD-', RIGHT(REPLICATE('0', 10) + CAST(UPPER(TRIM(product_code)) AS NVARCHAR(MAX)), 10))",
       );
     });
 
@@ -1090,7 +1090,7 @@ describe("Edge Cases and Real-World Scenarios", () => {
         "mssql",
       );
       expect(result).toBe(
-        "RIGHT(REPLICATE('0', 5) + CAST(CEILING((score * 1.2)) AS VARCHAR(MAX)), 5)",
+        "RIGHT(REPLICATE('0', 5) + CAST(CEILING((score * 1.2)) AS NVARCHAR(MAX)), 5)",
       );
     });
   });

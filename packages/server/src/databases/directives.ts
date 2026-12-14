@@ -79,8 +79,8 @@ const HANDLERS = {
     }
     // SQL Server: LPAD/RPAD only exist from 2022.
     return side === "left"
-      ? `RIGHT(REPLICATE(${char}, ${length}) + CAST(${querySelector} AS VARCHAR(MAX)), ${length})`
-      : `LEFT(CAST(${querySelector} AS VARCHAR(MAX)) + REPLICATE(${char}, ${length}), ${length})`;
+      ? `RIGHT(REPLICATE(${char}, ${length}) + CAST(${querySelector} AS NVARCHAR(MAX)), ${length})`
+      : `LEFT(CAST(${querySelector} AS NVARCHAR(MAX)) + REPLICATE(${char}, ${length}), ${length})`;
   },
   dateFormat: (querySelector, directive, dbType) => {
     if (dbType === "mysql") {
