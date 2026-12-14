@@ -68,7 +68,7 @@ Compiles to `LEFT(title, 60)`. Useful for list views.
 }
 ```
 
-Compiles to `REPLACE(email, 'find', 'replaceWith')`. Both values are interpolated as SQL string literals; do not pass user input through them.
+Compiles to `REPLACE(email, 'find', 'replaceWith')`. Both values are sent as bound parameters.
 
 ### `@concat(with: String!, position: String = "after")`
 
@@ -94,7 +94,7 @@ Compiles to `REPLACE(email, 'find', 'replaceWith')`. Both values are interpolate
 
 PostgreSQL gets `LPAD(id::TEXT, 8, '0')` / `RPAD(...)`. SQL Server uses a `REPLICATE`-based equivalent because `LPAD` is only available in SQL Server 2022+. SQLite has neither, so it gets a `ZEROBLOB`-based equivalent that pads and truncates as `LPAD`/`RPAD` do.
 
-### `@default(value: String = "N/A")`
+### `@default(value: String!)`
 
 ```graphql
 {
@@ -130,7 +130,7 @@ PostgreSQL emits `TO_CHAR(created_at, 'YYYY-MM-DD')`. SQL Server emits `FORMAT(c
 
 PostgreSQL: `CEIL`. MySQL, SQL Server and SQLite: `CEILING`. The other three are spelled the same on every engine.
 
-### `@multiply(by: Int!)`, `@divide(by: Int!)`
+### `@multiply(by: Float!)`, `@divide(by: Float!)`
 
 ```graphql
 {
@@ -140,7 +140,7 @@ PostgreSQL: `CEIL`. MySQL, SQL Server and SQLite: `CEILING`. The other three are
 }
 ```
 
-Emit `(column * by)` and `(column / by)`. The `by` argument is interpolated as a numeric literal.
+Emit `(column * by)` and `(column / by)`. `by` is sent as a bound parameter.
 
 ## Control-flow directives
 
@@ -153,10 +153,10 @@ query Search($includeAuthor: Boolean = false, $includeTags: Boolean = false) {
   public_articles {
     id
     title
-    author @when(and: ["$includeAuthor"]) {
+    author: public_users @when(and: [$includeAuthor]) {
       name
     }
-    tags @when(or: ["$includeAuthor", "$includeTags"]) {
+    tags: public_tags @when(or: [$includeAuthor, $includeTags]) {
       label
     }
   }
@@ -166,9 +166,10 @@ query Search($includeAuthor: Boolean = false, $includeTags: Boolean = false) {
 Rules:
 
 - The directive accepts **either** `and` or `or`, never both. Passing both throws `'@when directive: "and" and "or" are mutually exclusive'`.
-- Each item in the array can be a variable reference (`"$varName"`) or a literal boolean.
-- A missing variable falls back to the variable's `defaultValue` from the operation, then to `false`.
-- A reference to an undeclared variable throws `Variable <name> not found` — declare every variable in the query signature.
+- Each item is a variable, written without quotes (`$varName`), or a literal boolean.
+- Declare the variable `Boolean!`, or give it a default (`$includeTags: Boolean = false`): without either, the query is refused. A variable with a default takes it when the caller leaves the variable out or sends `null`.
+- An undeclared variable is refused: `Variable "$a" is not defined by operation "T".`
+- Write the list in the query. `@when(and: $flags)`, with the list in a variable, and `@when(and: true)` are accepted but always leave the field out.
 
 `@when` is evaluated per-request, just like `@include` and `@skip`. The field is added to the SQL projection only when the predicate resolves true, so omitted fields cost nothing on the database.
 
