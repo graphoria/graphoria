@@ -115,7 +115,7 @@ You can also filter and order by them:
 
 ```graphql
 {
-  public_users(where: { full_name: { like: "%Smith%" } }, order_by: { full_name: asc }) {
+  public_users(where: { full_name: { like: "%Smith%" } }, orderBy: { full_name: ASC }) {
     id
     full_name
   }

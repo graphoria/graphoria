@@ -3,7 +3,7 @@ import type { Public_Comments } from "../../models/comments";
 
 import { type InsertCommentInput } from "../schemas";
 
-// Row models are the PostgreSQL-generated ones (models/comments.ts): the column
+// Row models are the ones every engine shares (models/comments.ts): the column
 // shape is identical across the three seeds, only the schema prefix differs.
 export const insertComment =
   (pool: ConnectionPool) =>

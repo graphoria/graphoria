@@ -1,7 +1,6 @@
 import { operation, z } from "@graphoria/server/config";
 
-// Shared schema — GraphQL input and REST query params use the same Zod object.
-// This is the key insight: one schema validates both transport layers.
+// Shared schema — the operation's input and its REST query params use the same Zod object.
 export const dashboardInputSchema = z.object({ assignee: z.string() });
 
 export const dashboard = {

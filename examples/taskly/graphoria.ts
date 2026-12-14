@@ -63,19 +63,20 @@ export default {
               ),
               virtualColumnFunction("age_days", "int", false, "task_age_days", ["created_at"]),
             ],
-            // projects, comments and org_id are real FKs in seed.pg.sql now, so
-            // Graphoria introspects them. Only task_tags (FK-free) stays here.
-            relationships: [
-              {
-                schema: "public",
-                name: "task_tags",
-                columns: [{ source: "id", target: "task_id" }],
-              },
-            ],
           },
           public_task_tags: {
             relationships: [
+              { schema: "public", name: "tasks", columns: [{ source: "task_id", target: "id" }] },
               { schema: "public", name: "tags", columns: [{ source: "tag_id", target: "id" }] },
+            ],
+            // The task's tenant, for the row filters: the table has no org_id of its own.
+            columns: [
+              virtualColumnExpression(
+                "org_id",
+                "int",
+                true,
+                "(SELECT t.org_id FROM public.tasks t WHERE t.id = task_id)",
+              ),
             ],
           },
         },
@@ -129,17 +130,19 @@ export default {
               ),
               virtualColumnFunction("age_days", "int", false, "task_age_days", ["created_at"]),
             ],
-            relationships: [
-              {
-                schema: "my_app",
-                name: "task_tags",
-                columns: [{ source: "id", target: "task_id" }],
-              },
-            ],
           },
           my_app_task_tags: {
             relationships: [
+              { schema: "my_app", name: "tasks", columns: [{ source: "task_id", target: "id" }] },
               { schema: "my_app", name: "tags", columns: [{ source: "tag_id", target: "id" }] },
+            ],
+            columns: [
+              virtualColumnExpression(
+                "org_id",
+                "int",
+                true,
+                "(SELECT t.org_id FROM my_app.tasks t WHERE t.id = task_id)",
+              ),
             ],
           },
         },
@@ -204,17 +207,19 @@ export default {
               // Scalar UDFs must be schema-qualified in T-SQL.
               virtualColumnFunction("age_days", "int", false, "dbo.task_age_days", ["created_at"]),
             ],
-            relationships: [
-              {
-                schema: "dbo",
-                name: "task_tags",
-                columns: [{ source: "id", target: "task_id" }],
-              },
-            ],
           },
           dbo_task_tags: {
             relationships: [
+              { schema: "dbo", name: "tasks", columns: [{ source: "task_id", target: "id" }] },
               { schema: "dbo", name: "tags", columns: [{ source: "tag_id", target: "id" }] },
+            ],
+            columns: [
+              virtualColumnExpression(
+                "org_id",
+                "int",
+                true,
+                "(SELECT t.org_id FROM dbo.tasks t WHERE t.id = task_id)",
+              ),
             ],
           },
         },
@@ -258,7 +263,7 @@ export default {
         },
       },
 
-      // Org-scoped via the hoisted claim $session.org_id.
+      // Org-scoped via the claim $session.claims.org_id.
       member: {
         tables: {
           pg_projects: { columns: "ALL", filter: { org_id: { eq: "$session.claims.org_id" } } },
@@ -269,7 +274,10 @@ export default {
           },
           pg_comments: { columns: "ALL", filter: { org_id: { eq: "$session.claims.org_id" } } },
           pg_tags: { columns: "ALL", filter: { org_id: { eq: "$session.claims.org_id" } } },
-          pg_task_tags: "ALL",
+          pg_task_tags: {
+            columns: "ALL",
+            filter: { org_id: { eq: "$session.claims.org_id" } },
+          },
 
           mysql_projects: { columns: "ALL", filter: { org_id: { eq: "$session.claims.org_id" } } },
           mysql_tasks: {
@@ -279,7 +287,10 @@ export default {
           },
           mysql_comments: { columns: "ALL", filter: { org_id: { eq: "$session.claims.org_id" } } },
           mysql_tags: { columns: "ALL", filter: { org_id: { eq: "$session.claims.org_id" } } },
-          mysql_task_tags: "ALL",
+          mysql_task_tags: {
+            columns: "ALL",
+            filter: { org_id: { eq: "$session.claims.org_id" } },
+          },
 
           mssql_projects: { columns: "ALL", filter: { org_id: { eq: "$session.claims.org_id" } } },
           mssql_tasks: {
@@ -289,7 +300,10 @@ export default {
           },
           mssql_comments: { columns: "ALL", filter: { org_id: { eq: "$session.claims.org_id" } } },
           mssql_tags: { columns: "ALL", filter: { org_id: { eq: "$session.claims.org_id" } } },
-          mssql_task_tags: "ALL",
+          mssql_task_tags: {
+            columns: "ALL",
+            filter: { org_id: { eq: "$session.claims.org_id" } },
+          },
         },
         operations: ["dashboard", "createTaskWithComment"],
         queues: ["events"],
@@ -301,19 +315,28 @@ export default {
           pg_tasks: { columns: "ALL", filter: { org_id: { eq: "$session.claims.org_id" } } },
           pg_comments: { columns: "ALL", filter: { org_id: { eq: "$session.claims.org_id" } } },
           pg_tags: { columns: "ALL", filter: { org_id: { eq: "$session.claims.org_id" } } },
-          pg_task_tags: "ALL",
+          pg_task_tags: {
+            columns: "ALL",
+            filter: { org_id: { eq: "$session.claims.org_id" } },
+          },
 
           mysql_projects: { columns: "ALL", filter: { org_id: { eq: "$session.claims.org_id" } } },
           mysql_tasks: { columns: "ALL", filter: { org_id: { eq: "$session.claims.org_id" } } },
           mysql_comments: { columns: "ALL", filter: { org_id: { eq: "$session.claims.org_id" } } },
           mysql_tags: { columns: "ALL", filter: { org_id: { eq: "$session.claims.org_id" } } },
-          mysql_task_tags: "ALL",
+          mysql_task_tags: {
+            columns: "ALL",
+            filter: { org_id: { eq: "$session.claims.org_id" } },
+          },
 
           mssql_projects: { columns: "ALL", filter: { org_id: { eq: "$session.claims.org_id" } } },
           mssql_tasks: { columns: "ALL", filter: { org_id: { eq: "$session.claims.org_id" } } },
           mssql_comments: { columns: "ALL", filter: { org_id: { eq: "$session.claims.org_id" } } },
           mssql_tags: { columns: "ALL", filter: { org_id: { eq: "$session.claims.org_id" } } },
-          mssql_task_tags: "ALL",
+          mssql_task_tags: {
+            columns: "ALL",
+            filter: { org_id: { eq: "$session.claims.org_id" } },
+          },
         },
         // Matched on the raw procedure name, so this one key covers project_stats
         // in all three databases.
@@ -329,7 +352,10 @@ export default {
           pg_tasks: { columns: "ALL", filter: { org_id: { eq: "$session.claims.org_id" } } },
           pg_comments: { columns: "ALL", filter: { org_id: { eq: "$session.claims.org_id" } } },
           pg_tags: { columns: "ALL", filter: { org_id: { eq: "$session.claims.org_id" } } },
-          pg_task_tags: "ALL",
+          pg_task_tags: {
+            columns: "ALL",
+            filter: { org_id: { eq: "$session.claims.org_id" } },
+          },
           pg_audit_log: { columns: "ALL", filter: { org_id: { eq: "$session.claims.org_id" } } },
 
           mysql_organizations: { columns: "ALL", filter: { id: { eq: "$session.claims.org_id" } } },
@@ -337,7 +363,10 @@ export default {
           mysql_tasks: { columns: "ALL", filter: { org_id: { eq: "$session.claims.org_id" } } },
           mysql_comments: { columns: "ALL", filter: { org_id: { eq: "$session.claims.org_id" } } },
           mysql_tags: { columns: "ALL", filter: { org_id: { eq: "$session.claims.org_id" } } },
-          mysql_task_tags: "ALL",
+          mysql_task_tags: {
+            columns: "ALL",
+            filter: { org_id: { eq: "$session.claims.org_id" } },
+          },
           mysql_audit_log: { columns: "ALL", filter: { org_id: { eq: "$session.claims.org_id" } } },
 
           mssql_organizations: { columns: "ALL", filter: { id: { eq: "$session.claims.org_id" } } },
@@ -345,7 +374,10 @@ export default {
           mssql_tasks: { columns: "ALL", filter: { org_id: { eq: "$session.claims.org_id" } } },
           mssql_comments: { columns: "ALL", filter: { org_id: { eq: "$session.claims.org_id" } } },
           mssql_tags: { columns: "ALL", filter: { org_id: { eq: "$session.claims.org_id" } } },
-          mssql_task_tags: "ALL",
+          mssql_task_tags: {
+            columns: "ALL",
+            filter: { org_id: { eq: "$session.claims.org_id" } },
+          },
           mssql_audit_log: { columns: "ALL", filter: { org_id: { eq: "$session.claims.org_id" } } },
         },
         storedProcedures: "ALL",

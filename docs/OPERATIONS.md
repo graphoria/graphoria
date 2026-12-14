@@ -2,7 +2,7 @@
 
 > **See also:** [Configuration](./CONFIGURATION.md) | [Permissions](./PERMISSIONS.md)
 
-Operations are the way you extend Graphoria with custom endpoints. They sit on top of the auto-generated CRUD API: you write a Zod-validated input schema, choose between a declarative GraphQL query or a custom TypeScript handler, and Graphoria serves the operation on each surface it declares: an OpenAPI-described REST route (`rest`), a GraphQL mutation (`graphql`) and a tRPC procedure (`trpc`).
+Operations are the way you extend Graphoria with custom endpoints. They sit on top of the auto-generated read API: you write a Zod-validated input schema, choose between a declarative GraphQL query or a custom TypeScript handler, and Graphoria serves the operation on each surface it declares: an OpenAPI-described REST route (`rest`), a GraphQL mutation (`graphql`) and a tRPC procedure (`trpc`).
 
 This guide walks through the lifecycle of an operation from declaration to invocation, with examples for the common patterns.
 

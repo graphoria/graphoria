@@ -185,7 +185,7 @@ export const generateSQL = (
     const groupByInfo = extractAggregationInfo(field, tableAlias);
 
     if (groupByInfo) {
-      const { dottedQuotedName } = entities.queriesMap[field.name]!;
+      const { dottedQuotedName, resolverName } = entities.queriesMap[field.name]!;
 
       const whereClause = buildWhereClauseSQLite(
         entities,
@@ -196,7 +196,7 @@ export const generateSQL = (
         null,
         null,
         index + 1,
-        {},
+        { [tableAlias]: resolverName },
       );
 
       ctes.push(

@@ -210,7 +210,7 @@ export const generateSQL = (
 
     if (groupByInfo) {
       // This field requires a CTE
-      const { dottedQuotedName } = entities.queriesMap[field.name]!;
+      const { dottedQuotedName, resolverName } = entities.queriesMap[field.name]!;
 
       const whereClause = buildWhereClauseMySQL(
         entities,
@@ -221,7 +221,7 @@ export const generateSQL = (
         null,
         null,
         index + 1,
-        {},
+        { [tableAlias]: resolverName },
       );
 
       const cte = buildAggregationCTE(
