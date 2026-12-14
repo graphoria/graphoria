@@ -288,9 +288,10 @@ on REST and GraphQL — it writes through `repository.mysql` (each database gets
 own typed raw-SQL repository, reached by config `name`) and fans out a queue event.
 Neither has a hook. The Zod `input`/`output` schemas feed `/openapi.json`. → `operations`.
 
-Row filters do not cover a handler: `createTaskWithComment` trusts the `org_id` of its
-input, so a caller can write into the other tenant. In your app, take it from
-`caller.session`.
+Row filters do not cover a handler's own SQL. `createTaskWithComment` takes the tenant
+from `caller.session`, not from its input, and looks the project up with
+`caller.gqlQuery`, where they do apply: `max` cannot write into Acme. The admin secret
+has no tenant, so the operation refuses it.
 
 ```bash
 curl "localhost:3000/rest/dashboard?assignee=evan" -H "Authorization: Bearer $TOKEN"
@@ -300,7 +301,6 @@ curl "localhost:3000/rest/dashboard?assignee=evan" -H "Authorization: Bearer $TO
 mutation {
   createTaskWithComment(
     input: {
-      org_id: 1
       project_id: 1
       title: "Add footer"
       assignee: "evan"
