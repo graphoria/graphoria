@@ -286,6 +286,34 @@ describe.skipIf(!integrationEnabled)("query · mysql", () => {
       expect(byProject[1]?.max.priority).toBe(5);
       expect(Number(byProject[2]?.avg.priority)).toBeCloseTo(3.5, 5);
     });
+
+    it("filters through a relationship, in the groups and in their items", async () => {
+      const data = await run<{
+        [field: string]: {
+          key: { project_id: number };
+          count: number;
+          items: { id: number }[];
+        }[];
+      }>(`
+        query {
+          ${APP}_tasks_aggregate(
+            where: { ${APP}_projects: { organization_id: { eq: 2 } } }
+            groupBy: [project_id]
+          ) {
+            key { project_id }
+            count
+            items { id }
+          }
+        }
+      `);
+
+      expect(data[`${APP}_tasks_aggregate`]!).toHaveLength(1);
+      expect(data[`${APP}_tasks_aggregate`]![0]).toMatchObject({
+        key: { project_id: 3 },
+        count: 4,
+      });
+      expect(ids(data[`${APP}_tasks_aggregate`]![0]?.items)).toEqual([7, 8, 9, 10]);
+    });
   });
 
   describe("__typename", () => {

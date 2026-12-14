@@ -1,13 +1,22 @@
 import { describe, expect, it } from "bun:test";
 
+import type { AnalysisResult } from "../../../../analyzeQuery/types";
+
 import { analyzeQuery } from "../../../../analyzeQuery";
 import { StoreSQLite } from "../../../../__test/dataset/store";
+import {
+  ordGroupByNestedWhereQuery,
+  ordGroupByRoleFilterQuery,
+} from "../../../../__test/fixtures/queries";
 import { generateSQL } from ".";
 
 const sql = (query: string, hash = false) => {
   const [operation] = analyzeQuery(query, StoreSQLite).operations;
   return generateSQL(StoreSQLite, operation!, {}, hash, null);
 };
+
+const flatSql = ({ operations: [operation] }: AnalysisResult) =>
+  generateSQL(StoreSQLite, operation!, {}, false, null).replace(/\s+/g, " ");
 
 describe("SQLite: generateSQL", () => {
   it("builds the result from json_object and json_group_array", () => {
@@ -98,6 +107,24 @@ describe("SQLite: generateSQL", () => {
     );
     expect(text).toContain(`json_object('__typename', 'dbo_orders', 'order_id', `);
     expect(text).toContain(`SUM(t1."total_amount") AS sum_total_amount`);
+  });
+
+  it("joins a group and its rows to the relationship the where goes through", () => {
+    const text = flatSql(ordGroupByNestedWhereQuery);
+    const exists = `EXISTS ( SELECT 1 FROM "dbo"."customers" t2 WHERE t1."customer_id" = t2."customer_id" AND (t2."email" = $1) )`;
+
+    expect(text).toContain(
+      `COUNT(*) AS count FROM "dbo"."orders" t1 WHERE ${exists} GROUP BY t1."customer_id" )`,
+    );
+    expect(text).toContain(
+      `FROM "dbo"."orders" t1 WHERE ${exists} AND t1."customer_id" = t1_agg."customer_id" )`,
+    );
+  });
+
+  it("joins a group to the relationship a role filter goes through", () => {
+    expect(flatSql(ordGroupByRoleFilterQuery)).toContain(
+      `COUNT(*) AS count FROM "dbo"."orders" t1 WHERE EXISTS ( SELECT 1 FROM "dbo"."customers" t2 WHERE t1."customer_id" = t2."customer_id" AND (t2."customer_id" = 3) ) GROUP BY t1."customer_id" )`,
+    );
   });
 
   it("hashes with the result text itself, SQLite having no md5()", () => {

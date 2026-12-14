@@ -79,6 +79,14 @@ export const RLS_USERS = {
     allowedProjects: [1],
     role: "org_member",
   },
+  /** Acme, reading a table with no tenant column of its own, filtered through its task. */
+  tagger: {
+    username: "tagger@acme.test",
+    userId: 2,
+    organizationId: 1,
+    allowedProjects: [1, 2],
+    role: "tag_reader",
+  },
   /** Acme admin: whole tenant, no row filter. */
   admin: {
     username: "admin@acme.test",
@@ -197,6 +205,22 @@ const permissionsFor = (engine: DatabaseType) => {
         [app("projects")]: {
           columns: "ALL",
           filter: { organization_id: { in: ["$session.claims.organizationId"] } },
+        },
+      },
+      storedProcedures: [],
+      operations: [],
+    },
+
+    // A filter through a relationship, for a table that carries no tenant column.
+    tag_reader: {
+      tables: {
+        [app("tasks")]: {
+          columns: "ALL",
+          filter: { organization_id: { eq: "$session.claims.organizationId" } },
+        },
+        [app("task_tags")]: {
+          columns: "ALL",
+          filter: { [app("tasks")]: { organization_id: { eq: "$session.claims.organizationId" } } },
         },
       },
       storedProcedures: [],

@@ -8,7 +8,9 @@ import {
   ordDirectiveRequiredQuery,
   ordGroupByDateFormatQuery,
   ordGroupByMultiplyQuery,
+  ordGroupByNestedWhereQuery,
   ordGroupByQuery,
+  ordGroupByRoleFilterQuery,
   ordGroupByTypenameQuery,
   ordQuery,
   ordWithIncludeFalseDirectiveQuery,
@@ -904,6 +906,110 @@ describe("MySQL: Common", () => {
                 FROM 
                   t1_agg
               ), 
+              JSON_ARRAY()
+            )
+          ) as json_result
+      `),
+    );
+  });
+
+  it("Should join a GROUP BY query to the relationship its where goes through", () => {
+    expect(genSql(StoreMySQL, ordGroupByNestedWhereQuery)).toBe(
+      format(`
+        WITH t1_agg AS (
+          SELECT
+            t1.\`customer_id\`,
+            COUNT(*) AS count
+          FROM
+            \`dbo\`.\`orders\` t1
+          WHERE
+            EXISTS (
+              SELECT
+                1
+              FROM
+                \`dbo\`.\`customers\` t2
+              WHERE
+                t1.\`customer_id\` = t2.\`customer_id\`
+                AND (t2.\`email\` = $1)
+            )
+          GROUP BY
+            t1.\`customer_id\`
+        )
+        SELECT
+          JSON_OBJECT(
+            'dbo_orders_aggregate',
+            COALESCE(
+              (
+                SELECT
+                  JSON_ARRAYAGG(
+                    JSON_OBJECT(
+                      'count',
+                      t1_agg.count,
+                      'items',
+                      COALESCE(
+                        (
+                          SELECT
+                            JSON_ARRAYAGG(JSON_OBJECT('order_id', t1.\`order_id\`))
+                          FROM
+                            \`dbo\`.\`orders\` t1
+                          WHERE
+                            EXISTS (
+                              SELECT
+                                1
+                              FROM
+                                \`dbo\`.\`customers\` t2
+                              WHERE
+                                t1.\`customer_id\` = t2.\`customer_id\`
+                                AND (t2.\`email\` = $1)
+                            )
+                            AND t1.\`customer_id\` = t1_agg.\`customer_id\`
+                        ),
+                        JSON_ARRAY()
+                      )
+                    )
+                  )
+                FROM
+                  t1_agg
+              ),
+              JSON_ARRAY()
+            )
+          ) as json_result
+      `),
+    );
+  });
+
+  it("Should join a GROUP BY query to the relationship a role filter goes through", () => {
+    expect(genSql(StoreMySQL, ordGroupByRoleFilterQuery)).toBe(
+      format(`
+        WITH t1_agg AS (
+          SELECT
+            t1.\`customer_id\`,
+            COUNT(*) AS count
+          FROM
+            \`dbo\`.\`orders\` t1
+          WHERE
+            EXISTS (
+              SELECT
+                1
+              FROM
+                \`dbo\`.\`customers\` t2
+              WHERE
+                t1.\`customer_id\` = t2.\`customer_id\`
+                AND (t2.\`customer_id\` = 3)
+            )
+          GROUP BY
+            t1.\`customer_id\`
+        )
+        SELECT
+          JSON_OBJECT(
+            'dbo_orders_aggregate',
+            COALESCE(
+              (
+                SELECT
+                  JSON_ARRAYAGG(JSON_OBJECT('count', t1_agg.count))
+                FROM
+                  t1_agg
+              ),
               JSON_ARRAY()
             )
           ) as json_result
