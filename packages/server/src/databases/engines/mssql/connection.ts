@@ -13,6 +13,7 @@ import type { ProcedureRpc } from "./procedureSession";
 import { MSSQLConnectionOptionsZod } from "../../../config/types/db";
 import { databasesConnections } from "../../../singletons/databases";
 import { getProcedureTimeoutMs, getQueryTimeoutMs } from "../../../singletons/queryTimeout";
+import { isAscii } from "../../../utils/isAscii";
 import { resolveProcedureDeadline } from "../../core/procedureTransaction";
 import { openProcedureSession } from "./procedureSession";
 
@@ -126,7 +127,7 @@ const numberType = (value: number) => {
 // beyond ASCII needs NVarChar. An ASCII one keeps VarChar: under a `SQL_*`
 // collation, the installer's default, an NVarChar compared with a varchar column
 // scans its index, and matches by other rules ('strasse' finds 'straße').
-const stringType = (value: string) => (/^\p{ASCII}*$/u.test(value) ? VarChar() : NVarChar());
+const stringType = (value: string) => (isAscii(value) ? VarChar() : NVarChar());
 
 export const executeQueryFactory =
   (singleQuery = false) =>

@@ -7,6 +7,7 @@ import type { DatabaseType, RelationshipCondition, VirtualColumn } from "../type
 
 import { isTypename } from "../analyzeQuery/metaFields";
 import { FILTER_OPERATORS } from "../config/types/auth";
+import { isAscii } from "../utils/isAscii";
 import { mappingDbTypeCharVar } from "./core/placeholders";
 import { applyDirectives } from "./directives";
 import { SqlTypeCategory, categorizeSqlType } from "./sqlTypeUtils";
@@ -455,6 +456,8 @@ const RELATIONSHIP_CONDITION_SQL_OPERATORS: Record<string, string> = {
 // Static join-condition values are literals (never bound as params at this layer),
 // so render them safely: escape quotes in strings, reject non-finite numbers, and
 // emit dialect-correct booleans (MSSQL has no boolean type — compare against 1/0).
+// T-SQL reads a plain '…' in the database's code page, so a string beyond ASCII
+// takes N'…'; an ASCII one goes without, as its parameters do (`stringType`).
 export const sqlLiteral = (dbType: DatabaseType, value: string | number | boolean): string => {
   if (typeof value === "number") {
     if (!Number.isFinite(value)) {
@@ -466,7 +469,8 @@ export const sqlLiteral = (dbType: DatabaseType, value: string | number | boolea
     if (dbType === "mssql") return value ? "1" : "0";
     return value ? "TRUE" : "FALSE";
   }
-  return `'${value.replaceAll("'", "''")}'`;
+  const quoted = `'${value.replaceAll("'", "''")}'`;
+  return dbType === "mssql" && !isAscii(value) ? `N${quoted}` : quoted;
 };
 
 const renderCondition = (

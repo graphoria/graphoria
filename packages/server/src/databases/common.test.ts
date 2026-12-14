@@ -879,6 +879,26 @@ describe("findJoinCondition static conditions", () => {
     );
   });
 
+  it("marks a string beyond ASCII as Unicode on SQL Server only", () => {
+    const joined = (value: string, dbType: "pg" | "mssql") =>
+      findJoinCondition(
+        joinEntities([relation([{ target: "name", value }])]),
+        "parent",
+        "child",
+        "t1",
+        "t2",
+        dbType,
+      );
+
+    expect(joined("l'été", "mssql")).toBe(
+      "t1.[EDT_TYPE] = t2.[TypeCode] AND t2.[name] = N'l''été'",
+    );
+    expect(joined("editorial", "mssql")).toBe(
+      "t1.[EDT_TYPE] = t2.[TypeCode] AND t2.[name] = 'editorial'",
+    );
+    expect(joined("日本", "pg")).toBe(`t1."EDT_TYPE" = t2."TypeCode" AND t2."name" = '日本'`);
+  });
+
   it("renders booleans per dialect (TRUE/FALSE vs 1/0)", () => {
     const entities = joinEntities([relation([{ target: "active", value: true }])]);
     expect(findJoinCondition(entities, "parent", "child", "t1", "t2", "pg")).toBe(

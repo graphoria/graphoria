@@ -680,6 +680,60 @@ describe.skipIf(!integrationEnabled)("query · mssql · role filters", () => {
   });
 });
 
+describe.skipIf(!integrationEnabled)("query · mssql · relationship conditions", () => {
+  let started: StartedServer;
+
+  beforeAll(async () => {
+    started = await startServer({
+      engine: ENGINE,
+      skipSeed: true,
+      config: {
+        databases: [
+          {
+            name: "default",
+            enabled: true,
+            type: ENGINE,
+            connection: { ...CONNECTIONS.mssql },
+            schema: {
+              database: {
+                app_tags: {
+                  relationships: [
+                    {
+                      schema: "app",
+                      name: "organizations",
+                      columns: [{ source: "id", target: "id" }],
+                      conditions: [{ source: "name", value: "日本" }],
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        ],
+      },
+    });
+    await started.context.sql(`INSERT INTO app.tags (id, name) VALUES (90, N'日本'), (91, N'??')`);
+    await started.context.sql(
+      `INSERT INTO app.organizations (id, name, slug) VALUES (90, N'A', N'a90'), (91, N'B', N'b91')`,
+    );
+  });
+
+  afterAll(async () => {
+    await started?.context.sql(`DELETE FROM app.tags WHERE id >= 90`);
+    await started?.context.sql(`DELETE FROM app.organizations WHERE id >= 90`);
+    await started?.stop();
+  });
+
+  it("joins on a string beyond ASCII", async () => {
+    const response = await started.context.gql<{ app_tags: { id: number }[] }>(
+      `query { app_tags(where: { app_organizations: { id: { gte: 90 } } }) { id } }`,
+    );
+
+    expect(response.errors ?? []).toEqual([]);
+    expect(response.data?.app_tags).toEqual([{ id: 90 }]);
+  });
+});
+
 describe.skipIf(!integrationEnabled)("query · mssql · procedure transactions", () => {
   let started: StartedServer;
   let gqlRaw: IntegrationContext["gqlRaw"];
