@@ -7,7 +7,9 @@ import {
   ordDirectiveOptionalQuery,
   ordDirectiveRequiredQuery,
   ordGroupByDateFormatQuery,
+  ordGroupByNestedWhereQuery,
   ordGroupByQuery,
+  ordGroupByRoleFilterQuery,
   ordGroupByTypenameQuery,
   ordQuery,
   ordWithIncludeFalseDirectiveQuery,
@@ -890,6 +892,103 @@ describe("MSSQL: Common", () => {
               t1_agg FOR JSON PATH,
               INCLUDE_NULL_VALUES
           ) as [orders] FOR JSON PATH,
+          INCLUDE_NULL_VALUES,
+          WITHOUT_ARRAY_WRAPPER
+      `),
+    );
+  });
+
+  it("Should join a GROUP BY query to the relationship its where goes through", () => {
+    expect(genSql(StoreMSSQL, ordGroupByNestedWhereQuery)).toBe(
+      format(`
+        WITH
+          t1_agg AS (
+            SELECT
+              t1.[customer_id],
+              COUNT(*) AS count
+            FROM
+              [dbo].[orders] t1
+            WHERE
+              EXISTS (
+                SELECT
+                  1
+                FROM
+                  [dbo].[customers] t2
+                WHERE
+                  t1.[customer_id] = t2.[customer_id]
+                  AND (t2.[email] = @1)
+              )
+            GROUP BY
+              t1.[customer_id]
+          )
+        SELECT
+          (
+            SELECT
+              t1_agg.count AS [count],
+              JSON_QUERY (
+                ISNULL (
+                  (
+                    SELECT
+                      t1.[order_id] AS [order_id]
+                    FROM
+                      [dbo].[orders] t1
+                    WHERE
+                      EXISTS (
+                        SELECT
+                          1
+                        FROM
+                          [dbo].[customers] t2
+                        WHERE
+                          t1.[customer_id] = t2.[customer_id]
+                          AND (t2.[email] = @1)
+                      )
+                      AND t1.[customer_id] = t1_agg.[customer_id] FOR JSON PATH,
+                      INCLUDE_NULL_VALUES
+                  ),
+                  '[]'
+                )
+              ) AS [items]
+            FROM
+              t1_agg FOR JSON PATH,
+              INCLUDE_NULL_VALUES
+          ) as [dbo_orders_aggregate] FOR JSON PATH,
+          INCLUDE_NULL_VALUES,
+          WITHOUT_ARRAY_WRAPPER
+      `),
+    );
+  });
+
+  it("Should join a GROUP BY query to the relationship a role filter goes through", () => {
+    expect(genSql(StoreMSSQL, ordGroupByRoleFilterQuery)).toBe(
+      format(`
+        WITH
+          t1_agg AS (
+            SELECT
+              t1.[customer_id],
+              COUNT(*) AS count
+            FROM
+              [dbo].[orders] t1
+            WHERE
+              EXISTS (
+                SELECT
+                  1
+                FROM
+                  [dbo].[customers] t2
+                WHERE
+                  t1.[customer_id] = t2.[customer_id]
+                  AND (t2.[customer_id] = 3)
+              )
+            GROUP BY
+              t1.[customer_id]
+          )
+        SELECT
+          (
+            SELECT
+              t1_agg.count AS [count]
+            FROM
+              t1_agg FOR JSON PATH,
+              INCLUDE_NULL_VALUES
+          ) as [dbo_orders_aggregate] FOR JSON PATH,
           INCLUDE_NULL_VALUES,
           WITHOUT_ARRAY_WRAPPER
       `),

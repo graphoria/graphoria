@@ -214,6 +214,44 @@ export const ordGroupByMultiplyQuery = analyzeQuery(
   StoreMSSQL,
 );
 
+export const ordGroupByNestedWhereQuery = analyzeQuery(
+  `
+    {
+      dbo_orders_aggregate(
+        where: { dbo_customers: { email: { eq: "vip@example.com" } } }
+        groupBy: [customer_id]
+      ) {
+        count
+        items {
+          order_id
+        }
+      }
+    }
+  `,
+  StoreMSSQL,
+);
+
+// Analyzed as a role whose filter on orders goes through a relationship.
+export const ordGroupByRoleFilterQuery = analyzeQuery(
+  `
+    {
+      dbo_orders_aggregate(groupBy: [customer_id]) {
+        count
+      }
+    }
+  `,
+  {
+    ...StoreMSSQL,
+    queriesMap: {
+      ...StoreMSSQL.queriesMap,
+      dbo_orders_aggregate: {
+        ...StoreMSSQL.queriesMap["dbo_orders_aggregate"]!,
+        rolePermission: { filter: { dbo_customers: { customer_id: { eq: 3 } } } },
+      },
+    },
+  },
+);
+
 // ============================================================================
 // Directive Queries
 // These test GraphQL @skip and @include directives behavior

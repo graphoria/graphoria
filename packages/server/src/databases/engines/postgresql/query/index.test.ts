@@ -7,7 +7,9 @@ import {
   ordDirectiveOptionalQuery,
   ordDirectiveRequiredQuery,
   ordGroupByDateFormatQuery,
+  ordGroupByNestedWhereQuery,
   ordGroupByQuery,
+  ordGroupByRoleFilterQuery,
   ordGroupByTypenameQuery,
   ordQuery,
   ordWithIncludeFalseDirectiveQuery,
@@ -884,6 +886,112 @@ describe("PostgreSQL: Common", () => {
                       )
                     )
                   )
+                FROM
+                  t1_agg
+              ),
+              '[]'::json
+            )
+          ) as json_result
+      `),
+    );
+  });
+
+  it("Should join a GROUP BY query to the relationship its where goes through", () => {
+    expect(genSql(StorePG, ordGroupByNestedWhereQuery)).toBe(
+      format(`
+        WITH
+          t1_agg AS (
+            SELECT
+              t1."customer_id",
+              COUNT(*) AS count
+            FROM
+              "dbo"."orders" t1
+            WHERE
+              EXISTS (
+                SELECT
+                  1
+                FROM
+                  "dbo"."customers" t2
+                WHERE
+                  t1."customer_id" = t2."customer_id"
+                  AND (t2."email" = $1)
+              )
+            GROUP BY
+              t1."customer_id"
+          )
+        SELECT
+          json_build_object(
+            'dbo_orders_aggregate',
+            COALESCE(
+              (
+                SELECT
+                  json_agg(
+                    json_build_object(
+                      'count',
+                      t1_agg.count,
+                      'items',
+                      COALESCE(
+                        (
+                          SELECT
+                            json_agg(json_build_object('order_id', t1."order_id"))
+                          FROM
+                            "dbo"."orders" t1
+                          WHERE
+                            EXISTS (
+                              SELECT
+                                1
+                              FROM
+                                "dbo"."customers" t2
+                              WHERE
+                                t1."customer_id" = t2."customer_id"
+                                AND (t2."email" = $1)
+                            )
+                            AND t1."customer_id" = t1_agg."customer_id"
+                        ),
+                        '[]'::json
+                      )
+                    )
+                  )
+                FROM
+                  t1_agg
+              ),
+              '[]'::json
+            )
+          ) as json_result
+      `),
+    );
+  });
+
+  it("Should join a GROUP BY query to the relationship a role filter goes through", () => {
+    expect(genSql(StorePG, ordGroupByRoleFilterQuery)).toBe(
+      format(`
+        WITH
+          t1_agg AS (
+            SELECT
+              t1."customer_id",
+              COUNT(*) AS count
+            FROM
+              "dbo"."orders" t1
+            WHERE
+              EXISTS (
+                SELECT
+                  1
+                FROM
+                  "dbo"."customers" t2
+                WHERE
+                  t1."customer_id" = t2."customer_id"
+                  AND (t2."customer_id" = 3)
+              )
+            GROUP BY
+              t1."customer_id"
+          )
+        SELECT
+          json_build_object(
+            'dbo_orders_aggregate',
+            COALESCE(
+              (
+                SELECT
+                  json_agg(json_build_object('count', t1_agg.count))
                 FROM
                   t1_agg
               ),
