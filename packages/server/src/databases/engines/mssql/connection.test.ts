@@ -1,5 +1,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
+import { BigInt, Decimal, Float, Int, NVarChar, VarChar } from "mssql";
 
+import type { VariableDefinition } from "../../../analyzeQuery/types";
 import type { Database } from "../../../types/configuration";
 import type { ProcedureResolver } from "../../../types/db";
 
@@ -16,12 +18,13 @@ let poolOptions: (
 ) => ReturnType<typeof import("./connection").poolOptions>;
 
 let callStoredProcedure: typeof import("./connection").callStoredProcedure;
+let executeQuery: typeof import("./connection").executeQuery;
 let databasesConnections: typeof import("../../../singletons/databases").databasesConnections;
 let ProcedureCallError: typeof import("../../core/procedureErrors").ProcedureCallError;
 let timeouts: typeof import("../../../singletons/queryTimeout");
 
 beforeAll(async () => {
-  ({ poolOptions, callStoredProcedure } = await import("./connection"));
+  ({ poolOptions, callStoredProcedure, executeQuery } = await import("./connection"));
   ({ ProcedureCallError } = await import("../../core/procedureErrors"));
   ({ databasesConnections } = await import("../../../singletons/databases"));
   timeouts = await import("../../../singletons/queryTimeout");
@@ -191,6 +194,80 @@ const pinTimeouts = () => {
     delete databasesConnections.default;
   });
 };
+
+describe("mssql query parameters", () => {
+  pinTimeouts();
+
+  const bind = async (value: unknown) => {
+    const bound: BoundParameter[] = [];
+    databasesConnections.default = {
+      connected: true,
+      request: () => ({
+        input: (name: string, type: unknown, value: unknown) =>
+          // `mssql` takes a type and the result of calling it alike.
+          bound.push({ name, type: typeof type === "function" ? type() : type, value }),
+        query: async () => ({ recordset: [] }),
+      }),
+    } as unknown as (typeof databasesConnections)[string];
+
+    await executeQuery("SELECT @1", db(), [{ name: "value" }] as VariableDefinition[], { value });
+
+    return bound;
+  };
+
+  it.each([0, -0, 10, -10, 2_147_483_647, -2_147_483_648])(
+    "binds %p, a whole number an int holds, as Int",
+    async (value) => {
+      expect(await bind(value)).toEqual([{ name: "1", type: Int(), value }]);
+    },
+  );
+
+  it.each([2_147_483_648, -2_147_483_649, Number.MAX_SAFE_INTEGER, Number.MIN_SAFE_INTEGER])(
+    "binds %p, a whole number beyond an int, as BigInt",
+    async (value) => {
+      expect(await bind(value)).toEqual([{ name: "1", type: BigInt(), value }]);
+    },
+  );
+
+  it.each([
+    [10.5, 1],
+    [-10.5, 1],
+    [0.05, 2],
+    [1.005, 3],
+    [123_456.789, 3],
+    [0.000_000_1, 7],
+    [99_999_999_999_999.9, 1],
+    [0.123_456_789_012_345, 15],
+  ])("binds %p as a Decimal with the %p decimal places it has", async (value, scale) => {
+    expect(await bind(value)).toEqual([{ name: "1", type: Decimal(15, scale), value }]);
+  });
+
+  it.each([0.1 + 0.2, 1 / 3, 1e-16, 1.5e-300, 2 ** 53, 1e300])(
+    "binds %p, which neither a decimal(15) nor a safe integer holds, as Float",
+    async (value) => {
+      expect(await bind(value)).toEqual([{ name: "1", type: Float(), value }]);
+    },
+  );
+
+  it.each(["", "user42", "100\\%", "line\nbreak", "\u007f"])(
+    "binds %j, an ASCII string, as VarChar",
+    async (value) => {
+      expect(await bind(value)).toEqual([{ name: "1", type: VarChar(), value }]);
+    },
+  );
+
+  it.each(["日本", "café", "\u0080", "a😀"])(
+    "binds %j, a string beyond ASCII, as NVarChar",
+    async (value) => {
+      expect(await bind(value)).toEqual([{ name: "1", type: NVarChar(), value }]);
+    },
+  );
+
+  it("binds a boolean as 1 or 0", async () => {
+    expect(await bind(true)).toEqual([{ name: "1", type: Int(), value: 1 }]);
+    expect(await bind(false)).toEqual([{ name: "1", type: Int(), value: 0 }]);
+  });
+});
 
 const procedure = () =>
   ({

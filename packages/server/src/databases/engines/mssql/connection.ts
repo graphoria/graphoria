@@ -1,5 +1,5 @@
 import { isString } from "es-toolkit";
-import { ConnectionPool, Decimal, Int, NVarChar, Numeric, VarChar } from "mssql";
+import { BigInt, ConnectionPool, Decimal, Float, Int, NVarChar, Numeric, VarChar } from "mssql";
 
 import type { Request } from "mssql";
 
@@ -97,6 +97,37 @@ export const getPool = async (db: Database) => {
 export const getPoolSingleton = async (db: Database) =>
   databasesConnections[db.name] as ConnectionPool;
 
+const MAX_INT = 2 ** 31 - 1;
+
+// The most significant digits of a decimal that a JS number keeps. A fixed
+// precision also leaves one plan per scale, not one per value's width.
+const DECIMAL_PRECISION = 15;
+
+// A whole number keeps an integer type, the only kind OFFSET and FETCH take. A
+// fraction is a Decimal where it fits: a Float 0.1 does not equal the 0.1 a
+// `real` column holds.
+const numberType = (value: number) => {
+  if (Number.isInteger(value)) {
+    if (value >= -MAX_INT - 1 && value <= MAX_INT) return Int();
+    return Number.isSafeInteger(value) ? BigInt() : Float();
+  }
+
+  // The shortest digits that read back as this number: 10.5 is "1.05e+1".
+  const [mantissa = "", exponent] = value.toExponential().split("e");
+  const digits = mantissa.replace(/\D/g, "").length;
+  const scale = digits - 1 - Number(exponent);
+
+  return digits <= DECIMAL_PRECISION && scale <= DECIMAL_PRECISION
+    ? Decimal(DECIMAL_PRECISION, scale)
+    : Float();
+};
+
+// VarChar replaces what the database's code page lacks with `?`, so a string
+// beyond ASCII needs NVarChar. An ASCII one keeps VarChar: under a `SQL_*`
+// collation, the installer's default, an NVarChar compared with a varchar column
+// scans its index, and matches by other rules ('strasse' finds 'straße').
+const stringType = (value: string) => (/^\p{ASCII}*$/u.test(value) ? VarChar() : NVarChar());
+
 export const executeQueryFactory =
   (singleQuery = false) =>
   async <T>(
@@ -122,9 +153,9 @@ export const executeQueryFactory =
       const varValue = params[v.name];
 
       if (isString(varValue)) {
-        request.input(varName, VarChar, varValue);
+        request.input(varName, stringType(varValue), varValue);
       } else if (typeof varValue === "number") {
-        request.input(varName, Int, varValue);
+        request.input(varName, numberType(varValue), varValue);
       } else if (typeof varValue === "boolean") {
         request.input(varName, Int, varValue ? 1 : 0);
       }
