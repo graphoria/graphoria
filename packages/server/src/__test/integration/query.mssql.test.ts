@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test"
 import type { IntegrationContext, StartedServer } from "./harness";
 
 import { CONNECTIONS } from "./config";
-import { integrationEnabled, startServer } from "./harness";
+import { integrationEnabled, rawClient, startServer } from "./harness";
 
 /**
  * SQL Server: same ground as query.pg.test.ts.
@@ -161,6 +161,33 @@ describe.skipIf(!integrationEnabled)("query · mssql", () => {
 
       expect(ids(data.below)).toEqual([1, 3]);
       expect(ids(data.huge)).toEqual([1, 3]);
+    });
+
+    it("compares a string the code page holds by the rules of a varchar column", async () => {
+      await sql(`INSERT INTO app.sp_log (id, note) VALUES (90, N'straße'), (91, N'strasse')`);
+
+      try {
+        const data = await run<Record<string, { id: number }[]>>(
+          `
+          query ($note: String) {
+            eq:   app_sp_log(where: { note: { eq: "straße" } })                         { id }
+            sent: app_sp_log(where: { note: { eq: $note } })                            { id }
+            like: app_sp_log(where: { note: { like: "%ß%" } })                          { id }
+            neq:  app_sp_log(where: { note: { neq: "straße" }, id: { gte: 90 } })       { id }
+            both: app_sp_log(where: { note: { in: ["straße", "日本"] }, id: { gte: 90 } }) { id }
+          }
+        `,
+          { note: "straße" },
+        );
+
+        expect(ids(data.eq)).toEqual([90]);
+        expect(ids(data.sent)).toEqual([90]);
+        expect(ids(data.like)).toEqual([90]);
+        expect(ids(data.neq)).toEqual([91]);
+        expect(ids(data.both)).toEqual([90]);
+      } finally {
+        await sql(`DELETE FROM app.sp_log WHERE id >= 90`);
+      }
     });
 
     it("compares a string beyond ASCII", async () => {
@@ -906,5 +933,40 @@ describe.skipIf(!integrationEnabled)("query · mssql · procedure transactions",
     });
     expect(elapsed).toBeLessThan(1000);
     expect(await sql(`SELECT id FROM app.sp_log`)).toEqual([]);
+  });
+});
+
+describe.skipIf(!integrationEnabled)("query · mssql · a column in another code page", () => {
+  let raw: Awaited<ReturnType<typeof rawClient>>;
+  let started: StartedServer;
+
+  beforeAll(async () => {
+    raw = await rawClient(ENGINE);
+    await raw.query(
+      `CREATE TABLE app.cyrillic (id int PRIMARY KEY, name varchar(50) COLLATE Cyrillic_General_CI_AS)`,
+    );
+    await raw.query(
+      `INSERT INTO app.cyrillic (id, name) VALUES (1, 'e'), (2, '?'), (3, N'Привет')`,
+    );
+    started = await startServer({ engine: ENGINE, skipSeed: true });
+  });
+
+  afterAll(async () => {
+    await started?.stop();
+    await raw?.query(`DROP TABLE IF EXISTS app.cyrillic`);
+    await raw?.close();
+  });
+
+  it("does not match what a string would become in it", async () => {
+    const response = await started.context.gql<Record<string, { id: number }[]>>(`
+      query {
+        accent: app_cyrillic(where: { name: { eq: "é" } })      { id }
+        sharp:  app_cyrillic(where: { name: { eq: "ß" } })      { id }
+        held:   app_cyrillic(where: { name: { eq: "Привет" } }) { id }
+      }
+    `);
+
+    expect(response.errors ?? []).toEqual([]);
+    expect(response.data).toEqual({ accent: [], sharp: [], held: [{ id: 3 }] });
   });
 });
