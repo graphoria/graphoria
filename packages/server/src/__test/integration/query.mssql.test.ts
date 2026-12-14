@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test"
 import type { IntegrationContext, StartedServer } from "./harness";
 
 import { CONNECTIONS } from "./config";
-import { integrationEnabled, startServer } from "./harness";
+import { integrationEnabled, rawClient, startServer } from "./harness";
 
 /**
  * SQL Server: same ground as query.pg.test.ts.
@@ -126,6 +126,93 @@ describe.skipIf(!integrationEnabled)("query · mssql", () => {
       );
 
       expect(data.app_tags?.map((row) => row.name)).toEqual(["under_score"]);
+    });
+
+    it("compares a fractional number without cutting it", async () => {
+      const data = await run<Record<string, { id: number }[]>>(
+        `
+        query ($hours: Float) {
+          eq:      app_tasks(where: { estimate_hours: { eq: 4.5 } })           { id }
+          sent:    app_tasks(where: { estimate_hours: { eq: $hours } })        { id }
+          between: app_tasks(where: { estimate_hours: { between: [1.5, 4.5] } }) { id }
+          inList:  app_tasks(where: { estimate_hours: { in: [1.25, 2.5] } })   { id }
+          none:    app_tasks(where: { estimate_hours: { eq: 2.5 } })           { id }
+          float:   catalog_type_showcase(where: { float_val: { eq: 1.5 } })    { id }
+        }
+      `,
+        { hours: 1.25 },
+      );
+
+      expect(ids(data.eq)).toEqual([1]);
+      expect(ids(data.sent)).toEqual([3]);
+      expect(ids(data.between)).toEqual([1, 4, 7]);
+      expect(ids(data.inList)).toEqual([3]);
+      expect(ids(data.none)).toEqual([]);
+      expect(ids(data.float)).toEqual([1]);
+    });
+
+    it("compares a number beyond an int", async () => {
+      const data = await run<Record<string, { id: number }[]>>(`
+        query {
+          below: app_projects(where: { budget: { lt: 3000000000 } })           { id }
+          huge:  app_projects(where: { budget: { lt: 100000000000000000000 } }) { id }
+        }
+      `);
+
+      expect(ids(data.below)).toEqual([1, 3]);
+      expect(ids(data.huge)).toEqual([1, 3]);
+    });
+
+    it("compares a string the code page holds by the rules of a varchar column", async () => {
+      await sql(`INSERT INTO app.sp_log (id, note) VALUES (90, N'straße'), (91, N'strasse')`);
+
+      try {
+        const data = await run<Record<string, { id: number }[]>>(
+          `
+          query ($note: String) {
+            eq:   app_sp_log(where: { note: { eq: "straße" } })                         { id }
+            sent: app_sp_log(where: { note: { eq: $note } })                            { id }
+            like: app_sp_log(where: { note: { like: "%ß%" } })                          { id }
+            neq:  app_sp_log(where: { note: { neq: "straße" }, id: { gte: 90 } })       { id }
+            both: app_sp_log(where: { note: { in: ["straße", "日本"] }, id: { gte: 90 } }) { id }
+          }
+        `,
+          { note: "straße" },
+        );
+
+        expect(ids(data.eq)).toEqual([90]);
+        expect(ids(data.sent)).toEqual([90]);
+        expect(ids(data.like)).toEqual([90]);
+        expect(ids(data.neq)).toEqual([91]);
+        expect(ids(data.both)).toEqual([90]);
+      } finally {
+        await sql(`DELETE FROM app.sp_log WHERE id >= 90`);
+      }
+    });
+
+    it("compares a string beyond ASCII", async () => {
+      await sql(`INSERT INTO app.tags (id, name) VALUES (90, N'日本'), (91, N'??')`);
+
+      try {
+        const data = await run<Record<string, { id: number }[]>>(
+          `
+          query ($name: String) {
+            eq:   app_tags(where: { name: { eq: "日本" } })                          { id }
+            sent: app_tags(where: { name: { eq: $name } })                           { id }
+            like: app_tags(where: { name: { like: "%本" } })                         { id }
+            neq:  app_tags(where: { name: { neq: "日本" }, id: { gte: 90 } })        { id }
+          }
+        `,
+          { name: "日本" },
+        );
+
+        expect(ids(data.eq)).toEqual([90]);
+        expect(ids(data.sent)).toEqual([90]);
+        expect(ids(data.like)).toEqual([90]);
+        expect(ids(data.neq)).toEqual([91]);
+      } finally {
+        await sql(`DELETE FROM app.tags WHERE id >= 90`);
+      }
     });
 
     it("filters through a relationship", async () => {
@@ -402,6 +489,46 @@ describe.skipIf(!integrationEnabled)("query · mssql", () => {
       expect(data.nullable).toEqual({ notes: "none" });
     });
 
+    it("pads a value beyond ASCII, and with a character beyond ASCII", async () => {
+      await sql(`INSERT INTO app.tags (id, name) VALUES (90, N'日本')`);
+
+      try {
+        const data = await run<Record<string, Record<string, unknown>>>(`
+          query {
+            app_tags_single(where: { id: { eq: 90 } }) {
+              left:  name @pad(length: 4, char: "*", side: "left")
+              right: name @pad(length: 4, char: "é", side: "right")
+              id     @pad(length: 4, char: "0")
+            }
+          }
+        `);
+
+        expect(data.app_tags_single).toEqual({ left: "**日本", right: "日本éé", id: "0090" });
+      } finally {
+        await sql(`DELETE FROM app.tags WHERE id = 90`);
+      }
+    });
+
+    it("multiplies and divides by a fraction", async () => {
+      const data = await run<Record<string, Record<string, unknown>>>(`
+        query {
+          app_tasks_single(where: { id: { eq: 1 } }) {
+            multiplied: estimate_hours @multiply(by: 1.5)
+            divided:    estimate_hours @divide(by: 0.5)
+            repeating:  estimate_hours @divide(by: 1.1)
+            whole:      priority @multiply(by: 1.5)
+          }
+        }
+      `);
+
+      expect(data.app_tasks_single).toEqual({
+        multiplied: 6.75,
+        divided: 9,
+        repeating: expect.closeTo(4.5 / 1.1, 12),
+        whole: 7.5,
+      });
+    });
+
     it("@when includes a field only when its variables are truthy", async () => {
       const query = `query Q($show: Boolean!) {
         app_users_single(where: { id: { eq: 1 } }) { id email @when(and: [$show]) }
@@ -568,6 +695,144 @@ describe.skipIf(!integrationEnabled)("query · mssql", () => {
   });
 });
 
+describe.skipIf(!integrationEnabled)("query · mssql · role filters", () => {
+  let started: StartedServer;
+
+  beforeAll(async () => {
+    started = await startServer({
+      engine: ENGINE,
+      config: {
+        auth: {
+          enabled: false,
+          database: "",
+          permissions: {
+            anonymous: {
+              tables: {
+                app_tasks: { columns: "ALL", filter: { estimate_hours: { gte: 2.5 } } },
+                app_tags: { columns: "ALL", filter: { name: { neq: "日本" } } },
+                catalog_type_showcase: {
+                  columns: "ALL",
+                  filter: { big_int: { eq: 9_007_199_254_740_991 } },
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+    await started.context.sql(`INSERT INTO app.tags (id, name) VALUES (90, N'日本')`);
+  });
+
+  afterAll(async () => {
+    await started?.context.sql(`DELETE FROM app.tags WHERE id = 90`);
+    await started?.stop();
+  });
+
+  const idsOf = async (field: string, options?: { admin: boolean }) => {
+    const response = await started.context.gql<Record<string, { id: number }[]>>(
+      `query { ${field}(orderBy: [{ id: ASC }]) { id } }`,
+      undefined,
+      options,
+    );
+    expect(response.errors ?? []).toEqual([]);
+    return response.data?.[field]?.map(({ id }) => id);
+  };
+
+  it("hides the rows below a fractional bound", async () => {
+    expect(await idsOf("app_tasks")).toEqual([1, 6, 7, 8, 9]);
+  });
+
+  it("hides the row a string beyond ASCII excludes", async () => {
+    expect(await idsOf("app_tags", { admin: true })).toContain(90);
+    expect(await idsOf("app_tags")).toEqual([1, 2, 3, 4, 5]);
+  });
+
+  it("matches a number beyond an int", async () => {
+    expect(await idsOf("catalog_type_showcase")).toEqual([1]);
+  });
+});
+
+describe.skipIf(!integrationEnabled)("query · mssql · relationship conditions", () => {
+  let started: StartedServer;
+
+  beforeAll(async () => {
+    started = await startServer({
+      engine: ENGINE,
+      skipSeed: true,
+      config: {
+        databases: [
+          {
+            name: "default",
+            enabled: true,
+            type: ENGINE,
+            connection: { ...CONNECTIONS.mssql },
+            schema: {
+              database: {
+                app_tags: {
+                  relationships: [
+                    {
+                      schema: "app",
+                      name: "organizations",
+                      columns: [{ source: "id", target: "id" }],
+                      conditions: [{ source: "name", value: "日本" }],
+                    },
+                  ],
+                },
+                app_sp_log: {
+                  relationships: [
+                    {
+                      schema: "app",
+                      name: "organizations",
+                      columns: [{ source: "id", target: "id" }],
+                      conditions: [{ source: "note", value: "straße" }],
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        ],
+      },
+    });
+    await started.context.sql(`INSERT INTO app.tags (id, name) VALUES (90, N'日本'), (91, N'??')`);
+    await started.context.sql(
+      `INSERT INTO app.organizations (id, name, slug) VALUES (90, N'A', N'a90'), (91, N'B', N'b91')`,
+    );
+  });
+
+  afterAll(async () => {
+    await started?.context.sql(`DELETE FROM app.tags WHERE id >= 90`);
+    await started?.context.sql(`DELETE FROM app.organizations WHERE id >= 90`);
+    await started?.stop();
+  });
+
+  it("joins on a string beyond ASCII", async () => {
+    const response = await started.context.gql<{ app_tags: { id: number }[] }>(
+      `query { app_tags(where: { app_organizations: { id: { gte: 90 } } }) { id } }`,
+    );
+
+    expect(response.errors ?? []).toEqual([]);
+    expect(response.data?.app_tags).toEqual([{ id: 90 }]);
+  });
+
+  it("joins on a string the code page holds by the rules of a varchar column", async () => {
+    await started.context.sql(
+      `INSERT INTO app.sp_log (id, note) VALUES (90, N'straße'), (91, N'strasse')`,
+    );
+
+    try {
+      const response = await started.context.gql<{ app_sp_log: { id: number }[] }>(
+        `query { app_sp_log(where: { app_organizations: { id: { gte: 90 } } }) { id } }`,
+      );
+
+      expect(response.errors ?? []).toEqual([]);
+      expect(response.data?.app_sp_log).toEqual([{ id: 90 }]);
+    } finally {
+      await started.context.sql(`DELETE FROM app.sp_log WHERE id >= 90`);
+    }
+  });
+});
+
 describe.skipIf(!integrationEnabled)("query · mssql · procedure transactions", () => {
   let started: StartedServer;
   let gqlRaw: IntegrationContext["gqlRaw"];
@@ -695,5 +960,40 @@ describe.skipIf(!integrationEnabled)("query · mssql · procedure transactions",
     });
     expect(elapsed).toBeLessThan(1000);
     expect(await sql(`SELECT id FROM app.sp_log`)).toEqual([]);
+  });
+});
+
+describe.skipIf(!integrationEnabled)("query · mssql · a column in another code page", () => {
+  let raw: Awaited<ReturnType<typeof rawClient>>;
+  let started: StartedServer;
+
+  beforeAll(async () => {
+    raw = await rawClient(ENGINE);
+    await raw.query(
+      `CREATE TABLE app.cyrillic (id int PRIMARY KEY, name varchar(50) COLLATE Cyrillic_General_CI_AS)`,
+    );
+    await raw.query(
+      `INSERT INTO app.cyrillic (id, name) VALUES (1, 'e'), (2, '?'), (3, N'Привет')`,
+    );
+    started = await startServer({ engine: ENGINE, skipSeed: true });
+  });
+
+  afterAll(async () => {
+    await started?.stop();
+    await raw?.query(`DROP TABLE IF EXISTS app.cyrillic`);
+    await raw?.close();
+  });
+
+  it("does not match what a string would become in it", async () => {
+    const response = await started.context.gql<Record<string, { id: number }[]>>(`
+      query {
+        accent: app_cyrillic(where: { name: { eq: "é" } })      { id }
+        sharp:  app_cyrillic(where: { name: { eq: "ß" } })      { id }
+        held:   app_cyrillic(where: { name: { eq: "Привет" } }) { id }
+      }
+    `);
+
+    expect(response.errors ?? []).toEqual([]);
+    expect(response.data).toEqual({ accent: [], sharp: [], held: [{ id: 3 }] });
   });
 });

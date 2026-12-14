@@ -1,5 +1,5 @@
 import { isString } from "es-toolkit";
-import { ConnectionPool, Decimal, Int, NVarChar, Numeric, VarChar } from "mssql";
+import { BigInt, ConnectionPool, Decimal, Float, Int, NVarChar, Numeric, VarChar } from "mssql";
 
 import type { Request } from "mssql";
 
@@ -13,6 +13,8 @@ import type { ProcedureRpc } from "./procedureSession";
 import { MSSQLConnectionOptionsZod } from "../../../config/types/db";
 import { databasesConnections } from "../../../singletons/databases";
 import { getProcedureTimeoutMs, getQueryTimeoutMs } from "../../../singletons/queryTimeout";
+import { isAscii } from "../../../utils/isAscii";
+import { fitsCodePage } from "../../core/codePage";
 import { resolveProcedureDeadline } from "../../core/procedureTransaction";
 import { openProcedureSession } from "./procedureSession";
 
@@ -97,6 +99,66 @@ export const getPool = async (db: Database) => {
 export const getPoolSingleton = async (db: Database) =>
   databasesConnections[db.name] as ConnectionPool;
 
+const MAX_INT = 2 ** 31 - 1;
+
+// The most significant digits of a decimal that a JS number keeps. A fixed
+// precision also leaves one plan per scale, not one per value's width.
+const DECIMAL_PRECISION = 15;
+
+// A whole number keeps an integer type, the only kind OFFSET and FETCH take. A
+// fraction is a Decimal where it fits: a Float 0.1 does not equal the 0.1 a
+// `real` column holds.
+const numberType = (value: number) => {
+  if (Number.isInteger(value)) {
+    if (value >= -MAX_INT - 1 && value <= MAX_INT) return Int();
+    return Number.isSafeInteger(value) ? BigInt() : Float();
+  }
+
+  // The shortest digits that read back as this number: 10.5 is "1.05e+1".
+  const [mantissa = "", exponent] = value.toExponential().split("e");
+  const digits = mantissa.replace(/\D/g, "").length;
+  const scale = digits - 1 - Number(exponent);
+
+  return digits <= DECIMAL_PRECISION && scale <= DECIMAL_PRECISION
+    ? Decimal(DECIMAL_PRECISION, scale)
+    : Float();
+};
+
+const CODE_PAGES_IN_USE = `
+  SELECT CONVERT(int, COLLATIONPROPERTY(
+    CONVERT(sysname, DATABASEPROPERTYEX(DB_NAME(), 'Collation')), 'CodePage'
+  )) AS codePage
+  UNION
+  SELECT CONVERT(int, COLLATIONPROPERTY(COLLATION_NAME, 'CodePage'))
+  FROM INFORMATION_SCHEMA.COLUMNS
+  WHERE DATA_TYPE IN ('char', 'varchar', 'text')`;
+
+const codePages = new WeakMap<ConnectionPool, Promise<number | null | undefined>>();
+
+// The database's code page, unless a column uses another: the server converts a
+// VarChar to the page of the column it is compared with, and 'é' finds a Cyrillic 'e'.
+const onlyCodePage = (pool: ConnectionPool) => {
+  let codePage = codePages.get(pool);
+
+  if (!codePage) {
+    codePage = pool
+      .request()
+      .query<{ codePage: number | null }>(CODE_PAGES_IN_USE)
+      .then(({ recordset }) => (recordset.length === 1 ? recordset[0]?.codePage : undefined));
+    codePage.catch(() => codePages.delete(pool));
+    codePages.set(pool, codePage);
+  }
+
+  return codePage;
+};
+
+// VarChar replaces what the database's code page lacks with `?`, so such a string
+// needs NVarChar. Any other keeps VarChar: under a `SQL_*` collation, the installer's
+// default, an NVarChar compared with a varchar column scans its index, and matches by
+// other rules ('strasse' finds 'straße').
+const stringType = (value: string, codePage: number | null | undefined) =>
+  fitsCodePage(value, codePage) ? VarChar() : NVarChar();
+
 export const executeQueryFactory =
   (singleQuery = false) =>
   async <T>(
@@ -112,6 +174,12 @@ export const executeQueryFactory =
       await new Promise((resolve) => setTimeout(resolve, 1000));
     }
 
+    const beyondAscii = variablesDefinition.some(({ name }) => {
+      const value = params[name];
+      return isString(value) && !isAscii(value);
+    });
+    const codePage = beyondAscii ? await onlyCodePage(pool) : undefined;
+
     const request =
       timeoutMs !== undefined && timeoutMs !== poolRequestTimeoutMs(db)
         ? requestWithTimeout(pool!, timeoutMs)
@@ -122,9 +190,9 @@ export const executeQueryFactory =
       const varValue = params[v.name];
 
       if (isString(varValue)) {
-        request.input(varName, VarChar, varValue);
+        request.input(varName, stringType(varValue, codePage), varValue);
       } else if (typeof varValue === "number") {
-        request.input(varName, Int, varValue);
+        request.input(varName, numberType(varValue), varValue);
       } else if (typeof varValue === "boolean") {
         request.input(varName, Int, varValue ? 1 : 0);
       }

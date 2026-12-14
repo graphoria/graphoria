@@ -1260,7 +1260,7 @@ describe("MSSQL: Common", () => {
               ISNULL (
                 (
                   SELECT
-                    RIGHT(REPLICATE(@2, @1) + CAST(t1.[product_id] AS VARCHAR(MAX)),
+                    RIGHT(REPLICATE(@2, @1) + CAST(t1.[product_id] AS NVARCHAR(MAX)),
                @1) AS [product_id],
                     t1.[name] AS [name]
                   FROM

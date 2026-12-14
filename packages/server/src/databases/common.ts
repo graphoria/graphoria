@@ -7,6 +7,8 @@ import type { DatabaseType, RelationshipCondition, VirtualColumn } from "../type
 
 import { isTypename } from "../analyzeQuery/metaFields";
 import { FILTER_OPERATORS } from "../config/types/auth";
+import { isAscii } from "../utils/isAscii";
+import { fitsCodePage, sqlCollationCodePage } from "./core/codePage";
 import { mappingDbTypeCharVar } from "./core/placeholders";
 import { applyDirectives } from "./directives";
 import { SqlTypeCategory, categorizeSqlType } from "./sqlTypeUtils";
@@ -455,7 +457,14 @@ const RELATIONSHIP_CONDITION_SQL_OPERATORS: Record<string, string> = {
 // Static join-condition values are literals (never bound as params at this layer),
 // so render them safely: escape quotes in strings, reject non-finite numbers, and
 // emit dialect-correct booleans (MSSQL has no boolean type — compare against 1/0).
-export const sqlLiteral = (dbType: DatabaseType, value: string | number | boolean): string => {
+// T-SQL reads a plain '…' in the database's code page, so a string beyond ASCII
+// takes N'…'. One that the column's `SQL_*` collation holds is then cast to VARCHAR,
+// for the reason its parameters keep VarChar (`stringType`).
+export const sqlLiteral = (
+  dbType: DatabaseType,
+  value: string | number | boolean,
+  collation?: string | null,
+): string => {
   if (typeof value === "number") {
     if (!Number.isFinite(value)) {
       throw new Error(`Relationship condition value must be a finite number, got ${value}`);
@@ -466,7 +475,12 @@ export const sqlLiteral = (dbType: DatabaseType, value: string | number | boolea
     if (dbType === "mssql") return value ? "1" : "0";
     return value ? "TRUE" : "FALSE";
   }
-  return `'${value.replaceAll("'", "''")}'`;
+  const quoted = `'${value.replaceAll("'", "''")}'`;
+  if (dbType !== "mssql" || isAscii(value)) return quoted;
+
+  return fitsCodePage(value, sqlCollationCodePage(collation))
+    ? `CAST(N${quoted} COLLATE ${collation} AS VARCHAR(${value.length}))`
+    : `N${quoted}`;
 };
 
 const renderCondition = (
@@ -475,6 +489,7 @@ const renderCondition = (
   column: string,
   operator: string,
   value: string | number | boolean | undefined,
+  collation: string | null | undefined,
   ancestor?: { sql: string; collate: string },
 ): string => {
   const target = `${alias}.${wrapIdentifierFp(dbType)(column)}`;
@@ -493,7 +508,7 @@ const renderCondition = (
     throw new Error(`Invalid relationship condition operator "${operator}"`);
   }
 
-  return `${target} ${sqlOperator} ${sqlLiteral(dbType, value)}`;
+  return `${target} ${sqlOperator} ${sqlLiteral(dbType, value, collation)}`;
 };
 
 // A condition targets exactly one side of the relationship: `source` (a column on
@@ -518,7 +533,17 @@ const conditionsToAnd = (
         ? ancestorOperand(entities, ancestors, c.ancestor, side.table, column, dbType)
         : undefined;
 
-      return renderCondition(dbType, side.alias, column, c.operator ?? "eq", c.value, ancestor);
+      const collation = columnCollation(entities, side.table, column);
+
+      return renderCondition(
+        dbType,
+        side.alias,
+        column,
+        c.operator ?? "eq",
+        c.value,
+        collation,
+        ancestor,
+      );
     })
     .join(" AND ");
 

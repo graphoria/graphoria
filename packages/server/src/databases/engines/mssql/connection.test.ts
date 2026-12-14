@@ -1,5 +1,7 @@
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, mock } from "bun:test";
+import { BigInt, Decimal, Float, Int, NVarChar, VarChar } from "mssql";
 
+import type { VariableDefinition } from "../../../analyzeQuery/types";
 import type { Database } from "../../../types/configuration";
 import type { ProcedureResolver } from "../../../types/db";
 
@@ -16,12 +18,13 @@ let poolOptions: (
 ) => ReturnType<typeof import("./connection").poolOptions>;
 
 let callStoredProcedure: typeof import("./connection").callStoredProcedure;
+let executeQuery: typeof import("./connection").executeQuery;
 let databasesConnections: typeof import("../../../singletons/databases").databasesConnections;
 let ProcedureCallError: typeof import("../../core/procedureErrors").ProcedureCallError;
 let timeouts: typeof import("../../../singletons/queryTimeout");
 
 beforeAll(async () => {
-  ({ poolOptions, callStoredProcedure } = await import("./connection"));
+  ({ poolOptions, callStoredProcedure, executeQuery } = await import("./connection"));
   ({ ProcedureCallError } = await import("../../core/procedureErrors"));
   ({ databasesConnections } = await import("../../../singletons/databases"));
   timeouts = await import("../../../singletons/queryTimeout");
@@ -191,6 +194,133 @@ const pinTimeouts = () => {
     delete databasesConnections.default;
   });
 };
+
+describe("mssql query parameters", () => {
+  pinTimeouts();
+
+  const STATEMENT = "SELECT @1";
+
+  /** Binds on one pool, whose database answers the code page lookup with `codePagesInUse`. */
+  const connect = (codePagesInUse: () => Promise<(number | null)[]>) => {
+    let bound: BoundParameter[] = [];
+    databasesConnections.default = {
+      connected: true,
+      request: () => ({
+        input: (name: string, type: unknown, value: unknown) =>
+          // `mssql` takes a type and the result of calling it alike.
+          bound.push({ name, type: typeof type === "function" ? type() : type, value }),
+        query: async (text: string) => ({
+          recordset:
+            text === STATEMENT ? [] : (await codePagesInUse()).map((codePage) => ({ codePage })),
+        }),
+      }),
+    } as unknown as (typeof databasesConnections)[string];
+
+    return async (value: unknown) => {
+      bound = [];
+      await executeQuery(STATEMENT, db(), [{ name: "value" }] as VariableDefinition[], { value });
+
+      return bound;
+    };
+  };
+
+  const bind = (value: unknown, ...codePages: (number | null)[]) =>
+    connect(async () => codePages)(value);
+
+  it.each([0, -0, 10, -10, 2_147_483_647, -2_147_483_648])(
+    "binds %p, a whole number an int holds, as Int",
+    async (value) => {
+      expect(await bind(value)).toEqual([{ name: "1", type: Int(), value }]);
+    },
+  );
+
+  it.each([2_147_483_648, -2_147_483_649, Number.MAX_SAFE_INTEGER, Number.MIN_SAFE_INTEGER])(
+    "binds %p, a whole number beyond an int, as BigInt",
+    async (value) => {
+      expect(await bind(value)).toEqual([{ name: "1", type: BigInt(), value }]);
+    },
+  );
+
+  it.each([
+    [10.5, 1],
+    [-10.5, 1],
+    [0.05, 2],
+    [1.005, 3],
+    [123_456.789, 3],
+    [0.000_000_1, 7],
+    [99_999_999_999_999.9, 1],
+    [0.123_456_789_012_345, 15],
+  ])("binds %p as a Decimal with the %p decimal places it has", async (value, scale) => {
+    expect(await bind(value)).toEqual([{ name: "1", type: Decimal(15, scale), value }]);
+  });
+
+  it.each([0.1 + 0.2, 1 / 3, 1e-16, 1.5e-300, 2 ** 53, 1e300])(
+    "binds %p, which neither a decimal(15) nor a safe integer holds, as Float",
+    async (value) => {
+      expect(await bind(value)).toEqual([{ name: "1", type: Float(), value }]);
+    },
+  );
+
+  it.each(["", "user42", "100\\%", "line\nbreak", "\u007f"])(
+    "binds %j, an ASCII string, as VarChar",
+    async (value) => {
+      expect(await bind(value)).toEqual([{ name: "1", type: VarChar(), value }]);
+    },
+  );
+
+  it.each([
+    ["café", 1252],
+    ["10 €", 1252],
+    ["Łódź", 1250],
+    ["Привет", 1251],
+  ])("binds %j, which the database's code page %p holds, as VarChar", async (value, codePage) => {
+    expect(await bind(value, codePage)).toEqual([{ name: "1", type: VarChar(), value }]);
+  });
+
+  it.each([
+    ["日本", 1252],
+    ["café 日本", 1252],
+    ["a😀", 1252],
+    ["\u0080", 1252],
+    ["Łódź", 1252],
+    ["é", 1251],
+  ])("binds %j, which the database's code page %p lacks, as NVarChar", async (value, codePage) => {
+    expect(await bind(value, codePage)).toEqual([{ name: "1", type: NVarChar(), value }]);
+  });
+
+  it.each([[[1252, 1251]], [[850]], [[932]], [[65_001]], [[0]], [[null]], [[]]])(
+    "binds a string beyond ASCII as NVarChar where the code pages in use are %j",
+    async (codePages) => {
+      expect(await bind("é", ...codePages)).toEqual([{ name: "1", type: NVarChar(), value: "é" }]);
+    },
+  );
+
+  it("looks the code page up once per pool, at the first string beyond ASCII", async () => {
+    const lookup = mock(async () => [1252]);
+    const bindAgain = connect(lookup);
+
+    await bindAgain("user42");
+    await bindAgain(10.5);
+    expect(lookup).toHaveBeenCalledTimes(0);
+
+    await Promise.all([bindAgain("é"), bindAgain("ß")]);
+    await bindAgain("é");
+    expect(lookup).toHaveBeenCalledTimes(1);
+  });
+
+  it("looks the code page up again after a lookup that failed", async () => {
+    const lookup = mock(async () => [1252]).mockRejectedValueOnce(new Error("Request timed out"));
+    const bindAgain = connect(lookup);
+
+    await expect(bindAgain("é")).rejects.toThrow("Request timed out");
+    expect(await bindAgain("é")).toEqual([{ name: "1", type: VarChar(), value: "é" }]);
+  });
+
+  it("binds a boolean as 1 or 0", async () => {
+    expect(await bind(true)).toEqual([{ name: "1", type: Int(), value: 1 }]);
+    expect(await bind(false)).toEqual([{ name: "1", type: Int(), value: 0 }]);
+  });
+});
 
 const procedure = () =>
   ({

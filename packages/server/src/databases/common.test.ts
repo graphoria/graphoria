@@ -879,6 +879,70 @@ describe("findJoinCondition static conditions", () => {
     );
   });
 
+  it("marks a string beyond ASCII as Unicode on SQL Server only", () => {
+    const joined = (value: string, dbType: "pg" | "mssql") =>
+      findJoinCondition(
+        joinEntities([relation([{ target: "name", value }])]),
+        "parent",
+        "child",
+        "t1",
+        "t2",
+        dbType,
+      );
+
+    expect(joined("l'été", "mssql")).toBe(
+      "t1.[EDT_TYPE] = t2.[TypeCode] AND t2.[name] = N'l''été'",
+    );
+    expect(joined("editorial", "mssql")).toBe(
+      "t1.[EDT_TYPE] = t2.[TypeCode] AND t2.[name] = 'editorial'",
+    );
+    expect(joined("日本", "pg")).toBe(`t1."EDT_TYPE" = t2."TypeCode" AND t2."name" = '日本'`);
+  });
+
+  const CP1 = "SQL_Latin1_General_CP1_CI_AS";
+
+  it.each([
+    [CP1, "l'été", `CAST(N'l''été' COLLATE ${CP1} AS VARCHAR(5))`],
+    [
+      "SQL_Polish_CP1250_CI_AS",
+      "Łódź",
+      "CAST(N'Łódź' COLLATE SQL_Polish_CP1250_CI_AS AS VARCHAR(4))",
+    ],
+    [CP1, "editorial", "'editorial'"],
+    [CP1, "日本", "N'日本'"],
+    [CP1, "été 日本", "N'été 日本'"],
+    ["SQL_Latin1_General_CP850_CI_AS", "été", "N'été'"],
+    ["Latin1_General_CI_AS", "été", "N'été'"],
+    [null, "été", "N'été'"],
+  ])(
+    "compares a SQL Server column whose collation is %p with %j as %s",
+    (collation, value, sql) => {
+      const entities = {
+        ...joinEntities([relation([{ target: "name", value }])]),
+        queriesMap: { child: { columns: [{ name: "name", collation }] } },
+      } as unknown as MergedEntities;
+
+      expect(findJoinCondition(entities, "parent", "child", "t1", "t2", "mssql")).toBe(
+        `t1.[EDT_TYPE] = t2.[TypeCode] AND t2.[name] = ${sql}`,
+      );
+    },
+  );
+
+  it("takes the collation from the condition's own side, on a reversed join too", () => {
+    const queriesMap = {
+      parent: { columns: [{ name: "name", collation: CP1 }] },
+      child: { columns: [{ name: "name", collation: "Latin1_General_CI_AS" }] },
+    } as unknown as MergedEntities["queriesMap"];
+    const conditions = [relation([{ source: "name", value: "été" }])];
+    const joined = (entities: MergedEntities) =>
+      findJoinCondition({ ...entities, queriesMap }, "parent", "child", "t1", "t2", "mssql");
+
+    expect(joined(joinEntities(conditions))).toEndWith(
+      `t1.[name] = CAST(N'été' COLLATE ${CP1} AS VARCHAR(3))`,
+    );
+    expect(joined(joinEntities([], conditions))).toEndWith("t2.[name] = N'été'");
+  });
+
   it("renders booleans per dialect (TRUE/FALSE vs 1/0)", () => {
     const entities = joinEntities([relation([{ target: "active", value: true }])]);
     expect(findJoinCondition(entities, "parent", "child", "t1", "t2", "pg")).toBe(
