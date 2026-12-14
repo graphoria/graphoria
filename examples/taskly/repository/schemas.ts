@@ -3,7 +3,8 @@ import { z } from "@graphoria/server/config";
 import { Public_TasksSchema } from "../models/tasks";
 import { Public_CommentsSchema } from "../models/comments";
 
-// Derived from the generated full-row schema — add a column to the DB, re-run codegen, and this picks it up.
+// Derived from the full-row schema in models/. A new column goes there, into the pick, and into the
+// handler and the three INSERTs that use it.
 // Engine-independent: every repository takes the same input, only the statement differs.
 export const insertTaskSchema = Public_TasksSchema.pick({
   org_id: true,

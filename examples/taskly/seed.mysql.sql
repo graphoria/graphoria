@@ -1,7 +1,7 @@
 -- Taskly example schema + seed data (MySQL port of seed.pg.sql — same tables, same rows).
 -- Relationships are real foreign keys here — Graphoria introspects them into the
 -- API graph automatically. The exception is task_tags, which carries no FKs; its
--- relationships (from tasks, and to tags) stay declared in graphoria.ts to
+-- relationships (to tasks and to tags) stay declared in graphoria.ts to
 -- demonstrate the config-declared relationships feature.
 --
 -- Dialect notes vs the PostgreSQL file:
@@ -74,7 +74,7 @@ CREATE TABLE IF NOT EXISTS tags (
   CONSTRAINT tags_org_id_fkey FOREIGN KEY (org_id) REFERENCES organizations (id)
 );
 
--- Intentionally FK-free: task_tags' relationships (from tasks, to tags) are
+-- Intentionally FK-free: task_tags' relationships (to tasks and to tags) are
 -- declared in graphoria.ts to demonstrate config-declared relationships.
 CREATE TABLE IF NOT EXISTS task_tags (
   task_id int NOT NULL,
@@ -154,7 +154,7 @@ INSERT IGNORE INTO tags (id, org_id, name, color) VALUES
   (3, 2, 'infra',    '#10b981');
 
 INSERT IGNORE INTO task_tags (task_id, tag_id) VALUES
-  (1, 1), (2, 2), (4, 3);
+  (1, 1), (1, 2), (2, 2), (4, 3);
 
 INSERT IGNORE INTO audit_log (id, org_id, actor, action, entity) VALUES
   (1, 1, 'alice', 'project.created', 'project:1');

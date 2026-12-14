@@ -2,7 +2,7 @@
 
 > **See also:** [Configuration Reference](./CONFIGURATION.md) | [Authentication](./AUTHENTICATION.md) | [Operations](./OPERATIONS.md)
 
-This guide gets you from zero to a running Graphoria server in about five minutes. By the end you will have a server that auto-generates a GraphQL and REST API from a PostgreSQL database, with a built-in playground for trying it out.
+This guide gets you from zero to a running Graphoria server in about five minutes. By the end you will have a server that auto-generates a GraphQL API from a PostgreSQL database and can serve your own operations over REST, with a built-in playground for trying it out.
 
 ## Prerequisites
 
