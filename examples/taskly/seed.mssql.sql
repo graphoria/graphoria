@@ -1,7 +1,7 @@
 -- Taskly example schema + seed data (SQL Server port of seed.pg.sql — same tables, same rows).
 -- Relationships are real foreign keys here — Graphoria introspects them into the
 -- API graph automatically. The exception is task_tags, which carries no FKs; its
--- relationships (from tasks, and to tags) stay declared in graphoria.ts to
+-- relationships (to tasks and to tags) stay declared in graphoria.ts to
 -- demonstrate the config-declared relationships feature.
 --
 -- Dialect notes vs the PostgreSQL file:
@@ -73,7 +73,7 @@ CREATE TABLE dbo.tags (
   color  nvarchar(16)  NOT NULL DEFAULT '#888888'
 );
 
--- Intentionally FK-free: task_tags' relationships (from tasks, to tags) are
+-- Intentionally FK-free: task_tags' relationships (to tasks and to tags) are
 -- declared in graphoria.ts to demonstrate config-declared relationships.
 IF OBJECT_ID(N'dbo.task_tags', N'U') IS NULL
 CREATE TABLE dbo.task_tags (
@@ -193,7 +193,7 @@ SET IDENTITY_INSERT dbo.tags OFF;
 
 INSERT INTO dbo.task_tags (task_id, tag_id)
 SELECT v.task_id, v.tag_id
-FROM (VALUES (1, 1), (2, 2), (4, 3)) v (task_id, tag_id)
+FROM (VALUES (1, 1), (1, 2), (2, 2), (4, 3)) v (task_id, tag_id)
 WHERE NOT EXISTS (
   SELECT 1 FROM dbo.task_tags tt WHERE tt.task_id = v.task_id AND tt.tag_id = v.tag_id
 );

@@ -77,7 +77,8 @@ them into the generated API graph automatically. The exception is `task_tags`,
 which carries no FKs; its relationships are declared in
 [`graphoria.ts`](./graphoria.ts) instead (see [Relationships](#relationships)) to
 demonstrate the config-declared relationships feature. `org_id` is denormalized
-onto every tenant-scoped table so each RBAC row filter is a one-liner.
+onto every other tenant-scoped table so each RBAC row filter is a one-liner;
+`task_tags` reads it from its task, through a [virtual column](#virtual-columns).
 
 The same schema + seed is ported to SQL Server
 ([`seed.mssql.sql`](./seed.mssql.sql)) and MySQL ([`seed.mysql.sql`](./seed.mysql.sql));
@@ -207,10 +208,12 @@ has none; its relationships are declared in config → `schema.database.*.relati
 ```typescript
 public_task_tags: {
   relationships: [
+    { schema: "public", name: "tasks", columns: [{ source: "task_id", target: "id" }] },
     { schema: "public", name: "tags", columns: [{ source: "tag_id", target: "id" }] },
   ],
 }
-// public_tasks also keeps its config-declared task_tags relationship (M:N via tags).
+// Declared on the table that holds the keys: a task then lists its task_tags, and
+// each of them reaches its tag (M:N).
 ```
 
 ### Virtual columns
@@ -235,6 +238,8 @@ query {
 
 Tasks 1, 2 and 4 return `is_overdue: true`; task 3 is done. `evan` sees tasks 1 to 3,
 since task 4 is Globex's.
+
+`public_task_tags` has one too: `org_id`, read from its task, for its row filters.
 
 ### Directives
 
