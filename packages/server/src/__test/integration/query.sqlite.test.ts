@@ -404,6 +404,31 @@ describe.skipIf(!integrationEnabled)("query · sqlite", () => {
       expect(groups[2]?.count).toBe(1);
       expect(ids(groups[3]?.items)).toEqual([10]);
     });
+
+    it("filters through a relationship, in the groups and in their items", async () => {
+      const data = await run<{
+        main_tasks_aggregate: {
+          key: { project_id: number };
+          count: number;
+          items: { id: number }[];
+        }[];
+      }>(`
+        query {
+          main_tasks_aggregate(
+            where: { main_projects: { organization_id: { eq: 2 } } }
+            groupBy: [project_id]
+          ) {
+            key { project_id }
+            count
+            items { id }
+          }
+        }
+      `);
+
+      expect(data.main_tasks_aggregate).toHaveLength(1);
+      expect(data.main_tasks_aggregate[0]).toMatchObject({ key: { project_id: 3 }, count: 4 });
+      expect(ids(data.main_tasks_aggregate[0]?.items)).toEqual([7, 8, 9, 10]);
+    });
   });
 
   describe("__typename", () => {

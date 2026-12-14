@@ -232,6 +232,35 @@ describe.skipIf(!integrationEnabled)("rls · escape attempts", () => {
         expect(groups.map((group) => group.min.id)).toEqual([1]);
       });
 
+      it("applies a role filter that goes through a relationship to an aggregate", async () => {
+        // Tag 1 is on Acme's tasks 1 and 2 and on Umbrella's task 7, and tag 5
+        // only on Umbrella's task 10.
+        const response = await started.context.gql<
+          Record<string, { key: { tag_id: number }; count: number; items: Rows }[]>
+        >(
+          `{ ${taskTags}_aggregate(groupBy: [tag_id]) { key { tag_id } count items { task_id } } }`,
+          undefined,
+          { token: await started.context.tokenFor("tagger") },
+        );
+
+        expect(response.errors).toBeUndefined();
+
+        const groups = (response.data?.[`${taskTags}_aggregate`] ?? [])
+          .map((group) => ({
+            tag: group.key.tag_id,
+            count: group.count,
+            tasks: idsOf(group.items, "task_id").sort((a, b) => a - b),
+          }))
+          .sort((a, b) => a.tag - b.tag);
+
+        expect(groups).toEqual([
+          { tag: 1, count: 2, tasks: [1, 2] },
+          { tag: 2, count: 2, tasks: [1, 3] },
+          { tag: 3, count: 1, tasks: [4] },
+          { tag: 4, count: 1, tasks: [6] },
+        ]);
+      });
+
       // ── Fragments and aliases ─────────────────────────────────────────────
 
       // A fragment's fields are expanded into the selection before arguments
