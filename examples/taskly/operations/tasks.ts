@@ -46,6 +46,7 @@ export const tasks = {
 
       return { taskId: task!.id, commented: Boolean(input.comment) };
     },
+    graphql: {},
     rest: {
       path: "/tasks",
       method: "POST",

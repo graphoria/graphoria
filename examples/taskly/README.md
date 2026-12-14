@@ -118,8 +118,7 @@ Install Taskly's dependencies first. The folder has its own `package.json` and
 bun install
 ```
 
-`seed-auth` validates the same `.env` as the server, so create it before
-seeding, from [`.env.example`](./.env.example):
+Create the server's `.env` from [`.env.example`](./.env.example):
 
 ```bash
 cp .env.example .env
@@ -319,7 +318,7 @@ curl -X POST localhost:3000/rest/ai -H "x-admin-secret: my_admin_secret" \
 
 ### Playgrounds
 
-`GET /graphiql` (GraphiQL) and `GET /scalar` (Scalar API docs) are always on. The
+`GET /graphiql` (GraphiQL) and `GET /scalar` (Scalar API docs) are on by default. The
 `@graphoria/react` SDK consumes the same API from a frontend.
 
 ---
@@ -345,4 +344,4 @@ curl -X POST localhost:3000/rest/ai -H "x-admin-secret: my_admin_secret" \
 | Subscriptions                    | `queues[0].subscribers.taskFeed`                                 |
 | Cron                             | `cron`                                                           |
 | AI agent + MCP                   | `ai`                                                             |
-| Playgrounds                      | `/graphiql`, `/scalar` (always on)                               |
+| Playgrounds                      | `/graphiql`, `/scalar` (on by default)                           |
