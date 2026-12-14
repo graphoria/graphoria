@@ -778,6 +778,16 @@ describe.skipIf(!integrationEnabled)("query · mssql · relationship conditions"
                     },
                   ],
                 },
+                app_sp_log: {
+                  relationships: [
+                    {
+                      schema: "app",
+                      name: "organizations",
+                      columns: [{ source: "id", target: "id" }],
+                      conditions: [{ source: "note", value: "straße" }],
+                    },
+                  ],
+                },
               },
             },
           },
@@ -803,6 +813,23 @@ describe.skipIf(!integrationEnabled)("query · mssql · relationship conditions"
 
     expect(response.errors ?? []).toEqual([]);
     expect(response.data?.app_tags).toEqual([{ id: 90 }]);
+  });
+
+  it("joins on a string the code page holds by the rules of a varchar column", async () => {
+    await started.context.sql(
+      `INSERT INTO app.sp_log (id, note) VALUES (90, N'straße'), (91, N'strasse')`,
+    );
+
+    try {
+      const response = await started.context.gql<{ app_sp_log: { id: number }[] }>(
+        `query { app_sp_log(where: { app_organizations: { id: { gte: 90 } } }) { id } }`,
+      );
+
+      expect(response.errors ?? []).toEqual([]);
+      expect(response.data?.app_sp_log).toEqual([{ id: 90 }]);
+    } finally {
+      await started.context.sql(`DELETE FROM app.sp_log WHERE id >= 90`);
+    }
   });
 });
 

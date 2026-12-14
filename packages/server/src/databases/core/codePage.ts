@@ -19,3 +19,11 @@ const FITTING = new Map(
  */
 export const fitsCodePage = (value: string, codePage: number | null | undefined): boolean =>
   isAscii(value) || Boolean(codePage && FITTING.get(codePage)?.test(value));
+
+/** The code page that a `SQL_*` collation names, where CP1 stands for 1252. */
+export const sqlCollationCodePage = (collation: string | null | undefined): number | undefined => {
+  const codePage = collation?.match(/^SQL_\w+_CP(\d+)_\w+$/)?.[1];
+  if (!codePage) return undefined;
+
+  return codePage === "1" ? 1252 : Number(codePage);
+};

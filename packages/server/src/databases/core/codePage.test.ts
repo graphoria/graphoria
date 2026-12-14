@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 
-import { fitsCodePage } from "./codePage";
+import { fitsCodePage, sqlCollationCodePage } from "./codePage";
 
 describe("fitsCodePage", () => {
   it.each([
@@ -34,4 +34,19 @@ describe("fitsCodePage", () => {
       expect(fitsCodePage("é", codePage)).toBe(false);
     },
   );
+});
+
+describe("sqlCollationCodePage", () => {
+  it.each([
+    ["SQL_Latin1_General_CP1_CI_AS", 1252],
+    ["SQL_EBCDIC037_CP1_CS_AS", 1252],
+    ["SQL_Latin1_General_CP1251_CS_AS", 1251],
+    ["SQL_Latin1_General_CP850_BIN2", 850],
+    ["Latin1_General_100_CI_AS_SC", undefined],
+    ["SQL_Latin1_General_CP1_CI_AS; DROP TABLE t", undefined],
+    [null, undefined],
+    [undefined, undefined],
+  ])("reads the code page of %p as %p", (collation, codePage) => {
+    expect(sqlCollationCodePage(collation)).toBe(codePage);
+  });
 });
