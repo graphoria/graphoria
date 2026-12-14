@@ -289,9 +289,9 @@ own typed raw-SQL repository, reached by config `name`) and fans out a queue eve
 Neither has a hook. The Zod `input`/`output` schemas feed `/openapi.json`. → `operations`.
 
 Row filters do not cover a handler's own SQL. `createTaskWithComment` takes the tenant
-from `caller.session`, not from its input, and looks the project up with
-`caller.gqlQuery`, where they do apply: `max` cannot write into Acme. The admin secret
-has no tenant, so the operation refuses it.
+and the author from `caller.session`, not from its input: `max` cannot sign a task as
+`gina`. It looks the project up with `caller.gqlQuery`, where the filters do apply: `max`
+cannot write into Acme. The admin secret has no tenant, so the operation refuses it.
 
 ```bash
 curl "localhost:3000/rest/dashboard?assignee=evan" -H "Authorization: Bearer $TOKEN"
@@ -300,13 +300,7 @@ curl "localhost:3000/rest/dashboard?assignee=evan" -H "Authorization: Bearer $TO
 ```graphql
 mutation {
   createTaskWithComment(
-    input: {
-      project_id: 1
-      title: "Add footer"
-      assignee: "evan"
-      created_by: "molly"
-      comment: "low priority"
-    }
+    input: { project_id: 1, title: "Add footer", assignee: "evan", comment: "low priority" }
   ) {
     taskId
     commented

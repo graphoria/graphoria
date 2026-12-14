@@ -3,11 +3,11 @@ import { insertTaskSchema } from "../repository/schemas";
 import type { TasklyRepo } from "../repository";
 
 // Shared schema — GraphQL input and REST body use the same Zod object.
-// The pure DB insert schema without the tenant, which the handler takes from its caller, plus the
-// operation-specific "comment" field.
-export const createTaskInputSchema = insertTaskSchema.omit({ org_id: true }).extend({
-  comment: z.string().optional(),
-});
+// The pure DB insert schema without the tenant and the author, which the handler takes from its caller,
+// plus the operation-specific "comment" field.
+export const createTaskInputSchema = insertTaskSchema
+  .omit({ org_id: true, created_by: true })
+  .extend({ comment: z.string().optional() });
 
 export const createTaskOutputSchema = z.object({
   taskId: z.number(),
@@ -20,11 +20,14 @@ export const tasks = {
     input: createTaskInputSchema,
     output: createTaskOutputSchema,
     handler: async ({ repository, queues, caller }, input) => {
-      // Row filters do not cover the repository's SQL: the tenant comes from the token, not the input.
+      // Row filters do not cover the repository's SQL: the tenant and the author come from the token,
+      // not the input. The token's sub is the login username.
       const org_id = caller.session?.claims?.org_id;
-      if (typeof org_id !== "number") throw new Error("The caller has no org_id claim");
+      const created_by = caller.session?.sub;
+      if (typeof org_id !== "number" || !created_by)
+        throw new Error("The caller needs an org_id claim and a username");
 
-      // They do cover caller.gqlQuery, so the other tenant's projects are not found.
+      // The filters do cover caller.gqlQuery, so the other tenant's projects are not found.
       const { data } = await caller.gqlQuery<{ mysql_projects: { id: number }[] }>(
         "query ($id: Int!) { mysql_projects(where: { id: { eq: $id } }) { id } }",
         { id: input.project_id },
@@ -36,7 +39,7 @@ export const tasks = {
         project_id: input.project_id,
         title: input.title,
         assignee: input.assignee,
-        created_by: input.created_by,
+        created_by,
       });
 
       if (task) {
@@ -44,7 +47,7 @@ export const tasks = {
           await repository.mysql.insertComment({
             org_id,
             task_id: task.id,
-            author: input.created_by,
+            author: created_by,
             body: input.comment,
           });
         }
