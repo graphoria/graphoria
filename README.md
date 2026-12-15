@@ -83,7 +83,7 @@ Field names start with the schema: `public_` on PostgreSQL, `dbo_` on SQL Server
 
 > **No Docker?** Run `bunx graphoria init --yes --database sqlite --no-rabbitmq`, then `bun run dev`. The database is a single file next to your config.
 
-Flags answer the questions ahead of time, and `--yes` takes the default for the rest. `--frontend`, `--auth` and `--rabbitmq` are on by default: `--no-frontend`, `--no-auth` and `--no-rabbitmq` turn them off.
+Flags answer the questions ahead of time, and `--yes` takes the default for the other questions. `--frontend`, `--auth` and `--rabbitmq` are on by default: `--no-frontend`, `--no-auth` and `--no-rabbitmq` turn them off.
 
 | Flag                                  | What you get                                                                             |
 | ------------------------------------- | ---------------------------------------------------------------------------------------- |
@@ -92,6 +92,7 @@ Flags answer the questions ahead of time, and `--yes` takes the default for the 
 | `--frontend`                          | A React app (urql, gql.tada, Tailwind) served by the same Bun server                     |
 | `--auth`                              | Login with two roles, and row filters that limit what each one reads                     |
 | `--rabbitmq`                          | A message broker, with events the example publishes and consumes                         |
+| `--rest`                              | The React app's writes over REST instead of GraphQL, through a typed client              |
 | `--trpc`                              | The example's operations as typed tRPC procedures                                        |
 | `--redis`                             | A response cache, a shared token store and shared rate limits                            |
 | `--rate-limit`                        | 60 requests a minute for each anonymous address, 600 for any other caller                |
