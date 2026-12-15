@@ -123,8 +123,9 @@ The server reads a small set of environment variables. Every variable has a sens
 
 The complete list lives in [`packages/server/src/types/env.ts`](./src/types/env.ts). Two more limits
 are not in the table above because they ship **off** — `MAX_QUERY_COST` and `RATE_LIMIT_MAX` — and a
-third, `QUERY_TIMEOUT_MS`, bounds every statement at `10000` ms. All five are documented together in
-[Resource Limits](../../docs/LIMITS.md).
+third, `QUERY_TIMEOUT_MS`, bounds a statement at `10000` ms (`PROCEDURE_TIMEOUT_MS` bounds a stored
+procedure call at `5000` ms). On MySQL the timeout covers only generated reads and stored procedure
+calls, and SQLite has none. All five are documented together in [Resource Limits](../../docs/LIMITS.md).
 
 ## Configuration helpers
 
