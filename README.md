@@ -1,320 +1,157 @@
 <p align="center">
-  <img src="docs/brand/graphoria-banner.png" alt="Graphoria — instant GraphQL &amp; REST from your database" width="880">
+  <img src="docs/brand/graphoria-banner.png" alt="Graphoria — your database, as a secure API. Get started with bunx graphoria init." width="880">
 </p>
 
-# Graphoria
+<p align="center">
+  Graphoria turns a PostgreSQL, MySQL, SQL Server or SQLite database into a GraphQL API, with one schema per role and row-level security. The operations you write are served over REST, GraphQL or tRPC. Subscriptions, queues, cron, an AI agent and an MCP server are configured in the same <code>graphoria.ts</code> and run in the same Bun process.
+</p>
 
-[![Apache 2.0 License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://choosealicense.com/licenses/apache-2.0/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-007ACC?logo=typescript&logoColor=white)](#)
-[![Bun](https://img.shields.io/badge/Bun-000000?logo=bun&logoColor=white)](#)
-[![GraphQL](https://img.shields.io/badge/GraphQL-E10098?logo=graphql&logoColor=white)](#)
+<p align="center">
+  <a href="https://www.npmjs.com/package/@graphoria/server"><img src="https://img.shields.io/npm/v/@graphoria/server?color=12A3BF&label=npm" alt="npm version"></a>
+  <a href="https://github.com/graphoria/graphoria/actions/workflows/ci.yml"><img src="https://github.com/graphoria/graphoria/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache_2.0-blue.svg" alt="Apache 2.0 License"></a>
+  <img src="https://img.shields.io/badge/Bun-%E2%89%A5%201.4.5-000000?logo=bun&logoColor=white" alt="Bun 1.4.5 or newer">
+  <img src="https://img.shields.io/badge/TypeScript-007ACC?logo=typescript&logoColor=white" alt="TypeScript">
+</p>
 
-## Contents
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#your-api-in-one-file">Your API in one file</a> ·
+  <a href="#features">Features</a> ·
+  <a href="docs/README.md">Docs</a> ·
+  <a href="examples/taskly">Demo app</a>
+</p>
 
-- [Graphoria](#graphoria)
-  - [Contents](#contents)
-  - [⚠️ Pre-1.0 Stability](#️-pre-10-stability)
-  - [Features](#features)
-  - [Why Graphoria?](#why-graphoria)
-  - [Who is this for?](#who-is-this-for)
-  - [How it works](#how-it-works)
-  - [Coming Before v1.0](#coming-before-v10)
-  - [Prerequisites](#prerequisites)
-  - [Installation](#installation)
-  - [Try it now](#try-it-now)
-  - [Quick Start](#quick-start)
-    - [Environment](#environment)
-    - [Standalone Server](#standalone-server)
-    - [Logging](#logging)
-    - [Integration with Existing Bun App](#integration-with-existing-bun-app)
-    - [Configuration File](#configuration-file)
-    - [Run it \& try a query](#run-it--try-a-query)
-    - [Field naming](#field-naming)
-  - [API Endpoints](#api-endpoints)
-  - [Supported Databases](#supported-databases)
-  - [Environment Variables](#environment-variables)
-  - [Troubleshooting](#troubleshooting)
-  - [Production Checklist](#production-checklist)
-  - [Packages](#packages)
-  - [Documentation](#documentation)
-  - [Contributing](#contributing)
-    - [1. Fork \& Clone](#1-fork--clone)
-    - [2. Install Dependencies](#2-install-dependencies)
-    - [3. Setup Development Environment](#3-setup-development-environment)
-    - [4. Make Changes](#4-make-changes)
-    - [5. Submit Pull Request](#5-submit-pull-request)
-  - [License](#license)
-  - [Author \& Maintainer](#author--maintainer)
-  - [Acknowledgments](#acknowledgments)
+---
 
-> **Instant GraphQL & REST APIs from your database** — with built-in auth, message queues, cron jobs, and real-time subscriptions.
+## Quick start
 
-Graphoria connects to your database, introspects the schema, and generates a complete GraphQL and REST API layer — including CRUD operations, relationships, filtering, and ordering. On top of that, it integrates RabbitMQ and Kafka for event-driven workflows, supports scheduled background tasks with cron, and provides custom operations with type-safe handlers.
+You need [Bun](https://bun.sh) 1.4.5 or newer and Docker with Compose. To run it with Bun alone, see **No Docker?** below.
 
-Built with [Bun](https://bun.sh/) and TypeScript. Nested relationships resolve as a single SQL
-statement per request rather than one query per parent row — 100 projects with their tasks is one
-statement, 5.96 ms at p50 on the reference dataset. See
-[Performance](./docs/PERFORMANCE.md) for the method, the hardware, and what that figure excludes.
+```bash
+mkdir my-api && cd my-api
+bunx graphoria init --up
+```
 
-> **v0.1.0** — All features are working. Breaking changes are expected before v1.0. See [below](#pre-10-stability) for details.
+`init` asks for an example (`books`, or the multi-tenant `helpdesk`), a database and extras. The React frontend, Login and RabbitMQ start ticked. It then writes the project, installs its dependencies and starts it in Docker. The project is yours to edit: a `graphoria.ts` config, a seeded database, a `.env` with freshly generated secrets, a `Dockerfile` and a `docker-compose.yml`.
 
-## ⚠️ Pre-1.0 Stability
+Open the app at **http://localhost:3000** and the admin console at **http://localhost:3000/_console**, which takes the `ADMIN_SECRET` from `.env`. If port 3000 is taken, `init` picks the next free one and prints it. It also prints the commands that create the demo users.
 
-Graphoria is under active development. Until v1.0:
+To query the API, open **http://localhost:3000/graphiql** and set the admin secret in the **Headers** tab: `{ "x-admin-secret": "<ADMIN_SECRET from .env>" }`. This query reads the `books` example. The relationship comes from the foreign key, with nothing to configure:
 
-- **Breaking changes are expected** — the configuration shape, API surface, and package structure may change between minor versions.
-- **Every breaking change is documented** in the [GitHub release notes](https://github.com/graphoria/graphoria/releases) with migration guidance.
-- **Semantic versioning applies from v1.0 onward.** Before then, treat each `0.x` bump as potentially breaking.
+```graphql
+{
+  public_authors {
+    name
+    public_books {
+      title
+    }
+  }
+}
+```
 
-We ship fast and fix forward. If you're evaluating Graphoria for production, pin your version (`0.1.0` not `^0.1.0`) and read the release notes before upgrading.
+```json
+{
+  "data": {
+    "public_authors": [
+      {
+        "name": "Ursula K. Le Guin",
+        "public_books": [
+          { "title": "A Wizard of Earthsea" },
+          { "title": "The Left Hand of Darkness" },
+          { "title": "The Dispossessed" }
+        ]
+      },
+      {
+        "name": "Italo Calvino",
+        "public_books": [
+          { "title": "Invisible Cities" },
+          { "title": "If on a winter's night a traveler" },
+          { "title": "Cosmicomics" }
+        ]
+      },
+      …
+    ]
+  }
+}
+```
 
-## Features
+That nested query runs as **one SQL statement**, no matter how many authors it returns. On the reference dataset, 100 projects with 10 tasks each take 5.96 ms at p50 (see [Performance](docs/PERFORMANCE.md) for the method, the hardware and what that figure excludes).
 
-- **Auto-generated GraphQL API** from database schema with zero configuration
-- **Auto-generated REST API** from GraphQL schema for maximum compatibility
-- **Typed tRPC procedures** — each operation that declares `trpc` as a tRPC query or mutation, by its `type`, its types inferred from `graphoria.ts`, and from `graphoria codegen` for a plain-string query (opt-in)
-- **Multi-database support** — PostgreSQL, SQL Server (MSSQL), MySQL, SQLite
-- **JWT or PASETO authentication** with argon2id password hashing and role-based access control (RBAC)
-- **Row-level security** — per-role filters with session variable injection
-- **Real-time subscriptions** via WebSocket (`graphql-ws` protocol)
-- **Message queues** — RabbitMQ and Kafka adapters (via `@graphoria/queues`) with pub/sub and cache invalidation
-- **Cron jobs** — scheduled background tasks with optional GraphQL query execution
-- **Custom operations** — type-safe query and handler-based endpoints with Zod validation, served over REST, GraphQL or tRPC as each declares
-- **Remote GraphQL schemas** — stitch external GraphQL APIs into the unified schema
-- **Remote REST APIs** — proxy external OpenAPI services under `/rest`
-- **Virtual columns** — computed columns powered by SQL expressions or functions
-- **GraphQL directives** — `@where`, `@truncate`, `@replace`, `@concat`, and more for data transformation
-- **AI agent** — natural-language → database Q&A for the roles you grant it, reading only what the caller's role reads; GraphQL `ask` query, REST endpoint and the admin console's AI page (via `@graphoria/ai`)
-- **MCP server** — Model Context Protocol server so AI editors can explore your schema as tools (via `@graphoria/ai`)
-- **Admin console** — web UI at `/_console` for tables, roles, permissions, API docs, runtime status, questions to the AI agent, and auth users
-- **LRU cache** with queue-driven invalidation
-- **Built-in playgrounds** — GraphiQL and Scalar API documentation
-- **OpenAPI** spec generation from operations
-- **React SDK** — `@graphoria/react` with auth hooks and route-based access control, for the GraphQL client of your choice
-- **Structured logging** — pino-based JSON logging with configurable levels
-- **Observability** — health endpoints, a slow query log, a Prometheus exposition and OpenTelemetry tracing
+Field names start with the schema: `public_` on PostgreSQL, `dbo_` on SQL Server, `main_` on SQLite, and the database name on MySQL.
 
-## Why Graphoria?
+> **No Docker?** Run `bunx graphoria init --yes --database sqlite --no-rabbitmq`, then `bun run dev`. The database is a single file next to your config.
 
-Graphoria gives you an **auto-generated GraphQL API** with a feature surface comparable to Hasura CE — plus queues, cron, an AI agent, an MCP server, and an admin console — in a single Bun binary. No stitching together five services. No YAML-driven middleware. Write a TypeScript config file and you're done.
+Flags answer the questions ahead of time, and `--yes` takes the default for the other questions. `--frontend`, `--auth` and `--rabbitmq` are on by default: `--no-frontend`, `--no-auth` and `--no-rabbitmq` turn them off.
 
-| You want…                                | Hasura CE | PostGraphile | Graphoria |
-| ---------------------------------------- | :-------: | :----------: | :-------: |
-| Auto-generated GraphQL + REST            |    ✅     |      ✅      |    ✅     |
-| PostgreSQL, MySQL, MSSQL                 |    ✅     |   ✅ (PG)    |    ✅     |
-| JWT + PASETO auth with RBAC              |    ✅     |      —       |    ✅     |
-| Built-in message queues (RabbitMQ/Kafka) |     —     |      —       |    ✅     |
-| Built-in cron jobs                       |    ✅     |      —       |    ✅     |
-| Admin console UI                         |    ✅     |      —       |    ✅     |
-| AI agent (NL → DB queries)               |     —     |      —       |    ✅     |
-| MCP server (AI editor integration)       |     —     |      —       |    ✅     |
-| Remote schema stitching + REST proxy     |    ✅     |      —       |    ✅     |
-| Virtual columns + directives             |     —     |   ✅ (PG)    |    ✅     |
-| Runtime                                  |  Haskell  |   Node.js    |    Bun    |
+| Flag                                  | What you get                                                                             |
+| ------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `--example books\|helpdesk`           | A small authors-and-books API, or a multi-tenant ticket inbox                            |
+| `--database pg\|mysql\|mssql\|sqlite` | The database engine                                                                      |
+| `--frontend`                          | A React app (urql, gql.tada, Tailwind) served by the same Bun server                     |
+| `--auth`                              | Login with two roles, and row filters that limit what each one reads                     |
+| `--rabbitmq`                          | A message broker, with events the example publishes and consumes                         |
+| `--rest`                              | The React app's writes over REST instead of GraphQL, through a typed client              |
+| `--trpc`                              | The example's operations as typed tRPC procedures                                        |
+| `--redis`                             | A response cache, a shared token store and shared rate limits                            |
+| `--rate-limit`                        | 60 requests a minute for each anonymous address, 600 for any other caller                |
+| `--cron` · `--virtual-columns`        | A scheduled job · a column computed in SQL                                               |
+| `--ai` · `--mcp`                      | The AI agent (Ollama by default) · the MCP server for AI editors                         |
+| `--metrics` · `--tracing`             | Prometheus with a Grafana dashboard · a trace of each request in Jaeger and Grafana      |
+| `--data-tools`                        | [dbgate](https://dbgate.org) to browse the database, plus Redis Commander with `--redis` |
+| `--up`                                | The project running in Docker when `init` ends                                           |
 
-## Who is this for?
-
-Graphoria is for **backend developers and small-to-medium teams** who want:
-
-- A **comparable feature set to Hasura CE** without the operational overhead of Haskell or the limitations of the Community Edition. The comparison is on features, not on benchmarked throughput.
-- **One binary** that handles the API layer, authentication, async workloads (queues + cron), and AI integration — no stitching together five services.
-- **TypeScript-native configuration** — no YAML, no DSL, just a `graphoria.ts` file with full autocomplete.
-- **AI-ready schemas** — the built-in MCP server exposes your database as tools to AI editors with zero extra setup.
+The [Quickstart](docs/QUICKSTART.md) walks through each extra. To see everything working together, [`examples/taskly`](examples/taskly) is a multi-tenant task tracker with auth, RBAC, queues, cron, subscriptions, operations and a React frontend.
 
 ## How it works
 
-```mermaid
-flowchart TB
-    subgraph Clients[" "]
-        GQL["GraphQL<br/>(queries, mutations, subscriptions)"]
-        REST["REST<br/>(operations, remote proxies)"]
-        AI["AI / MCP<br/>(agent tools, editor)"]
-        CONSOLE["Admin Console<br/>(/_console)"]
-    end
+### The big picture
 
-    subgraph Graphoria["Graphoria"]
-        AUTH["Auth<br/>(JWT, PASETO, RBAC)"]
-        CACHE["Query Cache<br/>(LRU per-role)"]
-        QUEUES["Queues<br/>(RabbitMQ, Kafka)"]
-        CRON["Cron<br/>(scheduled jobs)"]
-        AGENT["AI Agent<br/>(LLM tools)"]
-        MCP["MCP Server<br/>(schema tools)"]
-        REMOTE["Remote<br/>(GQL stitch, REST proxy)"]
-    end
+[![What Graphoria does: clients on the left, the Graphoria server with its five capability groups in the middle, databases and services on the right](docs/images/graphoria-overview.png)](docs/images/graphoria-overview.png)
 
-    subgraph Data[" "]
-        PG[("PostgreSQL")]
-        MSSQL[("SQL Server")]
-        MYSQL[("MySQL")]
-        REDIS[("Redis")]
-    end
+Graphoria sits between your clients and your data. Apps, API consumers, AI tools and admins all talk to one server. That server reads from your databases and talks to Redis, message brokers, remote APIs and an LLM provider when you configure them. Everything in the middle comes from a single `graphoria.ts`.
 
-    Clients --> Graphoria
-    Graphoria --> Data
-```
+### From `graphoria.ts` to a live API
 
-## Coming Before v1.0
+[![Boot sequence: load config, connect, introspect, build one schema per role, start workers, serve](docs/images/graphoria-boot.png)](docs/images/graphoria-boot.png)
 
-What's actively being built or on the near-term roadmap:
+At startup Graphoria:
 
-| Milestone                                                                             | Status                |
-| ------------------------------------------------------------------------------------- | --------------------- |
-| **Website & documentation hub**                                                       | Planned               |
-| **Configuration stabilization** — single source of truth via Zod, final shape lock-in | In progress           |
-| **Official Docker images** — multi-arch, published to GHCR                            | Deferred — on request |
-| **Per-operation rate limiting** — per-role limits already ship, off by default        | Planned               |
+1. Validates your config with Zod.
+2. Connects to every database and introspects it: tables, views, relationships and stored procedures.
+3. Compiles **one GraphQL schema per role**.
 
-Want to influence the roadmap? [Open an issue](https://github.com/graphoria/graphoria/issues) or upvote existing ones.
+Permissions aren't re-checked field by field on every request. Anything a role may not see is simply missing from its schema. A caller without access to `orders` doesn't get "permission denied". It gets `Cannot query field "public_orders"`, exactly as if the table didn't exist.
 
-## Prerequisites
+Every table, column and filter your permissions name is resolved at boot. A typo stops the server with a list of every unresolved name, instead of silently granting nothing. An operation whose query is not valid against the schema stops it too.
 
-- [Bun](https://bun.sh) **1.4.5** or newer
-- A database — PostgreSQL, MySQL or SQL Server running, or nothing at all with SQLite, which Graphoria opens as a file. The examples use PostgreSQL on `localhost:5432`.
-- Optional: [Redis](https://redis.io) (or Valkey), declared as a store under `caches.stores`, for a cache, token store or rate limits shared by every process.
+### Life of a request
 
-Don't have Postgres/Redis handy? The [`examples/`](./examples) folder ships a `docker-compose.yml` that starts Postgres, Redis, and RabbitMQ with credentials matching the examples below:
+[![Request pipeline: identify caller, rate limit, pick role schema, validate, bind values, then dispatch each field to tables, remote GraphQL, the AI agent or mutations, and merge into one JSON response](docs/images/graphoria-request.png)](docs/images/graphoria-request.png)
 
-```bash
-docker compose -f examples/docker-compose.yml up -d
-```
+A GraphQL request goes through these steps:
 
-## Installation
+1. **Identify the caller.** The token is verified and checked against revocation. No token means the anonymous role.
+2. **Rate limit.** Each signed-in user has a bucket, and callers without a token have one per client address. It is off until you set a limit.
+3. **Pick the caller's role schema.**
+4. **Validate.** The parsed document is cached, and the depth and cost limits are checked.
+5. **Bind values.** Variables and `$session` claims become bound parameters in the row filters.
+6. **Dispatch each root field to its source.** Table fields compile to one statement per database, and the engine aggregates nested relations to JSON.
 
-```bash
-bun add @graphoria/server
-```
+## Your API in one file
 
-## Try it now
-
-The [`examples/taskly/`](./examples/taskly) folder is a **complete, ready-to-run demo** — a multi-tenant task tracker with auth, RBAC, queues, cron, subscriptions, operations, and a React frontend. Clone the repo, start the services, `bun install`, create `.env`, seed the users and `bun run index.ts` (its README has each step), and you're live in minutes. Every feature in this README is wired up and documented there.
-
-## Quick Start
-
-### Environment
-
-Secrets are read from the environment, not passed as options. Bun auto-loads a `.env` file. `ADMIN_SECRET` is **always required** (the server will not boot without it), and `JWT_SECRET` is required by the default JWT auth strategy once auth or the console is on (without either it can be left out, and bearer tokens are then ignored):
-
-```bash
-# .env
-ADMIN_SECRET=dev-admin-change-me
-JWT_SECRET=dev-secret-change-me
-# Required once auth is on (the config below enables it): memory, or a Redis store from caches.stores
-AUTH_STORE=memory
-```
-
-See [`.env.example`](./.env.example) for every supported variable.
-
-### Standalone Server
-
-```typescript
-import { createBunServer } from "@graphoria/server";
-
-import config from "./graphoria";
-
-// ADMIN_SECRET and JWT_SECRET are read from the environment (e.g. a .env file).
-const { server, prefixes } = await createBunServer({
-  port: 3000,
-  configuration: config,
-});
-
-console.log(`Server running on http://localhost:${server.port}`);
-console.log(`GraphQL:  ${prefixes.graphql}`);
-console.log(`REST:     ${prefixes.rest}`);
-console.log(`GraphiQL: ${prefixes.graphiql}`);
-```
-
-`config` is the default export of `graphoria.ts` (see [Configuration File](#configuration-file), below), and `configuration` also takes the file's path, `"./graphoria.ts"`.
-
-### Logging
-
-Graphoria uses [pino](https://getpino.io) for structured JSON logging. Set `LOG_LEVEL` to control verbosity (`debug` in dev, `info` in prod by default). In development, `pino-pretty` formats output for readability.
-
-```bash
-LOG_LEVEL=trace bun run dev
-```
-
-To inject your own pino logger or customize options:
-
-```typescript
-import pino from "pino";
-import { createBunServer, configureLogging } from "@graphoria/server";
-
-// Option A: pass via createBunServer
-const { server } = await createBunServer({
-  logger: pino({ level: "trace", redact: ["req.headers.authorization"] }),
-});
-
-// Option B: pass pino options (you own full config)
-const { server } = await createBunServer({
-  logger: {
-    level: "trace",
-    transport: { target: "pino/file", options: { destination: "/var/log/app.log" } },
-  },
-});
-
-// Option C: call configureLogging before anything else (first-write-wins)
-configureLogging({ level: "trace" });
-```
-
-### Audit log
-
-Every privileged action is written as one structured record through a pino child logger tagged `component: "audit"`. The records go wherever the rest of the log goes, but they are emitted at `info` regardless of `LOG_LEVEL`, so a deployment that runs at `warn` still gets them. To route them to their own sink, filter on `component` in a transport of your own (see [Logging](#logging) for injecting one).
-
-| Action                                | Actor                                                            | Target                                       | When                                                                                                                                                                                                                                   |
-| ------------------------------------- | ---------------------------------------------------------------- | -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `admin_secret.used`                   | `admin_secret`, address, and at `/rest/ai` or `/mcp` the `scope` | the endpoint (method, path) or `websocket`   | A `/graphql`, `/rest/*`, `/trpc/*` or `POST /mcp` request or a websocket `connection_init` that presented the admin secret, and `AI_SECRET` / `AI_MCP_SECRET` on their own routes; `GET /metrics` writes none                          |
-| `auth.login`                          | `credentials`, username                                          | `auth`, with `via` and (on success) the role | `auth_login` over GraphQL or REST; `outcome` is `success` or `failure`                                                                                                                                                                 |
-| `auth.logout`                         | the session                                                      | `auth`, with the JTIs it revoked             | `auth_logout`, when it revoked at least one token                                                                                                                                                                                      |
-| `queue.publish`                       | the session                                                      | the publisher                                | A queue publisher mutation                                                                                                                                                                                                             |
-| `ai.ask`                              | the session                                                      | `ai`, with `via`                             | The agent over REST, the GraphQL `ask` field or the console's AI page (`via` is `rest`, `graphql` or `console`; from the console the actor is `console`, with the address and the `role` asked as). **The record carries the prompt.** |
-| `console.login`                       | `admin_secret`, address, and on success the `scope`              | `console`                                    | Console login, success or failure                                                                                                                                                                                                      |
-| `console.logout`                      | `console`, address                                               | `console`                                    | Console logout that revoked a live session                                                                                                                                                                                             |
-| `console.queue.publish`               | `console`, address                                               | the publisher and routing key                | A publish from the console                                                                                                                                                                                                             |
-| `console.cron.{trigger,pause,resume}` | `console`, address                                               | the job                                      | Cron control from the console                                                                                                                                                                                                          |
-| `console.user.create`                 | `console`, address                                               | `user`, with its name and role               | A user created from the console; `outcome` is `success` or `failure` (with the reason). Never the password or the claims                                                                                                               |
-
-A record is `{ action, actor: { type, sub?, role?, ip? }, target: { kind, … }, outcome?, time, … }`. Before it is written, any key named `password`, `secret`, `secrets`, `token`, `access_token`, `refresh_token`, `authorization` or `cookie` is replaced with `[REDACTED]`, at any depth. A queue message body is never recorded, only the publisher and key. A user created from the console is recorded by name and role, never its password or claims. The AI prompt is recorded verbatim, so a prompt that quotes sensitive data lands in the log.
-
-Rate-limit rejections are not audit events: under an attack they would flood the sink.
-
-### Slow query log
-
-A statement that runs longer than `SLOW_QUERY_MS` (default `1000`, `0` turns it off) is logged at `warn` with the SQL that ran and the GraphQL operation it came from. See [Observability](./docs/OBSERVABILITY.md#slow-query-log) for the record and what it leaves out.
-
-### Integration with Existing Bun App
-
-```typescript
-import { createHandlers } from "@graphoria/server";
-
-import config from "./graphoria";
-
-const { serverHandlers } = await createHandlers({
-  configuration: config,
-});
-
-const server = Bun.serve({
-  port: 3000,
-  routes: {
-    "/health": () => new Response("OK"),
-    ...serverHandlers.routes,
-  },
-  websocket: serverHandlers.websocket,
-});
-```
-
-### Configuration File
-
-Create a `graphoria.ts` configuration file:
+A `graphoria.ts` is a typed function. `satisfies ConfigurationFn` gives you autocomplete on every option. This one exposes a shop with three roles and one REST endpoint:
 
 ```typescript
 import type { ConfigurationFn } from "@graphoria/server/config";
 
 export default (({ operation }) => ({
-  name: "my-api",
-  version: "1.0.0", // your API's version — not Graphoria's
+  name: "shop-api",
+  version: "1.0.0",
   databases: [
     {
-      name: "pg",
+      name: "main",
       type: "pg",
       enabled: true,
       connection: {
@@ -322,247 +159,326 @@ export default (({ operation }) => ({
         port: 5432,
         user: "postgres",
         password: "postgrespassword",
-        database: "my_app",
+        database: "shop",
       },
     },
   ],
   auth: {
     enabled: true,
-    database: "pg",
+    database: "main",
+    autoCreateTables: true, // creates the auth user table on boot
     permissions: {
-      anonymous: { tables: "ALL", operations: "ALL" },
-      admin: {
-        tables: "ALL",
-        storedProcedures: "ALL",
-        queues: "ALL",
+      anonymous: {
+        tables: { public_products: { columns: ["id", "name", "price"] } },
+        operations: ["cheapestProducts"],
+      },
+      user: {
+        tables: {
+          public_products: { columns: "ALL" },
+          public_orders: { columns: "ALL", filter: { user_id: { eq: "$session.sub" } } },
+        },
         operations: "ALL",
       },
+      admin: { tables: "ALL", storedProcedures: "ALL", queues: "ALL", operations: "ALL" },
     },
   },
   operations: {
-    getProducts: operation({
-      query: `query { public_products { id name price } }`,
-      description: "Get all products",
-      rest: { path: "/products", method: "GET" },
+    cheapestProducts: operation({
+      description: "The three cheapest products",
+      type: "query",
+      query: `query { public_products(orderBy: [{ price: ASC }], limit: 3) { id name price } }`,
+      rest: { path: "/products/cheapest" }, // GET, a query's method
     }),
   },
 })) satisfies ConfigurationFn;
 ```
 
-### Run it & try a query
+What each caller gets:
 
-Start the server:
-
-```bash
-bun run index.ts
-```
-
-Open `http://localhost:3000/graphiql` in your browser. The playground lists every table from your database, with relationships, filters, ordering, and pagination wired up automatically. Try a query:
-
-```graphql
-query {
-  public_products(limit: 10, where: { id: { eq: 1 } }) {
-    id
-    name
-  }
-}
-```
-
-Or hit the REST endpoint declared by the operation above:
+| Caller                     | `public_products`     | `public_orders`                                  | `GET /rest/products/cheapest` |
+| -------------------------- | --------------------- | ------------------------------------------------ | ----------------------------- |
+| No token (`anonymous`)     | `id`, `name`, `price` | not in its schema                                | ✅                            |
+| Bearer token of a `user`   | every column          | only rows where `user_id` is the token's subject | ✅                            |
+| Bearer token of an `admin` | everything            | everything                                       | ✅                            |
 
 ```bash
-curl 'http://localhost:3000/rest/products'
+curl http://localhost:3000/rest/products/cheapest
+# {"data":{"public_products":[ … ]}}
 ```
 
-### Field naming
+The operation is also described in `/openapi.json` and browsable in Scalar at `/scalar`. Add `trpc: {}` to it and set `TRPC_ENABLED=true`, and TypeScript clients can call it over [tRPC](docs/TRPC.md) too, with its types written by `graphoria codegen`.
 
-Generated GraphQL fields follow the `{schema}_{name}` pattern by default — e.g. the `products` table in the `public` schema becomes `public_products`. Override it per database with the `fieldNaming` config field, using the `{database}`, `{schema}`, `{name}`, and `{type}` placeholders (e.g. `"{database}_{schema}_{name}"` to disambiguate tables across multiple databases).
+**Writes are explicit.** The generated table API is read-only. Writes happen in four ways:
 
-## API Endpoints
+- **Operations** with a Zod-validated input and a typed handler. `init`'s `books` example has one, `addBook`.
+- **Your stored procedures**, exposed as GraphQL mutations. The calls in one mutation commit together: if one fails, the ones before it are rolled back. There is no two-phase commit across databases ([Stored procedures](docs/CONFIGURATION.md#stored-procedures)).
+- **Queue publishers**, which send a message to RabbitMQ or Kafka.
+- **Remote-schema mutations**, forwarded to the GraphQL service you stitched in.
 
-| Verb     | Path            | Description                                                                                                                  |
-| -------- | --------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| GET/POST | `/graphql`      | GraphQL over HTTP, POST only. GET is the WebSocket upgrade (graphql-ws); a plain GET is `404`. Opt-out: `GRAPHQL_ENABLED`.   |
-| GET/POST | `/rest/*`       | REST API (operations + remote-REST proxies). Opt-out: `REST_ENABLED`.                                                        |
-| GET/POST | `/trpc/*`       | The operations that declare `trpc`, as typed tRPC procedures (opt-in via `TRPC_ENABLED`).                                    |
-| GET      | `/graphiql`     | Bundled GraphiQL playground.                                                                                                 |
-| GET      | `/scalar`       | Bundled Scalar API docs.                                                                                                     |
-| GET      | `/openapi.json` | Unified OpenAPI spec (operations + remote-REST).                                                                             |
-| POST     | `/mcp`          | Model Context Protocol server (opt-in; tools run as the caller's role; `AI_MCP_REQUIRE_ADMIN_SECRET` requires a credential). |
-| POST     | `/rest/ai`      | AI agent — NL → database Q&A for the roles granted `ai` (opt-in).                                                            |
-| GET      | `/_console`     | Admin console UI, status APIs and an AI page (session from `ADMIN_SECRET` or a console credential, opt-in).                  |
-| GET      | `/health/live`  | Liveness probe — `200` while the process serves HTTP. No auth.                                                               |
-| GET      | `/health/ready` | Readiness probe — `503` while a database, Redis or a broker is unreachable. No auth.                                         |
+Every write path is one you declared. See [Operations](docs/OPERATIONS.md) and [Permissions](docs/PERMISSIONS.md).
 
-All paths are configurable via environment variables. Auth: `Authorization: Bearer <token>`. Admin: `x-admin-secret` header carrying `ADMIN_SECRET` or a [scoped credential](./docs/SECURITY_MODEL.md#scoped-credentials).
+## Add Graphoria to an existing project
 
-## Supported Databases
+```bash
+bun add @graphoria/server
+```
 
-| Database           | Status       | Features                                                                           |
-| ------------------ | ------------ | ---------------------------------------------------------------------------------- |
-| PostgreSQL         | Full support | Tables, views, relationships, stored procs                                         |
-| SQL Server (MSSQL) | Full support | Tables, views, relationships, stored procs                                         |
-| MySQL              | Full support | Tables, views, relationships                                                       |
-| SQLite             | Supported    | Tables, views, relationships; no server ([limits](./docs/CONFIGURATION.md#sqlite)) |
+Run it as a standalone server:
 
-## Environment Variables
+```typescript
+import { createBunServer } from "@graphoria/server";
 
-The variables you'll most likely touch for a first run. See [`.env.example`](./.env.example) for the full list.
+import config from "./graphoria";
 
-| Variable           | Default                           | Description                                                                                                                                                                               |
-| ------------------ | --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ADMIN_SECRET`     | _(required)_                      | Master secret; sent in the admin header it bypasses RBAC. No default — the server won't boot without it. Comma-separated list to rotate.                                                  |
-| `JWT_SECRET`       | _(required with auth or console)_ | HMAC secret for signing tokens under the default `jwt` strategy. Comma-separated list to rotate: first signs, all verify. Unset with auth and the console off: bearer tokens are ignored. |
-| `PORT`             | `3000`                            | HTTP port the server listens on.                                                                                                                                                          |
-| `AUTH_STORE`       | —                                 | Required with auth on, optional with auth off: `memory`, or a `redis` store declared under `caches.stores` in `graphoria.ts`.                                                             |
-| `RATE_LIMIT_STORE` | `memory`                          | `memory`, or a `redis` store from `caches.stores` to share rate limits across processes.                                                                                                  |
-| `AUTH_STRATEGY`    | `jwt`                             | `jwt`, `paseto_local`, or `paseto_public`.                                                                                                                                                |
+const { server, prefixes } = await createBunServer({ port: 3000, configuration: config });
+console.log(`GraphQL on http://localhost:${server.port}${prefixes.graphql}`);
+```
 
-## Troubleshooting
+Or mount its routes in a Bun app you already have:
 
-- **Server exits immediately on boot** — `ADMIN_SECRET` is unset. Add it to your `.env`.
-- **Auth requests fail / token errors** — the Redis store `AUTH_STORE` names isn't reachable. Start it (`docker compose -f examples/docker-compose.yml up -d redis`) and check its `url` under `caches.stores`.
-- **`Cannot connect to database`** — confirm the database is running and the `connection` block in `graphoria.ts` matches its host/port/credentials.
+```typescript
+import { createHandlers } from "@graphoria/server";
 
-## Production Checklist
+import config from "./graphoria";
 
-Before going to production:
+const { serverHandlers, handleSignals } = await createHandlers({ configuration: config });
 
-- [ ] Set a strong `ADMIN_SECRET` — it bypasses all RBAC.
-- [ ] Rotate `JWT_SECRET` (or the PASETO keys) — never use the dev default. Each accepts a comma-separated list so a rotation needs no cut-over; see [Rotating secrets](./docs/AUTHENTICATION.md#rotating-secrets).
-- [ ] Put Redis behind authentication — set a password and use `redis://user:pass@host:port` as each Redis store's `url`.
-- [ ] Restrict CORS if you need to — every response allows any origin (`*`) and no variable narrows it. Replace the headers at your proxy, or set `CORS_ENABLED=false` when the frontend is served from the API's origin; see [CORS](./docs/DEPLOYMENT.md#cors).
-- [ ] Set `RATE_LIMIT_MAX` and `RATE_LIMIT_ANONYMOUS_MAX` — rate limiting ships **off**, and nothing warns you at boot.
-- [ ] Set `MAX_QUERY_COST` — the query cost budget also ships **off** with no boot warning. `100000` is the recommended starting value.
-- [ ] Point `AUTH_STORE` and `RATE_LIMIT_STORE` at a Redis store if you run more than one process — with `memory` each worker keeps its own revocations and rate-limit bucket.
-- [ ] Use a reverse proxy (nginx, Caddy) for TLS termination — see [Deployment](./docs/DEPLOYMENT.md#reverse-proxy-and-tls).
-- [ ] Pin your Graphoria version — `0.1.0`, not `^0.1.0` — until v1.0.
+const server = Bun.serve({
+  port: 3000,
+  routes: { "/": () => new Response("My app"), ...serverHandlers.routes },
+  websocket: serverHandlers.websocket,
+});
+handleSignals(server); // drains requests on SIGTERM and SIGINT
+```
 
-The three limits that ship on — query depth, page size and the statement timeout — need no action. [Resource Limits](./docs/LIMITS.md) has every default, variable and override path.
+`configuration` also takes the file's path, such as `"./graphoria.ts"`. Secrets come from the environment, and Bun loads `.env` automatically. `ADMIN_SECRET` is always required. `JWT_SECRET` is required once auth or the console is on. `AUTH_STORE` (`memory`, or a Redis store) is required with auth on. [`.env.example`](.env.example) lists every variable.
+
+## Features
+
+**Secure**
+
+- **JWT or PASETO** tokens, argon2id password hashing, refresh-token rotation and revocation ([Authentication](docs/AUTHENTICATION.md))
+- **A GraphQL schema per role**, plus **row-level security** from `$session` claims ([Permissions](docs/PERMISSIONS.md))
+- **Resource limits**: rate limiting, query depth, query cost, page size and statement timeouts ([Limits](docs/LIMITS.md))
+- Scoped credentials for the console, AI, MCP and metrics, so the admin secret stays out of daily use ([Security model](docs/SECURITY_MODEL.md))
+
+**Generate**
+
+- **Introspection** of tables, views and relationships on PostgreSQL, MySQL, SQL Server and SQLite, and of stored procedures on the first three
+- **GraphQL queries** for every table: lists, single rows and aggregates, with filtering, ordering and pagination
+- **A SQL compiler** that emits one statement per database per operation, however deep the nesting
+- **Stored procedures** as GraphQL mutations: the calls in one mutation share a transaction, each call has a deadline, and a failure answers a coded error ([Stored procedures](docs/CONFIGURATION.md#stored-procedures))
+- **Custom operations**: a GraphQL document or a TypeScript handler, served over REST, GraphQL or [tRPC](docs/TRPC.md) as each one declares, with Zod input, hooks, and response caching on REST and tRPC ([Operations](docs/OPERATIONS.md))
+- **Codegen**: `graphoria codegen` writes each role's GraphQL schema and OpenAPI document, and the tRPC output types, without starting the server ([Codegen](docs/CODEGEN.md))
+- **Virtual columns** from SQL expressions or functions, and **directives** that transform data in SQL (`@truncate`, `@replace`, `@concat`, `@round`, …) or include fields conditionally (`@when`) ([Virtual columns](docs/VIRTUAL_COLUMNS.md), [Directives](docs/DIRECTIVES.md))
+
+**Async**
+
+- **Subscriptions** over WebSocket (`graphql-ws`), for tables and queue topics ([Subscriptions](docs/SUBSCRIPTIONS.md))
+- **RabbitMQ and Kafka** publishers and subscribers, including cache invalidation from events ([Queues](docs/QUEUES.md))
+- **Cron jobs** that run a GraphQL query or your own code on a schedule ([Cron](docs/CRON.md))
+- **An operation response cache** held in memory, in Redis, or in memory in front of Redis ([Caches](docs/CONFIGURATION.md#caches))
+
+**Connect**
+
+- **Remote GraphQL schemas**, stitched into your schema ([Remote schemas](docs/REMOTE_SCHEMAS.md))
+- **Remote REST APIs**, with OpenAPI services proxied under `/rest` ([Remote REST](docs/REMOTE_REST.md))
+- **An AI agent** that answers plain-language questions about your data and reads only what the caller's role can read. It works with Ollama, OpenAI, Anthropic or DeepSeek ([AI agent](docs/AI.md))
+- **An MCP server** that exposes your schema as tools to AI editors ([MCP](docs/MCP.md))
+- **A React SDK**, `@graphoria/react`, with auth hooks and route-based access control for the GraphQL client of your choice ([React SDK](docs/REACT.md))
+
+**Operate**
+
+- **An admin console** at `/_console` for tables, roles, permissions, users, cron, queues and the AI agent ([Console](docs/CONSOLE.md))
+- **GraphiQL** and **Scalar** playgrounds built in
+- **Health probes, Prometheus metrics, OpenTelemetry tracing, a slow-query log and an audit log** ([Observability](docs/OBSERVABILITY.md))
+- **Cluster mode** with one worker per core, plus graceful shutdown ([Deployment](docs/DEPLOYMENT.md))
+
+## Why Graphoria?
+
+Graphoria's feature set is comparable to Hasura CE's, and it adds message queues, an AI agent and an MCP server. Everything runs in one Bun process and is configured in one TypeScript file, with no YAML.
+
+|                                      |            Hasura CE             |    PostGraphile    |               Graphoria               |
+| ------------------------------------ | :------------------------------: | :----------------: | :-----------------------------------: |
+| Databases                            | PostgreSQL, SQL Server, BigQuery |     PostgreSQL     | PostgreSQL, MySQL, SQL Server, SQLite |
+| Auto-generated GraphQL queries       |                ✅                |         ✅         |                  ✅                   |
+| REST endpoints                       |                ✅                |         —          |                  ✅                   |
+| tRPC procedures                      |                —                 |         —          |                  ✅                   |
+| Authentication                       |          JWT or webhook          |        JWT         |             JWT or PASETO             |
+| Role permissions and row-level rules |                ✅                | ✅ (in PostgreSQL) |                  ✅                   |
+| Message queues (RabbitMQ, Kafka)     |                —                 |         —          |                  ✅                   |
+| Cron jobs                            |                ✅                |         —          |                  ✅                   |
+| Admin console                        |                ✅                |         —          |                  ✅                   |
+| AI agent (plain-language questions)  |                —                 |         —          |                  ✅                   |
+| MCP server for AI editors            |                —                 |         —          |                  ✅                   |
+| Remote GraphQL and REST APIs         |                ✅                |         —          |                  ✅                   |
+| Computed columns                     |                ✅                |         ✅         |                  ✅                   |
+| Runtime                              |             Haskell              |      Node.js       |                  Bun                  |
+
+The comparison covers features, not benchmarked throughput.
+
+## API endpoints
+
+| Verb     | Path            | Description                                                                                                                    |
+| -------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| POST     | `/graphql`      | GraphQL over HTTP. `GET` is only the WebSocket upgrade for subscriptions (`graphql-ws`). `GRAPHQL_ENABLED=false` turns it off. |
+| Any      | `/rest/*`       | Operations, each on the method it declares, and remote-REST proxies. `REST_ENABLED=false` turns it off.                        |
+| GET/POST | `/trpc/*`       | The operations that declare `trpc`, as typed tRPC procedures (opt-in: `TRPC_ENABLED`).                                         |
+| GET      | `/graphiql`     | GraphiQL playground.                                                                                                           |
+| GET      | `/scalar`       | Scalar API docs.                                                                                                               |
+| GET      | `/openapi.json` | Unified OpenAPI spec (operations + remote REST).                                                                               |
+| POST     | `/mcp`          | MCP server (opt-in: `AI_MCP_ENABLED`). Tools run as the caller's role.                                                         |
+| POST     | `/rest/ai`      | AI agent (opt-in: `AI_ENABLED`), for roles granted `ai`.                                                                       |
+| GET      | `/_console`     | Admin console (opt-in: `CONSOLE_ENABLED`).                                                                                     |
+| GET      | `/metrics`      | Prometheus metrics (opt-in: `METRICS_ENABLED`), behind `METRICS_SECRET` or the admin secret.                                   |
+| GET      | `/health/live`  | Liveness: `200` while the process serves HTTP.                                                                                 |
+| GET      | `/health/ready` | Readiness: `503` while a database, Redis or a broker is unreachable.                                                           |
+
+Every path is configurable through environment variables. Callers authenticate with `Authorization: Bearer <token>`. Admin access uses the `x-admin-secret` header, carrying `ADMIN_SECRET` or a [scoped credential](docs/SECURITY_MODEL.md#scoped-credentials).
+
+## Supported databases
+
+| Database           | Status       | Features                                                                         |
+| ------------------ | ------------ | -------------------------------------------------------------------------------- |
+| PostgreSQL         | Full support | Tables, views, relationships, stored procedures                                  |
+| SQL Server (MSSQL) | Full support | Tables, views, relationships, stored procedures                                  |
+| MySQL              | Full support | Tables, views, relationships, stored procedures                                  |
+| SQLite             | Supported    | Tables, views, relationships; no server ([limits](docs/CONFIGURATION.md#sqlite)) |
 
 ## Packages
 
-| Package                                  | Description                                                                |
-| ---------------------------------------- | -------------------------------------------------------------------------- |
-| [`@graphoria/server`](./packages/server) | Main server — API generation, auth, queues, cron                           |
-| [`@graphoria/react`](./packages/react)   | Client-agnostic React hooks for auth and route-based access control        |
-| [`@graphoria/queues`](./packages/queues) | RabbitMQ and Kafka adapter runtimes, discovered by the server at boot      |
-| [`@graphoria/ai`](./packages/ai)         | AI agent and MCP server runtimes, discovered by the server at boot         |
-| [`graphoria`](./packages/graphoria)      | The CLI under its unscoped name: `bunx graphoria init` scaffolds a project |
+| Package                                | What it is                                                                                         |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| [`@graphoria/server`](packages/server) | The server: API generation, auth, cron, and the config helpers (`/config`)                         |
+| [`graphoria`](packages/graphoria)      | The CLI under its unscoped name: `bunx graphoria init`, `graphoria codegen`, `graphoria seed-auth` |
+| [`@graphoria/queues`](packages/queues) | RabbitMQ and Kafka adapters, discovered at boot                                                    |
+| [`@graphoria/ai`](packages/ai)         | The AI agent and MCP server, discovered at boot                                                    |
+| [`@graphoria/react`](packages/react)   | Client-agnostic React hooks for auth and route-based access control                                |
 
 ## Documentation
 
-**Getting started**
+Start with the **[Quickstart](docs/QUICKSTART.md)**, then the **[Configuration reference](docs/CONFIGURATION.md)**. The [documentation index](docs/README.md) lists every guide:
 
-| Guide                                              | Description                                                           |
-| -------------------------------------------------- | --------------------------------------------------------------------- |
-| [Quickstart](./docs/QUICKSTART.md)                 | Zero to a running server in five minutes                              |
-| [Configuration Reference](./docs/CONFIGURATION.md) | Full configuration schema — databases, auth, operations, queues, cron |
-| [Deployment](./docs/DEPLOYMENT.md)                 | From the image to production: proxy, sizing, shutdown, Kubernetes     |
-| [API Reference](./docs/API_REFERENCE.md)           | Complete package exports for server, config, and react                |
+| Topic             | Guides                                                                                                                                                                                                                                               |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Auth & access     | [Authentication](docs/AUTHENTICATION.md) · [Permissions](docs/PERMISSIONS.md) · [Security model](docs/SECURITY_MODEL.md) · [Limits](docs/LIMITS.md)                                                                                                  |
+| Building your API | [Operations](docs/OPERATIONS.md) · [tRPC](docs/TRPC.md) · [Codegen](docs/CODEGEN.md) · [Directives](docs/DIRECTIVES.md) · [Virtual columns](docs/VIRTUAL_COLUMNS.md) · [Remote schemas](docs/REMOTE_SCHEMAS.md) · [Remote REST](docs/REMOTE_REST.md) |
+| Real-time & jobs  | [Subscriptions](docs/SUBSCRIPTIONS.md) · [Queues](docs/QUEUES.md) · [Cron](docs/CRON.md)                                                                                                                                                             |
+| AI                | [AI agent](docs/AI.md) · [MCP server](docs/MCP.md)                                                                                                                                                                                                   |
+| Running it        | [Deployment](docs/DEPLOYMENT.md) · [Observability](docs/OBSERVABILITY.md) · [Performance](docs/PERFORMANCE.md) · [Admin console](docs/CONSOLE.md)                                                                                                    |
+| Reference         | [API reference](docs/API_REFERENCE.md) · [React SDK](docs/REACT.md)                                                                                                                                                                                  |
 
-**Features**
+## Running in production
 
-| Guide                                                 | Description                                                                                                |
-| ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| [Authentication](./docs/AUTHENTICATION.md)            | JWT and PASETO strategies, argon2id passwords, refresh-token rotation                                      |
-| [Permissions & Access Control](./docs/PERMISSIONS.md) | RBAC, row-level filtering, session variables, ordering                                                     |
-| [Resource Limits](./docs/LIMITS.md)                   | Depth, page size, timeouts, rate limiting and the query cost budget                                        |
-| [Operations](./docs/OPERATIONS.md)                    | Custom query and handler operations, hooks, caching                                                        |
-| [tRPC](./docs/TRPC.md)                                | Operations that declare `trpc`, as typed tRPC procedures, typed from `graphoria.ts`                        |
-| [Cron Jobs](./docs/CRON.md)                           | Scheduled background work with cron expressions and ISO datetimes                                          |
-| [Queues](./docs/QUEUES.md)                            | RabbitMQ and Kafka publishers, subscribers, cache invalidation                                             |
-| [Subscriptions](./docs/SUBSCRIPTIONS.md)              | GraphQL subscriptions over WebSockets                                                                      |
-| [GraphQL Directives](./docs/DIRECTIVES.md)            | Built-in data-transformation and `@when` control-flow directives                                           |
-| [Virtual Columns](./docs/VIRTUAL_COLUMNS.md)          | Computed columns powered by SQL expressions or functions                                                   |
-| [Performance](./docs/PERFORMANCE.md)                  | Query strategy, caching behaviour, measured numbers and the gate                                           |
-| [Observability](./docs/OBSERVABILITY.md)              | Health endpoints, slow query log, Prometheus metrics, OTLP tracing                                         |
-| [Remote GraphQL Schemas](./docs/REMOTE_SCHEMAS.md)    | Stitch external GraphQL APIs into the unified schema                                                       |
-| [Remote REST APIs](./docs/REMOTE_REST.md)             | Proxy external OpenAPI services under `/rest`                                                              |
-| [AI Agent](./docs/AI.md)                              | Natural-language → database Q&A as the caller's role, over GraphQL and REST                                |
-| [MCP Server](./docs/MCP.md)                           | Model Context Protocol server — schema as tools for AI editors                                             |
-| [Admin Console](./docs/CONSOLE.md)                    | Web UI for tables, roles, permissions, API docs, runtime status, questions to the AI agent, and auth users |
-| [React SDK](./docs/REACT.md)                          | `@graphoria/react` hooks, providers, and recipes for Apollo and urql                                       |
+### Production checklist
+
+- [ ] Set a strong `ADMIN_SECRET`: it bypasses all RBAC.
+- [ ] Rotate `JWT_SECRET` (or the PASETO keys) and never use the dev default. Each accepts a comma-separated list, so a rotation needs no cut-over; see [Rotating secrets](docs/AUTHENTICATION.md#rotating-secrets).
+- [ ] Put Redis behind authentication: set a password and use `redis://user:pass@host:port` as each Redis store's `url`.
+- [ ] Restrict CORS if you need to. Every response allows any origin (`*`) and no variable narrows it. Replace the headers at your proxy, or set `CORS_ENABLED=false` when the frontend is served from the API's origin; see [CORS](docs/DEPLOYMENT.md#cors).
+- [ ] Set `RATE_LIMIT_MAX` and `RATE_LIMIT_ANONYMOUS_MAX`. Rate limiting ships **off**, and nothing warns you at boot.
+- [ ] Set `MAX_QUERY_COST`. The query cost budget also ships **off** with no boot warning. `100000` is the recommended starting value.
+- [ ] Point `AUTH_STORE` and `RATE_LIMIT_STORE` at a Redis store if you run more than one process. With `memory`, each worker keeps its own revocations and rate-limit bucket.
+- [ ] Use a reverse proxy (nginx, Caddy) for TLS termination; see [Deployment](docs/DEPLOYMENT.md#reverse-proxy-and-tls).
+- [ ] Pin an exact Graphoria version (`bun add --exact @graphoria/server`) until v1.0.
+
+Three limits ship on and need no action: query depth, page size, and a statement timeout (10 seconds, or 5 for a stored procedure call). On MySQL the timeout covers only generated reads and stored procedure calls, and SQLite has none. [Resource Limits](docs/LIMITS.md) lists every default, variable and override path.
+
+### Logging
+
+Graphoria logs structured JSON with [pino](https://getpino.io). `LOG_LEVEL` sets the verbosity: `debug` in development and `info` in production by default. In development, `pino-pretty` formats the output. A statement slower than `SLOW_QUERY_MS` (default `1000`, `0` turns it off) is logged at `warn` with its SQL and the GraphQL operation it came from ([Slow query log](docs/OBSERVABILITY.md#slow-query-log)).
+
+To use your own logger:
+
+```typescript
+import pino from "pino";
+import { createBunServer, configureLogging } from "@graphoria/server";
+
+// Option A: pass a pino instance
+await createBunServer({
+  logger: pino({ level: "trace", redact: ["req.headers.authorization"] }),
+});
+
+// Option B: pass pino options (you own the full config)
+await createBunServer({
+  logger: {
+    level: "trace",
+    transport: { target: "pino/file", options: { destination: "/var/log/app.log" } },
+  },
+});
+
+// Option C: call configureLogging before anything else (first write wins)
+configureLogging({ level: "trace" });
+```
+
+### Audit log
+
+Every privileged action is written as one structured record through a pino child logger tagged `component: "audit"`. The records go wherever the rest of the log goes. They are emitted at `info` regardless of `LOG_LEVEL`, so a deployment that runs at `warn` still gets them. To route them to their own sink, filter on `component` in your own transport (see [Logging](#logging)).
+
+<details>
+<summary><strong>Every audited action</strong></summary>
+
+| Action                                                                  | Actor                                                            | Target                                                           | When                                                                                                                                                                                                                                   |
+| ----------------------------------------------------------------------- | ---------------------------------------------------------------- | ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `admin_secret.used`                                                     | `admin_secret`, address, and at `/rest/ai` or `/mcp` the `scope` | the endpoint (method, path) or `websocket`                       | A `/graphql`, `/rest/*`, `/trpc/*` or `POST /mcp` request or a websocket `connection_init` that presented the admin secret, and `AI_SECRET` / `AI_MCP_SECRET` on their own routes; `GET /metrics` writes none                          |
+| `auth.login`                                                            | `credentials`, username                                          | `auth`, with `via` and (on success) the role                     | `auth_login` over GraphQL or REST; `outcome` is `success` or `failure`                                                                                                                                                                 |
+| `auth.logout`                                                           | the session                                                      | `auth`, with the JTIs it revoked                                 | `auth_logout`, when it revoked at least one token                                                                                                                                                                                      |
+| `queue.publish`                                                         | the session                                                      | the publisher                                                    | A queue publisher mutation                                                                                                                                                                                                             |
+| `ai.ask`                                                                | the session                                                      | `ai`, with `via`                                                 | The agent over REST, the GraphQL `ask` field or the console's AI page (`via` is `rest`, `graphql` or `console`; from the console the actor is `console`, with the address and the `role` asked as). **The record carries the prompt.** |
+| `console.login`                                                         | `admin_secret`, address, and on success the `scope`              | `console`                                                        | Console login, success or failure                                                                                                                                                                                                      |
+| `console.logout`                                                        | `console`, address                                               | `console`                                                        | Console logout that revoked a live session                                                                                                                                                                                             |
+| `console.queue.publish`                                                 | `console`, address                                               | the publisher and routing key                                    | A publish from the console                                                                                                                                                                                                             |
+| `console.cron.{trigger,pause,resume}`                                   | `console`, address                                               | the job                                                          | Cron control from the console                                                                                                                                                                                                          |
+| `console.user.{create,update,activate,deactivate,delete,resetPassword}` | `console`, address                                               | `user`, with its name and role (`previousRole` too on an update) | A user created, edited, activated, deactivated or deleted from the console, or given a new password; `outcome` is `success` or `failure` (with the reason). Never the password or the claims                                           |
+
+</details>
+
+A record has the shape `{ action, actor: { type, sub?, role?, ip? }, target: { kind, … }, outcome?, time, … }`. Before a record is written, any key named `password`, `secret`, `secrets`, `token`, `access_token`, `refresh_token`, `authorization` or `cookie` is replaced with `[REDACTED]`, at any depth. A queue message body is never recorded, only the publisher and key. A user changed from the console is recorded by name and role, never its password or claims. The AI prompt is recorded verbatim, so a prompt that quotes sensitive data lands in the log. Rate-limit rejections are not audit events, because under an attack they would flood the sink.
+
+## Status: pre-1.0
+
+Graphoria is under active development, and every feature above works today. Until v1.0:
+
+- **Breaking changes are expected.** The configuration shape, API surface and package structure may change between minor versions.
+- **Every breaking change is documented** in the [release notes](https://github.com/graphoria/graphoria/releases), with migration guidance.
+- **Semantic versioning applies from v1.0 onward.** Until then, treat each `0.x` bump as potentially breaking and pin an exact version.
+
+What's next:
+
+| Milestone                                                                       | Status                |
+| ------------------------------------------------------------------------------- | --------------------- |
+| Website & documentation hub                                                     | Planned               |
+| Configuration stabilization: one source of truth via Zod, final shape locked in | In progress           |
+| Official Docker images: multi-arch, published to GHCR                           | Deferred — on request |
+| Per-operation rate limiting (per-role limits already ship, off by default)      | Planned               |
+
+Want to influence the roadmap? [Open an issue](https://github.com/graphoria/graphoria/issues) or upvote an existing one.
 
 ## Contributing
 
-We welcome contributions! Please follow these steps:
-
-### 1. Fork & Clone
+Contributions are welcome. To get set up:
 
 ```bash
-git clone https://github.com/graphoria/graphoria.git
-cd graphoria
-```
-
-### 2. Install Dependencies
-
-```bash
+git clone https://github.com/graphoria/graphoria.git && cd graphoria
 bun install
+bun run build          # also builds the playgrounds, which some tests serve
+bun test               # the unit tests; they need no database
+cp .env.example .env   # then set CONFIGURATION=./graphoria.ts and JWT_SECRET
+bun run dev            # hot-reload dev server, for a graphoria.ts you write at the root
 ```
 
-### 3. Setup Development Environment
-
-```bash
-cp .env.example .env   # then set CONFIGURATION (e.g. ./graphoria.ts) and JWT_SECRET
-bun run dev
-```
-
-### 4. Make Changes
-
-- Create a feature branch: `git checkout -b feature/amazing-feature`
-- Write tests for new functionality
-- Ensure all tests pass: `bun test`
-- Follow the existing code style
-- Add documentation for new features
-
-### 5. Submit Pull Request
-
-- Commit your changes: `git commit -m 'Add amazing feature'`
-- Push to your branch: `git push origin feature/amazing-feature`
-- Open a Pull Request with a clear description
+[CONTRIBUTING.md](CONTRIBUTING.md) covers the integration tests, the local databases and brokers, and the pull-request flow. To report a security issue, see [SECURITY.md](SECURITY.md).
 
 ## License
 
-This project is licensed under the **Apache License 2.0** — see the [LICENSE](LICENSE) and [NOTICE](NOTICE) files for details.
+Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE). Copyright 2026 Alex Ferreli.
 
-```
-Copyright 2026 Alex Ferreli
+## Author
 
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use this file except in compliance with the License.
-You may obtain a copy of the License at
+**Alex Ferreli** is the creator and lead developer: [@Alex-Ferreli](https://github.com/Alex-Ferreli) · [ferreli.ale@gmail.com](mailto:ferreli.ale@gmail.com)
 
-    http://www.apache.org/licenses/LICENSE-2.0
+Inspired by [Hasura](https://hasura.io/), which pioneered instant GraphQL APIs. Built with [Bun](https://bun.sh/), [GraphQL](https://graphql.org/) and TypeScript.
 
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.
-```
-
-## Author & Maintainer
-
-**Alex Ferreli** — _Creator & Lead Developer_
-
-- GitHub: [@Alex-Ferreli](https://github.com/Alex-Ferreli)
-- Email: [ferreli.ale@gmail.com](mailto:ferreli.ale@gmail.com)
-- Repository: [graphoria](https://github.com/graphoria/graphoria)
-
-## Acknowledgments
-
-- **Inspired by**: [Hasura](https://hasura.io/) — For pioneering instant GraphQL APIs
-- **Powered by**: [Bun](https://bun.sh/) — For incredible runtime performance
-- **Built with**: [GraphQL](https://graphql.org/) — For modern API architecture
-- **TypeScript** — For developer experience and type safety
-
----
-
-<div align="center">
-
-**[Star this repo](https://github.com/graphoria/graphoria)** if you find it useful!
-
-**Made with care by developers, for developers**
-
-</div>
+<p align="center">
+  If Graphoria saves you time, <a href="https://github.com/graphoria/graphoria">give it a star</a>. It helps other developers find it.
+</p>

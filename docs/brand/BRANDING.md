@@ -12,7 +12,7 @@ being generated, not a diagram of one. Direction `2a Tuned`.
 | `graphoria-mark-mono.svg`      | Single-colour, inherits `currentColor`. For embeds and stamps.     |
 | `graphoria-lockup-light.png`   | Mark + wordmark, transparent, for light backgrounds. 830×176 (2×). |
 | `graphoria-lockup-dark.png`    | Mark + wordmark, transparent, for dark backgrounds. 830×176 (2×).  |
-| `graphoria-banner.png`         | README header. 2560×640 (2×).                                      |
+| `graphoria-banner.png`         | README header. 2560×800 (2×).                                      |
 | `graphoria-social-preview.png` | GitHub social preview. 1280×640 — upload under Settings → General. |
 | `graphoria-avatar-dark.png`    | Org / repo avatar. 512×512. Default.                               |
 | `graphoria-avatar-light.png`   | Avatar for light contexts. 512×512.                                |
@@ -78,7 +78,7 @@ Or with the full banner:
 <p align="center">
   <img
     src="docs/brand/graphoria-banner.png"
-    alt="Graphoria — instant GraphQL &amp; REST from your database"
+    alt="Graphoria — your database, as a secure API. Get started with bunx graphoria init."
     width="880"
   />
 </p>

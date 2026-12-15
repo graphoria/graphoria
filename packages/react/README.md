@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/graphoria/graphoria/main/docs/brand/graphoria-banner.png" alt="Graphoria — instant GraphQL &amp; REST from your database" width="880">
+  <img src="https://raw.githubusercontent.com/graphoria/graphoria/main/docs/brand/graphoria-banner.png" alt="Graphoria — your database, as a secure API. Get started with bunx graphoria init." width="880">
 </p>
 
 # @graphoria/react
