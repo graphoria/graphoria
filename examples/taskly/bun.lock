@@ -5,10 +5,10 @@
     "": {
       "name": "taskly-run",
       "dependencies": {
-        "@graphoria/ai": "0.8.0",
-        "@graphoria/queues": "0.8.0",
-        "@graphoria/react": "0.8.0",
-        "@graphoria/server": "0.8.0",
+        "@graphoria/ai": "0.8.1",
+        "@graphoria/queues": "0.8.1",
+        "@graphoria/react": "0.8.1",
+        "@graphoria/server": "0.8.1",
         "@types/mssql": "^12.3.0",
         "@urql/exchange-auth": "3.0.0",
         "bun-plugin-tailwind": "0.1.2",
@@ -76,13 +76,13 @@
 
     "@gql.tada/internal": ["@gql.tada/internal@1.2.2", "", { "dependencies": { "@0no-co/graphql.web": "^1.3.1" }, "peerDependencies": { "graphql": "^15.5.0 || ^16.0.0 || ^17.0.0", "typescript": "^5.0.0 || ^6.0.0 || ^7.0.0 || ^8.0.0" } }, "sha512-4lZcElPP6MC8Ct8KN70LR2WQsHjbAsyAmTGG09VsOPhx738UFIYaL0S1XiI2pqq2tj/sDs/y3b9jvKoWGL7iuQ=="],
 
-    "@graphoria/ai": ["@graphoria/ai@0.8.0", "", { "dependencies": { "@anthropic-ai/sdk": "^1.20.0", "@cfworker/json-schema": "^4.1.8", "@modelcontextprotocol/server": "^2.5.0", "graphql": "^17.1.0", "openai": "^7.72.0", "openapi-types": "12.1.3", "zod": "4.6.7" }, "peerDependencies": { "@graphoria/server": "0.8.0" } }, "sha512-sRxYLBQgdwLyWz4K5f9lvMLy/YR/oqrFTsY/op0zYEdIM4Lob8DnNjTOsjI6W/ubdzoCyZc4ta8l6Flm4izo+Q=="],
+    "@graphoria/ai": ["@graphoria/ai@0.8.1", "", { "dependencies": { "@anthropic-ai/sdk": "^1.20.0", "@cfworker/json-schema": "^4.1.8", "@modelcontextprotocol/server": "^2.5.0", "graphql": "^17.1.0", "openai": "^7.72.0", "openapi-types": "12.1.3", "zod": "4.6.7" }, "peerDependencies": { "@graphoria/server": "0.8.1" } }, "sha512-y5M3lNJ6JuzBXNGtxscNO7Lh3chMSfM1OodA6OCBh/XrCDhfch/bHQ1RP0aNfH/cPiXQyAh6yq+YN0whJWNmOw=="],
 
-    "@graphoria/queues": ["@graphoria/queues@0.8.0", "", { "dependencies": { "amqplib": "2.4.3", "kafkajs": "2.2.4", "nanoid": "6.0.2" }, "peerDependencies": { "@graphoria/server": "0.8.0" } }, "sha512-ttT87LIoyyA+5a9w5mjKMJQDUSx2wZHwaXvj8Qs8poHvXqsSARtOsqTPvUtbig0765YnagrQR+d1ZHgCwt5law=="],
+    "@graphoria/queues": ["@graphoria/queues@0.8.1", "", { "dependencies": { "amqplib": "2.4.3", "kafkajs": "2.2.4", "nanoid": "6.0.2" }, "peerDependencies": { "@graphoria/server": "0.8.1" } }, "sha512-tQL9KzTZO0FecTK6h0brWRFdt+JOAEGsAx3uRY4pn10kSVNZkWvxmfyf8THqE2FrINXj/V9GWjMds/iNLSyIQA=="],
 
-    "@graphoria/react": ["@graphoria/react@0.8.0", "", { "peerDependencies": { "react": "^18.0.0 || ^19.0.0", "typescript": "^6.0.0" }, "optionalPeers": ["typescript"] }, "sha512-9lILluGEhnc+SvYzQ1KGLXfFYfSJy4MO1Xq/TbJHT5RZbP7yj9QM8bT9Tk1Wasb93etJrUkZM6RZzBP5Qj6dig=="],
+    "@graphoria/react": ["@graphoria/react@0.8.1", "", { "peerDependencies": { "react": "^18.0.0 || ^19.0.0", "typescript": "^6.0.0" }, "optionalPeers": ["typescript"] }, "sha512-6ccWTIWr7IB/7wVuH5ZZr06oos3T5c80WPzhKMMcVuBgKzOU93uqjlPmF0HNeUgAqvtE1H5GMQxuKjN+Fuw6eg=="],
 
-    "@graphoria/server": ["@graphoria/server@0.8.0", "", { "dependencies": { "croner": "11.1.0", "es-toolkit": "1.53.2", "graphql": "^17.1.0", "jose": "6.3.1", "lru-cache": "11.6.0", "mssql": "12.8.4", "nanoid": "6.0.2", "openapi-types": "12.1.3", "oxfmt": "^0.82.0", "paseto-ts": "^2.0.8", "path-to-regexp": "9.0.1", "pino": "^10.4.0", "pino-pretty": "^13.2.0", "sql-formatter": "15.10.0", "zod": "4.6.7" }, "peerDependencies": { "@graphoria/ai": "0.8.0", "@graphoria/queues": "0.8.0", "@trpc/server": "^11.28.0", "typescript": "^6.0.0" }, "optionalPeers": ["@graphoria/ai", "@graphoria/queues", "@trpc/server", "typescript"], "bin": { "graphoria": "cli.ts" } }, "sha512-VW0g3Jk1VdYJpr44Qk2HoMhaoWrfmYwuWF21io8oYpSdScINutnqSTnEwXrZE7w/QhmlgKhQn48cuO0CW8CXPQ=="],
+    "@graphoria/server": ["@graphoria/server@0.8.1", "", { "dependencies": { "croner": "11.1.0", "es-toolkit": "1.53.2", "graphql": "^17.1.0", "jose": "6.3.1", "lru-cache": "11.6.0", "mssql": "12.8.4", "nanoid": "6.0.2", "openapi-types": "12.1.3", "oxfmt": "^0.82.0", "paseto-ts": "^2.0.8", "path-to-regexp": "9.0.1", "pino": "^10.4.0", "pino-pretty": "^13.2.0", "sql-formatter": "15.10.0", "zod": "4.6.7" }, "peerDependencies": { "@graphoria/ai": "0.8.1", "@graphoria/queues": "0.8.1", "@trpc/server": "^11.28.0", "typescript": "^6.0.0" }, "optionalPeers": ["@graphoria/ai", "@graphoria/queues", "@trpc/server", "typescript"], "bin": { "graphoria": "cli.ts" } }, "sha512-zTR0HWDTer8EvNMOUtRU5YfMFj50sE3Vkw3jLRYZgjrmqRLfN8khk64X8BH6VamBIIjul3wpu5f4AYCzGDw94w=="],
 
     "@js-joda/core": ["@js-joda/core@6.1.0", "", {}, "sha512-H8NTMRDJqad/leyv/D/A3kSOsf5/58Ydj4DJGDyaCWk9OU/zuZOLhndVffJgQjsgrn5GC0znHMHie7TfvPPG4w=="],
 
@@ -91,38 +91,6 @@
     "@modelcontextprotocol/server": ["@modelcontextprotocol/server@2.5.0", "", { "dependencies": { "@modelcontextprotocol/core": "2.5.0", "@opentelemetry/api": "~1.9.0", "zod": "^4.2.0" } }, "sha512-+dFfxiExDbgLF9rvHgEHbgXUwtl2aGjHNcnPZpnlakm8CSqGj6a47tOJhHAvyk2dwiwZurvtszEtmfrfn3iI5g=="],
 
     "@opentelemetry/api": ["@opentelemetry/api@1.10.0", "", {}, "sha512-lMkyes8iHrG+mk6WH7X70MdCLI2RS0FwNBY1PyQ8UemaijE2m5mv5A0Niy3HtbYTFrgkUEQjFMXmSAk2hQDuPQ=="],
-
-    "@oven/bun-darwin-aarch64": ["@oven/bun-darwin-aarch64@1.3.14", "", { "os": "darwin", "cpu": "arm64" }, "sha512-Omj20SuiHBOUjUBIyqtkNjSUIjOtEOJwmbix/ZyFH4BaQ6OZTaaRWIR4TjHVz0yadHgli6lLTiAh1uarnvD49A=="],
-
-    "@oven/bun-darwin-x64": ["@oven/bun-darwin-x64@1.3.14", "", { "os": "darwin", "cpu": "x64" }, "sha512-FFj3QdU/OhlDyZOJ8CWfN5eWLpRlT4qjZg7lMQi7jA6GuoY5ajlO1zWLP/MuHYRSbXQUvV52RejNi8DVnAp13w=="],
-
-    "@oven/bun-darwin-x64-baseline": ["@oven/bun-darwin-x64-baseline@1.3.14", "", { "os": "darwin", "cpu": "x64" }, "sha512-OSfsTZstc898HHElhU4NccaBGOSSDn5VfahiVTnidZ9B/+wb7WTyfZJaBeJcfjwJ9H2W9uTh2TGtl3UfcXgV9g=="],
-
-    "@oven/bun-freebsd-aarch64": ["@oven/bun-freebsd-aarch64@1.3.14", "", { "os": "freebsd", "cpu": "arm64" }, "sha512-LIKrXaFxAHybVO5Pf+9XP2FHUj/5APvXTUKk9dqHm5iFz4oH+W24cmhjkJirNujh9hKeTyrpWSe3no9JZKowIw=="],
-
-    "@oven/bun-freebsd-x64": ["@oven/bun-freebsd-x64@1.3.14", "", { "os": "freebsd", "cpu": "x64" }, "sha512-uwD+fGUH1ADpIF3B1U2jWzzb20QwRLZfj5QZ28GUCGrAJ/nTmWrD6YYGsblCY1wuhldRez3lU40AyuvSCyLYmw=="],
-
-    "@oven/bun-linux-aarch64": ["@oven/bun-linux-aarch64@1.3.14", "", { "os": "linux", "cpu": "arm64" }, "sha512-X5SsPZHs+iYO8R/efIcRtc7gT2Q2DgPfliCxEkx4cXBumwkw0c/EsHMNwH3EgGpCDaZ7IYVPhpCG/xBOQHEwZw=="],
-
-    "@oven/bun-linux-aarch64-android": ["@oven/bun-linux-aarch64-android@1.3.14", "", { "os": "android", "cpu": "arm64" }, "sha512-y4kq5b85lsrmFb9Xvi4w9mA5IEFJkLMrSmYn06q24KjL9rUWDWO3VFZEtteZxUN5+ec3Zm5S8OnJw1umaCbVjA=="],
-
-    "@oven/bun-linux-aarch64-musl": ["@oven/bun-linux-aarch64-musl@1.3.14", "", { "os": "linux", "cpu": "arm64" }, "sha512-jmqOA92Cd1NL/1XBd4bFkJLxQ86K0RW7ohxS2qzzAvuitO4JiIxjjTeCspoU44zCozH72HpfZfUE2On31OjnWA=="],
-
-    "@oven/bun-linux-x64": ["@oven/bun-linux-x64@1.3.14", "", { "os": "linux", "cpu": "x64" }, "sha512-7OVTAKvwfPmSbIV1HpdOoVVx5VRc427GuPPne93N6vk4eQBPId9nXmZDh9/zGaKPdbVjVtQSZafWQoUjx38Utw=="],
-
-    "@oven/bun-linux-x64-android": ["@oven/bun-linux-x64-android@1.3.14", "", { "os": "android", "cpu": "x64" }, "sha512-qe9e1d+3VAEU7nAA2ol9Jvmy/o99PVMSgZhHn7Q/9O3YcDrfEqyQ8zm4zoe5qTEo8HZH0dN03Le0Ys2eQPs7eg=="],
-
-    "@oven/bun-linux-x64-baseline": ["@oven/bun-linux-x64-baseline@1.3.14", "", { "os": "linux", "cpu": "x64" }, "sha512-q/8EdOC0yUE8FPeoOVq8/Pw5I9/tJaYmUfO/uDUAREx8IUnOJH1RJ5A3BjFqre8pvJoiZA9AovPJq5FnNNjSxA=="],
-
-    "@oven/bun-linux-x64-musl": ["@oven/bun-linux-x64-musl@1.3.14", "", { "os": "linux", "cpu": "x64" }, "sha512-GBCB/k/sIqcr06eTNgg7g46qiUv35Jasx4XiccJ/n7RGqrE4RWUD/XJBbWFprVPjvqd59+QtSnS99XGqvftHfg=="],
-
-    "@oven/bun-linux-x64-musl-baseline": ["@oven/bun-linux-x64-musl-baseline@1.3.14", "", { "os": "linux", "cpu": "x64" }, "sha512-n6iE71G4lQE4XkrZhQQcL5YUlxDbnq6nqV7zeQi33PMsLT/0kYE+RvHOtBWZ3w0wMdXZfINmp63hIb9ijUBGtw=="],
-
-    "@oven/bun-windows-aarch64": ["@oven/bun-windows-aarch64@1.3.14", "", { "os": "win32", "cpu": "arm64" }, "sha512-T7s3x/BsVKQObGU6QDkZeI6wKynzqGbBH1yI77jrrj5siElclxr3DQrDIk8CV4G5/SJq2HHq4kpLyYY2DKCSmA=="],
-
-    "@oven/bun-windows-x64": ["@oven/bun-windows-x64@1.3.14", "", { "os": "win32", "cpu": "x64" }, "sha512-mUFWL3BoYkNpjd8e9PqROiFF/1Xeotq20mABJsiQH62jM1g5zqWh4khw1RZ6bX8Q8fWvlPaxG1PjofkmjUi3vg=="],
-
-    "@oven/bun-windows-x64-baseline": ["@oven/bun-windows-x64-baseline@1.3.14", "", { "os": "win32", "cpu": "x64" }, "sha512-uIjLUC1S9DWgICzuoMba7vurBJnBruE4S5CxnvmZkdqWVXRzx1Rgu636HoH+k0qeaQCFh3jeG3JQ1y6fRHv0sw=="],
 
     "@oxfmt/binding-android-arm-eabi": ["@oxfmt/binding-android-arm-eabi@0.82.0", "", { "os": "android", "cpu": "arm" }, "sha512-VCKu4THx21RKLm6GskANVuZq3TMq9d6FPtGMlZuVKKmCt/J2qJmhULkHZ04c7OdcddxgnuxZRiXI9IkrzWKotA=="],
 
@@ -224,9 +192,7 @@
 
     "buffer-equal-constant-time": ["buffer-equal-constant-time@1.0.1", "", {}, "sha512-zRpUiDwd/xk6ADqPMATG8vc9VPrkck7T07OIx0gnjmJAnHnTVXNQG3vfvWNuiZIkwu9KrKdA1iJKfsfTVxE6NA=="],
 
-    "bun": ["bun@1.3.14", "", { "optionalDependencies": { "@oven/bun-darwin-aarch64": "1.3.14", "@oven/bun-darwin-x64": "1.3.14", "@oven/bun-darwin-x64-baseline": "1.3.14", "@oven/bun-freebsd-aarch64": "1.3.14", "@oven/bun-freebsd-x64": "1.3.14", "@oven/bun-linux-aarch64": "1.3.14", "@oven/bun-linux-aarch64-android": "1.3.14", "@oven/bun-linux-aarch64-musl": "1.3.14", "@oven/bun-linux-x64": "1.3.14", "@oven/bun-linux-x64-android": "1.3.14", "@oven/bun-linux-x64-baseline": "1.3.14", "@oven/bun-linux-x64-musl": "1.3.14", "@oven/bun-linux-x64-musl-baseline": "1.3.14", "@oven/bun-windows-aarch64": "1.3.14", "@oven/bun-windows-x64": "1.3.14", "@oven/bun-windows-x64-baseline": "1.3.14" }, "os": [ "!aix", "!sunos", "!openbsd", ], "cpu": [ "x64", "arm64", ], "bin": { "bun": "bin/bun.exe", "bunx": "bin/bunx.exe" } }, "sha512-aB6GVd42x1Y5ie1K16SF+oLGtgSkwX9hgoDdIW88pjvfTccU8F1vfpoOt34QLv0dZ1v3XimtaxPlZUG81Gx9Zg=="],
-
-    "bun-plugin-tailwind": ["bun-plugin-tailwind@0.1.2", "", { "peerDependencies": { "bun": ">=1.0.0" } }, "sha512-41jNC1tZRSK3s1o7pTNrLuQG8kL/0vR/JgiTmZAJ1eHwe0w5j6HFPKeqEk0WAD13jfrUC7+ULuewFBBCoADPpg=="],
+    "bun-plugin-tailwind": ["bun-plugin-tailwind@0.1.2", "", { "peerDependencies": { "bun": ">=1.0.0" }, "optionalPeers": ["bun"] }, "sha512-41jNC1tZRSK3s1o7pTNrLuQG8kL/0vR/JgiTmZAJ1eHwe0w5j6HFPKeqEk0WAD13jfrUC7+ULuewFBBCoADPpg=="],
 
     "bun-types": ["bun-types@1.4.2", "", { "dependencies": { "@types/node": "*" } }, "sha512-bxV1FgK7yBIzjRe5zBozIM4Bem11ZJcCXSrjWRG3YWLt8yFDePu4cLjpebO8OvPeIE9trbyPF4fuj3Cia4Fj3w=="],
 
@@ -448,10 +414,7 @@
 
     "zod": ["zod@4.6.7", "", {}, "sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg=="],
 
-
     "@0no-co/graphqlsp/@gql.tada/internal": ["@gql.tada/internal@1.2.1", "", { "dependencies": { "@0no-co/graphql.web": "^1.3.1" }, "peerDependencies": { "graphql": "^15.5.0 || ^16.0.0 || ^17.0.0", "typescript": "^5.0.0 || ^6.0.0 || ^7.0.0 || ^8.0.0" } }, "sha512-1kPMv9KRpD6mfVwtXK+iy43U/gi4bpr4ganfhPLD0TjxpbuVJm7CtZ9wMFdwy3FjLBFN2QhwscNnL7lRPHg4vg=="],
-
-
 
     "@modelcontextprotocol/server/@opentelemetry/api": ["@opentelemetry/api@1.9.1", "", {}, "sha512-gLyJlPHPZYdAk1JENA9LeHejZe1Ti77/pTeFm/nMXmQH/HFZlcS/O2XJB+L8fkbrNSqhdtlvjBVjxwUYanNH5Q=="],
 
