@@ -248,6 +248,7 @@ and counting it against a caller ceiling would drop samples.
 | `graphoria_http_request_duration_seconds`      | histogram | `route`, `method`                        | Time to answer one of those requests                                             |
 | `graphoria_graphql_operations_total`           | counter   | `operation`, `type`, `role`, `outcome`   | Operations handled. `outcome` is `success` or `error`, see below                 |
 | `graphoria_graphql_operation_duration_seconds` | histogram | `operation`, `type`, `role`              | Time spent handling one, database time included                                  |
+| `graphoria_operation_errors_total`             | counter   | `class`, `operation`, `role`             | Operations that failed, by `class`, see below                                    |
 | `graphoria_graphql_rejections_total`           | counter   | `reason`                                 | Operations refused before execution: `syntax`, `validation`, `depth` or `cost`   |
 | `graphoria_rate_limit_rejections_total`        | counter   | `role`                                   | Requests the rate limiter refused, by the role its ceiling came from             |
 | `graphoria_cron_runs_total`                    | counter   | `job`, `outcome`                         | Cron ticks, by `outcome`, see below                                              |
@@ -267,6 +268,20 @@ follows.
 `outcome` is `error` for an operation that threw or whose response carries `errors`, whatever the
 HTTP status: a mutation whose stored procedure failed answers `200` and counts as `error`. A cron
 tick counts as `error` likewise: it threw, or its `query` answered with `errors`.
+
+`class` says whose problem a failed operation is:
+
+| `class`    | Counts                                                                                                                                                                  | Whose problem                                              |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| `client`   | A missing variable or bad input; a value the database cannot convert; a directive the column does not take; a constraint, or an error a stored procedure raises         | The caller's                                               |
+| `database` | Any other database error: unreachable, a missing table or column, a deadlock                                                                                            | The operator's                                             |
+| `timeout`  | A statement or a stored procedure stopped at its deadline                                                                                                               | The operator's, or a query that is too expensive           |
+| `remote`   | A remote GraphQL schema that fails or refuses; a remote REST API that answers 5xx or not at all, unless the caller hung up during an upload (`client`); the AI provider | The other service's, or its configuration's                |
+| `handler`  | An operation's handler or hook threw                                                                                                                                    | The operator's code, unless it throws to refuse a caller   |
+| `internal` | Everything else                                                                                                                                                         | Graphoria's, or a component it uses (Redis, a login query) |
+
+An operation that fails because one inside it did, such as a handler's `gqlQuery` or a GraphQL field
+backed by an operation, is counted once, under the inner one's name.
 
 ### Upgrading from 0.8
 

@@ -117,7 +117,7 @@ export const createPASETOService = (
       return await createPasetoToken(tokenPayload, expiry);
     } catch (error) {
       logger("auth").child({ strategy: "paseto" }).error({ err: error }, "token creation failed");
-      throw new Error("Token creation failed");
+      throw new Error("Token creation failed", { cause: error });
     }
   };
 

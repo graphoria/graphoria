@@ -87,6 +87,11 @@ beforeAll(async () => {
           rest: { path: "/doomed-cached" },
           cache: { ttl: 60_000 },
         }),
+        innerDoomed: operation({
+          type: "query",
+          handler: ({ caller }) => caller.gqlQuery(query("Inner", "main_doomed")),
+          rest: { path: "/inner-doomed" },
+        }),
       },
     }),
   });
@@ -128,6 +133,8 @@ afterAll(async () => {
 });
 
 const rejection = (reason: string) => `graphoria_graphql_rejections_total{reason="${reason}"}`;
+const failure = (errorClass: string, operation: string) =>
+  `graphoria_operation_errors_total{class="${errorClass}",operation="${operation}",role="anonymous"}`;
 const graphql = (body: object | string): Sent => [
   "POST",
   "/graphql",
@@ -158,6 +165,27 @@ describe("a failed request in /metrics", () => {
       rejection("validation"),
     ],
     ["an unknown field", graphql({ query: "{ nope }" }), 400, rejection("validation")],
+    [
+      "a variable without its value",
+      graphql({ query: "query M($n: Int!) { main_books(limit: $n) { id } }" }),
+      400,
+      failure("client", "M"),
+    ],
+    [
+      "a statement that fails, over GraphQL",
+      graphql({ query: "query Q { main_doomed { id } }" }),
+      400,
+      failure("database", "Q"),
+    ],
+    ["… over REST", ["GET", "/rest/doomed"], 400, failure("database", "Doomed")],
+    [
+      "… over REST, cached",
+      ["GET", "/rest/doomed-cached"],
+      401,
+      failure("database", "DoomedCached"),
+    ],
+    ["… over tRPC", ["GET", "/trpc/doomed"], 500, failure("database", "Doomed")],
+    ["… inside a handler", ["GET", "/rest/inner-doomed"], 401, failure("database", "Inner")],
   ])("counts %s once", async (_case, request, status, series) => {
     const before = counters();
 
@@ -166,5 +194,16 @@ describe("a failed request in /metrics", () => {
     expect(response.status).toBe(status);
     const moved = [...counters()].filter(([name, value]) => value !== (before.get(name) ?? 0));
     expect(moved).toEqual([[series, (before.get(series) ?? 0) + 1]]);
+  });
+
+  it.each<[string, Sent, number]>([
+    ["a query that succeeds", graphql({ query: "{ main_books { id } }" }), 200],
+  ])("counts nothing for %s", async (_case, request, status) => {
+    const before = counters();
+
+    const response = await send(...request);
+
+    expect(response.status).toBe(status);
+    expect(counters()).toEqual(before);
   });
 });

@@ -3,6 +3,7 @@ import { assertName } from "graphql";
 import type { SelectionAnalysis } from "../analyzeQuery/types";
 import type { RemoteSchemaResolved } from "./types";
 
+import { markOperationError } from "../observability/operationErrors";
 import { formatTraceparent, startSpan } from "../observability/tracing";
 
 type CallerValues = Record<string, unknown>;
@@ -208,6 +209,7 @@ export const proxyRemoteField = async (
     prefixTypenames(result, field.selections, remoteSchema.prefixMap.toPrefixed);
     return result;
   } catch (error) {
+    markOperationError(error, "remote");
     span?.recordError(error);
     throw error;
   } finally {

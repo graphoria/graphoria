@@ -16,6 +16,11 @@ export const METRICS = {
     help: "Time spent handling a GraphQL operation, in seconds.",
     labelNames: ["operation", "role", "type"],
   },
+  graphoria_operation_errors_total: {
+    type: "counter",
+    help: "Operations that failed, by the class of the error.",
+    labelNames: ["class", "operation", "role"],
+  },
   graphoria_http_requests_total: {
     type: "counter",
     help: "HTTP requests answered by the GraphQL and REST routes, by status.",

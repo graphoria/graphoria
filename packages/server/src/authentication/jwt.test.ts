@@ -244,3 +244,17 @@ describe("JWT Service - close", () => {
     expect(repo.closes).toBe(1);
   });
 });
+
+describe("JWT Service - a token it cannot create", () => {
+  it("fails with the reason as the cause", async () => {
+    const thrown = await createJWTService(envMock, createFakeRepo())
+      .createTokenPair({ sub: "u", role: "r" }, { expiresIn: "soon" })
+      .then(
+        () => null,
+        (error: Error) => error,
+      );
+
+    expect(thrown?.message).toBe("Token creation failed");
+    expect(thrown?.cause).toBeInstanceOf(Error);
+  });
+});

@@ -44,7 +44,7 @@ export const createTokenRepositoryWithClient = (
       await client.expire(key, parseDurationToMs(expiresIn) / 1000);
     } catch (error) {
       log.error({ err: error }, "failed to save JTI");
-      throw new Error("Token storage unavailable");
+      throw new Error("Token storage unavailable", { cause: error });
     }
   };
 
@@ -73,7 +73,7 @@ export const createTokenRepositoryWithClient = (
       if (isUsed !== "true") await client.expire(key, parseDurationToMs(expiresIn) / 1000);
     } catch (error) {
       log.error({ err: error }, "failed to revoke JTI");
-      throw new Error("Token revocation failed");
+      throw new Error("Token revocation failed", { cause: error });
     }
   };
 
@@ -104,7 +104,7 @@ export const createTokenRepositoryWithClient = (
       await client.expire(key, parseDurationToMs(expiresIn) / 1000);
     } catch (error) {
       log.error({ err: error }, "failed to revoke user refresh tokens");
-      throw new Error("Token revocation failed");
+      throw new Error("Token revocation failed", { cause: error });
     }
   };
 

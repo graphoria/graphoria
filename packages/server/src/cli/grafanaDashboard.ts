@@ -28,6 +28,12 @@ const PANELS: Panel[] = [
     unit: "s",
   },
   {
+    title: "Failed operations/s",
+    expr: "sum by (class) (rate(graphoria_operation_errors_total[$__rate_interval]))",
+    legend: "{{class}}",
+    unit: "ops",
+  },
+  {
     title: "GraphQL rejections/s",
     expr: "sum by (reason) (rate(graphoria_graphql_rejections_total[$__rate_interval]))",
     legend: "{{reason}}",

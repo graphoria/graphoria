@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
 import type { RemoteSchemaResolved } from "./types";
 
 import { attributeOf, installSpanSink, stringAttribute } from "../__test/spanSink";
+import { configureMetrics, createRegistry, setMetricsRegistry } from "../observability/metrics";
+import { countingErrors } from "../observability/operationErrors";
 import { startSpan, withActiveSpan } from "../observability/tracing";
 import { proxyRemoteField } from "./proxy";
 
@@ -501,5 +503,49 @@ describe("Remote Schema Proxy — tracing", () => {
     const options = await withFetchMock(proxy);
 
     expect(options.headers["traceparent"]).toBeUndefined();
+  });
+});
+
+describe("Remote Schema Proxy — a failed call in /metrics", () => {
+  const originalFetch = globalThis.fetch;
+  let registry: ReturnType<typeof createRegistry>;
+
+  beforeEach(() => {
+    registry = createRegistry();
+    setMetricsRegistry(registry);
+    configureMetrics({ enabled: true });
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    setMetricsRegistry(null);
+    configureMetrics({ enabled: false });
+  });
+
+  it.each([
+    ["errors", async () => Response.json({ errors: [{ message: "no" }] })],
+    ["a 500", async () => new Response("nope", { status: 500 })],
+    [
+      "nothing at all",
+      async () => {
+        throw new TypeError("Unable to connect");
+      },
+    ],
+  ])("counts a remote that answers %s as remote", async (_case, answer) => {
+    globalThis.fetch = mock(answer) as unknown as typeof fetch;
+
+    await countingErrors<unknown>({ operation: "Q", role: "user" }, () =>
+      proxyRemoteField(
+        { name: "test_data", isArray: false, arguments: {} },
+        createMockRemoteSchema(),
+        "data",
+        {},
+        "query",
+      ),
+    ).catch(() => {});
+
+    expect(registry.render()).toContain(
+      'graphoria_operation_errors_total{class="remote",operation="Q",role="user"} 1',
+    );
   });
 });

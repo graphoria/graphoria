@@ -73,6 +73,11 @@ import {
   observeMetric,
   reserveOperationLabel,
 } from "../../observability/metrics";
+import {
+  countingErrors,
+  markOperationError,
+  recordProcedureFailure,
+} from "../../observability/operationErrors";
 import { startSpan, withActiveSpan } from "../../observability/tracing";
 
 /**
@@ -462,7 +467,9 @@ export const handleGraphQLRequestFactory = (
   });
 
   // The request's variables, coerced by graphql-js to the types the document
-  // declares, defaults applied.
+  // declares, defaults applied. A value that does not coerce is the caller's
+  // mistake, marked so: graphql-js gives its error a `cause`, which would count
+  // it as internal.
   const variableValuesOf = (
     operation: OperationAnalysis,
     variables: Record<string, unknown>,
@@ -472,7 +479,10 @@ export const handleGraphQLRequestFactory = (
       operation.variableDefinitions ?? [],
       variables,
     );
-    if (coerced.errors) throw coerced.errors[0];
+    if (coerced.errors) {
+      markOperationError(coerced.errors[0], "client");
+      throw coerced.errors[0];
+    }
     return coerced.variableValues;
   };
 
@@ -709,10 +719,7 @@ export const handleGraphQLRequestFactory = (
         },
       });
 
-      // The span is entered rather than passed: the statements this operation
-      // runs reach the executor through call chains that carry no span, and the
-      // async context is what joins them to this one.
-      return withActiveSpan(span, async () => {
+      const run = async () => {
         try {
           log.debug(
             {
@@ -1016,6 +1023,9 @@ export const handleGraphQLRequestFactory = (
             if (errors.length > 0) {
               outcome = "error";
               span?.setStatus("error", errors[0]!.message);
+              // An entry with an `innerPath` comes from an operation that counted it.
+              const { code, innerPath } = errors[0]!.extensions;
+              if (!innerPath) recordProcedureFailure(code, { operation: operationName, role });
             }
 
             log.debug(
@@ -1038,7 +1048,12 @@ export const handleGraphQLRequestFactory = (
           recordOperation(outcome);
           span?.end();
         }
-      });
+      };
+
+      // The span is entered rather than passed: the statements this operation
+      // runs reach the executor through call chains that carry no span, and the
+      // async context is what joins them to this one.
+      return withActiveSpan(span, () => countingErrors({ operation: operationName, role }, run));
     },
   };
 

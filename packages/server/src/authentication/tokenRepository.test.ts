@@ -473,3 +473,26 @@ describe("createConfiguredTokenRepository", () => {
     expect(() => createConfiguredTokenRepository(true, "tokens", caches).close()).not.toThrow();
   });
 });
+
+describe("a store that fails a write", () => {
+  type Repo = ReturnType<typeof createTokenRepositoryWithClient>;
+
+  it.each<[string, (repo: Repo) => Promise<unknown>]>([
+    ["saveJti", (repo) => repo.saveJti("a", "5m")],
+    ["revoke", (repo) => repo.revoke("a", "5m")],
+    ["revokeUserRefreshTokens", (repo) => repo.revokeUserRefreshTokens("ada", "5m")],
+  ])("is the cause of what %s throws", async (_name, write) => {
+    const down = new Error("redis down");
+    const client = createFakeClient();
+    client.hset = async () => {
+      throw down;
+    };
+
+    const thrown = await write(createTokenRepositoryWithClient(client)).then(
+      () => null,
+      (error: Error) => error,
+    );
+
+    expect(thrown?.cause).toBe(down);
+  });
+});

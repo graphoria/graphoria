@@ -64,7 +64,7 @@ export const createJWTService = (
       return await jwt.sign(signingSecret);
     } catch (error) {
       log.error({ err: error }, "token creation failed");
-      throw new Error("Token creation failed");
+      throw new Error("Token creation failed", { cause: error });
     }
   };
 
