@@ -1,10 +1,15 @@
-import { afterEach, beforeAll, beforeEach, describe, expect, it, mock } from "bun:test";
+import { Database as SQLiteDatabase } from "bun:sqlite";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, mock } from "bun:test";
 import { buildSchema } from "graphql";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import type { ServerWebSocket, WebSocketHandler } from "bun";
 import type { AnalyzedConfiguration } from "../../configuration";
 import type { AuditEvent } from "../../logging/audit";
 
+import { installSpanSink } from "../../__test/spanSink";
 import { EntitySource } from "../../types/resolver";
 
 // `singletons/env` parses process.env at module load. Set required vars before
@@ -293,6 +298,196 @@ describe("websocketHandlerFactory connection_init", () => {
     expect(await connect(HEADER, headers)).toEqual([{ type: "connection_ack" }]);
     expect(records).toEqual([]);
   });
+});
+
+// A subscription id is the client's choice, unique only on its own socket: two
+// sockets numbering theirs 1, 2, 3 collide, by accident or on purpose.
+describe("websocketHandlerFactory table subscriptions on two sockets", () => {
+  let dir: string;
+  let handlers: Awaited<ReturnType<typeof import("../../index").createHandlers>>;
+  let db: SQLiteDatabase;
+  let header: string;
+
+  beforeAll(async () => {
+    setAuditLog({ emit: () => {} });
+    dir = await mkdtemp(join(tmpdir(), "graphoria-subscription-ids-"));
+    db = new SQLiteDatabase(join(dir, "app.db"), { create: true });
+    db.run("CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT NOT NULL)");
+
+    const { createHandlers } = await import("../../index");
+    const { env } = await import("../../singletons/env");
+    header = env.admin.header;
+    handlers = await createHandlers({
+      dbConnectRetryMs: 0,
+      queryTimeoutMs: 0,
+      authStore: "memory",
+      rateLimit: { ...env.rateLimit, store: "memory" },
+      configuration: {
+        name: "subscription-ids-test",
+        version: "1.0.0",
+        databases: [
+          {
+            name: "default",
+            enabled: true,
+            type: "sqlite",
+            connection: { filename: join(dir, "app.db") },
+          },
+        ],
+      },
+    });
+  });
+
+  afterAll(async () => {
+    // No Bun.serve here, so nothing to drain.
+    await handlers?.shutdown({ stop: async () => {}, pendingRequests: 0 });
+    db?.close();
+    await rm(dir, { recursive: true, force: true });
+    setAuditLog(null);
+  });
+
+  const connect = async () => {
+    const handler = handlers.serverHandlers.websocket;
+    const client = fakeSocket();
+    handler.open!(client.ws);
+    await handler.message!(
+      client.ws,
+      JSON.stringify({ type: "connection_init", payload: { headers: { [header]: adminSecret } } }),
+    );
+    const send = (message: object) => handler.message!(client.ws, JSON.stringify(message));
+    return { ...client, send, close: () => handler.close!(client.ws, 1000, "") };
+  };
+
+  // Each socket asks its own question, so each one gets a poller of its own.
+  const twoSubscribers = async () => {
+    const a = await connect();
+    const b = await connect();
+    await a.send({
+      id: "1",
+      type: "subscribe",
+      payload: { query: "subscription { main_items { id } }" },
+    });
+    await b.send({
+      id: "1",
+      type: "subscribe",
+      payload: { query: "subscription { main_items { id name } }" },
+    });
+    return { a, b };
+  };
+
+  const receives = async (
+    socket: ReturnType<typeof fakeSocket>["socket"],
+    name: string,
+    id = "1",
+  ) => {
+    const has = () =>
+      sent(socket).some(
+        (message) =>
+          message.type === "next" &&
+          message.id === id &&
+          message.payload.data.main_items.some((item: { name: string }) => item.name === name),
+      );
+    // The poller ticks every second.
+    for (const deadline = Date.now() + 3_000; !has() && Date.now() < deadline;) {
+      await Bun.sleep(25);
+    }
+    return has();
+  };
+
+  it("keeps the other socket's poller running when one completes the id", async () => {
+    const { a, b } = await twoSubscribers();
+    try {
+      await a.send({ id: "1", type: "complete" });
+      db.run("INSERT INTO items (name) VALUES ('after complete')");
+
+      expect(await receives(b.socket, "after complete")).toBe(true);
+    } finally {
+      a.close();
+      b.close();
+    }
+  }, 10_000);
+
+  it("leaves the other socket's subscription alone when one closes", async () => {
+    const { a, b } = await twoSubscribers();
+    try {
+      a.close();
+      db.run("INSERT INTO items (name) VALUES ('after close')");
+
+      expect(await receives(b.socket, "after close")).toBe(true);
+    } finally {
+      b.close();
+    }
+  }, 10_000);
+
+  // The same question from the same caller joins the group that asked it first.
+  it.each(["completes", "closes"])(
+    "keeps a shared poller running when the socket that started it %s",
+    async (leaves) => {
+      const a = await connect();
+      const b = await connect();
+      const query = "subscription { main_items { name } }";
+      try {
+        await a.send({ id: "1", type: "subscribe", payload: { query } });
+        await b.send({ id: "2", type: "subscribe", payload: { query } });
+        if (leaves === "completes") await a.send({ id: "1", type: "complete" });
+        else a.close();
+        db.run("INSERT INTO items (name) VALUES (?)", [`shared, ${leaves}`]);
+
+        expect(await receives(b.socket, `shared, ${leaves}`, "2")).toBe(true);
+      } finally {
+        a.close();
+        b.close();
+      }
+    },
+    10_000,
+  );
+
+  it("stops a shared poller once its last socket leaves", async () => {
+    const a = await connect();
+    const b = await connect();
+    const query = "subscription { main_items { id name } }";
+    await a.send({ id: "1", type: "subscribe", payload: { query } });
+    await b.send({ id: "2", type: "subscribe", payload: { query } });
+    await a.send({ id: "1", type: "complete" });
+    b.close();
+    a.close();
+
+    const sink = installSpanSink();
+    try {
+      await Bun.sleep(2_000);
+      expect((await sink.spans()).filter((span) => span.name === "subscription.poll")).toEqual([]);
+    } finally {
+      sink.restore();
+    }
+  }, 10_000);
+
+  // Not awaited: the subscribe is still waiting on its first query when the
+  // client leaves, so the group it registered is gone before its poller exists.
+  it.each(["closes", "completes the id"])(
+    "starts no poller when the socket %s before the first query answers",
+    async (leaves) => {
+      const c = await connect();
+      const subscribing = c.send({
+        id: "1",
+        type: "subscribe",
+        payload: { query: "subscription { main_items { name id } }" },
+      });
+      if (leaves === "closes") c.close();
+      else await c.send({ id: "1", type: "complete" });
+      await subscribing;
+      c.close();
+
+      const sink = installSpanSink();
+      try {
+        await Bun.sleep(2_000);
+        expect((await sink.spans()).filter((span) => span.name === "subscription.poll")).toEqual(
+          [],
+        );
+      } finally {
+        sink.restore();
+      }
+    },
+    10_000,
+  );
 });
 
 describe("websocketHandlerFactory closeAll", () => {

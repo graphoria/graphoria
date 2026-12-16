@@ -38,12 +38,14 @@ const handleGraphQLSubscriptionFactory = (
   roles: AnalyzedConfiguration["roles"],
   subscriptionMapping: Map<ServerWebSocket<unknown>, SessionContext>,
   activeSubscriptions: Map<
-    string,
-    {
-      ws: ServerWebSocket<unknown>;
-      operationName: string;
-      cleanup?: () => void | Promise<void>;
-    }
+    ServerWebSocket<unknown>,
+    Map<
+      string,
+      {
+        operationName: string;
+        cleanup?: () => void | Promise<void>;
+      }
+    >
   >,
   adminSecretHeader: string,
 ) => {
@@ -230,8 +232,9 @@ const handleGraphQLSubscriptionFactory = (
             { operation: operationName || operation.name, subscriptionId: id },
             "subscribed",
           );
-          activeSubscriptions.set(id, {
-            ws,
+          let subscriptions = activeSubscriptions.get(ws);
+          if (!subscriptions) activeSubscriptions.set(ws, (subscriptions = new Map()));
+          subscriptions.set(id, {
             operationName: operationName || operation.name!,
             cleanup: result.cleanup,
           });
@@ -250,14 +253,14 @@ const handleGraphQLSubscriptionFactory = (
           return;
         }
 
-        const subscription = activeSubscriptions.get(id);
+        const subscription = activeSubscriptions.get(ws)?.get(id);
         if (subscription) {
           logger("subscriptions").debug({ subscriptionId: id }, "unsubscribed");
           // Call cleanup if available
           if (subscription.cleanup) {
             await subscription.cleanup();
           }
-          activeSubscriptions.delete(id);
+          activeSubscriptions.get(ws)?.delete(id);
         }
         queryEventEmitter.removeSubscription(ws, id);
       }
@@ -285,13 +288,16 @@ export const websocketHandlerFactory = (
 } => {
   const openSockets = new Set<ServerWebSocket<unknown>>();
   const subscriptionMapping: Map<ServerWebSocket<unknown>, SessionContext> = new Map();
+  // Keyed by socket, then id: a client picks its ids, unique on its own socket only.
   const activeSubscriptions: Map<
-    string,
-    {
-      ws: ServerWebSocket<unknown>;
-      operationName: string;
-      cleanup?: () => void | Promise<void>;
-    }
+    ServerWebSocket<unknown>,
+    Map<
+      string,
+      {
+        operationName: string;
+        cleanup?: () => void | Promise<void>;
+      }
+    >
   > = new Map();
 
   const handleGraphQLSubscription = handleGraphQLSubscriptionFactory(
@@ -312,12 +318,10 @@ export const websocketHandlerFactory = (
       openSockets.delete(ws);
       logger("subscriptions").debug("client disconnected");
       // Clean up all subscriptions for this WebSocket
-      for (const [subscriptionId, subscription] of activeSubscriptions.entries()) {
-        if (subscription.ws === ws) {
-          subscription.cleanup?.();
-          activeSubscriptions.delete(subscriptionId);
-        }
+      for (const subscription of activeSubscriptions.get(ws)?.values() ?? []) {
+        subscription.cleanup?.();
       }
+      activeSubscriptions.delete(ws);
       queryEventEmitter.removeConnection(ws);
       subscriptionMapping.delete(ws);
     },

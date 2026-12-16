@@ -127,12 +127,6 @@ export const createQueryEventEmitter = () => {
     }
   };
 
-  const setPoll = (queryName: string, poll: DatabasePoller) => {
-    if (connections.has(queryName)) {
-      connections.get(queryName)!.poll = poll;
-    }
-  };
-
   const setResponseKey = (queryName: string, key: string) => {
     if (connections.has(queryName)) {
       connections.get(queryName)!.responseKey = key;
@@ -207,7 +201,6 @@ export const createQueryEventEmitter = () => {
     hasConnection,
     getConnectionCount,
     setData,
-    setPoll,
     setResponseKey,
     setDataTransform,
     registerFieldMapping,
