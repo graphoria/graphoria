@@ -168,9 +168,10 @@ export const createDatabasePoller = async (
     start() {
       if (stopped) return;
 
+      // The next poll is scheduled only once this one settles: overlapping polls
+      // pile up on a slow database and race on `previousHash`.
       scheduledTimeout = setTimeout(() => {
-        poll();
-        poller.start();
+        void poll().finally(() => poller.start());
       }, pollIntervalMs);
 
       return scheduledTimeout;
