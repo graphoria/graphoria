@@ -139,6 +139,54 @@ describe("label handling", () => {
   });
 });
 
+describe("the operation label budget", () => {
+  const count = (registry: ReturnType<typeof createRegistry>, operation: string, role: string) =>
+    registry.inc("graphoria_graphql_operations_total", {
+      operation,
+      type: "query",
+      role,
+      outcome: "success",
+    });
+
+  const seriesOf = (registry: ReturnType<typeof createRegistry>) =>
+    registry
+      .render()
+      .split("\n")
+      .filter((line) => line.startsWith("graphoria_graphql_operations_total{"))
+      .map((line) => {
+        const operation = /operation="([^"]*)"/.exec(line)![1];
+        const role = /role="([^"]*)"/.exec(line)![1];
+        return `${role}:${operation}`;
+      });
+
+  it("is kept per role, so one role's names leave another's alone", () => {
+    const registry = createRegistry({ maxOperationLabels: 2 });
+    for (const name of ["a", "b", "c", "d"]) count(registry, name, "anonymous");
+    count(registry, "getOrders", "user");
+    expect(seriesOf(registry)).toEqual([
+      "anonymous:a",
+      "anonymous:b",
+      "anonymous:other",
+      "user:getOrders",
+    ]);
+  });
+
+  it("leaves a reserved operation out, before and after it is spent", () => {
+    const registry = createRegistry({ maxOperationLabels: 1 });
+    registry.reserveOperation("listBooks");
+    for (const name of ["listBooks", "a", "b", "listBooks"]) count(registry, name, "anonymous");
+    expect(seriesOf(registry)).toEqual(["anonymous:listBooks", "anonymous:a", "anonymous:other"]);
+  });
+
+  it("reserves no more names than a role may have", () => {
+    const registry = createRegistry({ maxOperationLabels: 1 });
+    registry.reserveOperation("first");
+    registry.reserveOperation("second");
+    for (const name of ["a", "first", "second"]) count(registry, name, "anonymous");
+    expect(seriesOf(registry)).toEqual(["anonymous:a", "anonymous:first", "anonymous:other"]);
+  });
+});
+
 describe("the process registry", () => {
   afterEach(() => {
     setMetricsRegistry(null);

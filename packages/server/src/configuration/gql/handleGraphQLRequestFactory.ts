@@ -67,7 +67,12 @@ import { filterResultBySelection } from "../../utils/selection";
 import { handleAuthMeQuery, handleAuthMutation } from "./gqlAuthOperations";
 import { findProcedureBlock } from "./procedureBlock";
 import { logger } from "../../logging";
-import { incMetric, isMetricsEnabled, observeMetric } from "../../observability/metrics";
+import {
+  incMetric,
+  isMetricsEnabled,
+  observeMetric,
+  reserveOperationLabel,
+} from "../../observability/metrics";
 import { startSpan, withActiveSpan } from "../../observability/tracing";
 
 /**
@@ -94,6 +99,7 @@ export const handleGraphQLRequestFactory = (
   entities: SchemaEntities,
   auth: Auth | null = null,
   operations?: () => OperationRoutes,
+  schemaRole = "anonymous",
 ) => {
   const keyOf = (field: SelectionAnalysis) => field.alias || field.name;
 
@@ -678,7 +684,8 @@ export const handleGraphQLRequestFactory = (
       // which are caller data.
       const operationName =
         operation.name ?? (operation.fields ?? []).map((field) => field.name).join(",");
-      const role = session?.role ?? "anonymous";
+      const role = session?.role ?? schemaRole;
+      if (options?.readsClaims) reserveOperationLabel(operationName);
       const recordOperation = (outcome: "success" | "error") => {
         if (!isMetricsEnabled()) return;
         const labels = {

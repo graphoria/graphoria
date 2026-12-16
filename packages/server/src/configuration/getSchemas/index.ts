@@ -42,7 +42,7 @@ export const getSchema = (
   // An operation field runs as its REST route does, which needs the REST
   // factory, which needs the GraphQL one: the route is read per request.
   let rest: HandleRESTRequest | undefined;
-  const gql = handleGraphQLRequestFactory(entities, auth, () => rest!);
+  const gql = handleGraphQLRequestFactory(entities, auth, () => rest!, role || undefined);
   rest = handleRESTRequestFactory(entities, gql, auth, gqlSuperadminHandler, role);
 
   return {

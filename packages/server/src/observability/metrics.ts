@@ -65,11 +65,13 @@ export type Labels = Record<string, string>;
 export type Registry = {
   inc(metric: MetricName, labels: Labels, value?: number): void;
   observe(metric: MetricName, labels: Labels, seconds: number): void;
+  /** Gives a configured name its own series, outside every role's budget. */
+  reserveOperation(operation: string): void;
   render(): string;
 };
 
 export type RegistryOptions = {
-  /** Distinct values the caller-supplied `operation` label may take, per metric. */
+  /** Distinct values the caller-supplied `operation` label may take, per metric and role. */
   maxOperationLabels?: number;
 };
 
@@ -97,13 +99,16 @@ export const createRegistry = ({
 }: RegistryOptions = {}): Registry => {
   const counters = new Map<MetricName, Map<string, number>>();
   const histograms = new Map<MetricName, Map<string, HistogramSeries>>();
-  const knownOperations = new Map<MetricName, Set<string>>();
+  const knownOperations = new Map<string, Set<string>>();
+  const reservedOperations = new Set<string>();
 
-  const boundOperation = (metric: MetricName, operation: string) => {
-    let known = knownOperations.get(metric);
+  const boundOperation = (metric: MetricName, role: string, operation: string) => {
+    if (reservedOperations.has(operation)) return operation;
+    const budget = `${metric}${SEPARATOR}${role}`;
+    let known = knownOperations.get(budget);
     if (!known) {
       known = new Set();
-      knownOperations.set(metric, known);
+      knownOperations.set(budget, known);
     }
     if (known.has(operation)) return operation;
     if (known.size >= maxOperationLabels) return OVERFLOW_LABEL;
@@ -115,7 +120,7 @@ export const createRegistry = ({
     METRICS[metric].labelNames
       .map((name) => {
         const value = labels[name] ?? "";
-        return name === "operation" ? boundOperation(metric, value) : value;
+        return name === "operation" ? boundOperation(metric, labels.role ?? "", value) : value;
       })
       .join(SEPARATOR);
 
@@ -162,6 +167,10 @@ export const createRegistry = ({
       for (let index = 0; index < BUCKETS.length; index++) {
         if (seconds <= BUCKETS[index]!) entry.counts[index]! += 1;
       }
+    },
+
+    reserveOperation: (operation) => {
+      if (reservedOperations.size < maxOperationLabels) reservedOperations.add(operation);
     },
 
     render: () => {
@@ -238,6 +247,11 @@ export const incMetric = (metric: MetricName, labels: Labels, value = 1): void =
 export const observeMetric = (metric: MetricName, labels: Labels, seconds: number): void => {
   if (!enabled) return;
   registry().observe(metric, labels, seconds);
+};
+
+export const reserveOperationLabel = (operation: string): void => {
+  if (!enabled) return;
+  registry().reserveOperation(operation);
 };
 
 export const renderMetrics = (): string => registry().render();

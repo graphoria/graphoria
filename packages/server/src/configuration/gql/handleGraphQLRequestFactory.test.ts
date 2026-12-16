@@ -2994,6 +2994,31 @@ describe("handleGraphQLRequestFactory — metrics", () => {
     expect(registry.render()).toContain('role="anonymous"');
   });
 
+  it("counts an operation with no session under the role its schema belongs to", async () => {
+    const factory = factoryFn(buildEntities(), null, undefined, "superadmin");
+
+    await factory.operatorQuery(analysis("Nightly"), {}, undefined, undefined);
+
+    expect(registry.render()).toContain('operation="Nightly",outcome="success",role="superadmin"');
+  });
+
+  it("keeps an operator document's name after callers used up the names", async () => {
+    registry = createRegistry({ maxOperationLabels: 1 });
+    setMetricsRegistry(registry);
+    const factory = factoryFn(buildEntities());
+
+    await factory.handler(analysis("Junk"), {}, fakeReq, undefined);
+    await factory.operatorQuery(analysis("Configured"), {}, undefined, undefined);
+    await factory.handler(analysis("More"), {}, fakeReq, undefined);
+
+    const operations = registry
+      .render()
+      .split("\n")
+      .filter((line) => line.startsWith("graphoria_graphql_operations_total{"))
+      .map((line) => /operation="([^"]*)"/.exec(line)![1]);
+    expect(operations).toEqual(["Junk", "Configured", "other"]);
+  });
+
   it("times every handled operation", async () => {
     const factory = factoryFn(buildEntities());
 

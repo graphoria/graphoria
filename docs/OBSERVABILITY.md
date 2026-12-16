@@ -258,7 +258,8 @@ and counting it against a caller ceiling would drop samples.
 Histogram buckets are in seconds: `.005 .01 .025 .05 .1 .25 .5 1 2.5 5 10`, plus `+Inf`, `_sum` and
 `_count`.
 
-`role` is `anonymous` for an unauthenticated caller. `operation` is the operation's name, or its root
+`role` is the caller's, or, for a document that runs without a session (a cron `query`, `gqlQuery`),
+the role it runs as, `superadmin` by default. `anonymous` is an unauthenticated caller only. `operation` is the operation's name, or its root
 field names joined by a comma when the document is anonymous — never the document itself, which
 would carry inline literals, and never variable values. It is the same rule the slow query log
 follows.
@@ -267,13 +268,21 @@ follows.
 HTTP status: a mutation whose stored procedure failed answers `200` and counts as `error`. A cron
 tick counts as `error` likewise: it threw, or its `query` answered with `errors`.
 
+### Upgrading from 0.8
+
+Documents that run without a session move from `role="anonymous"` to `role="superadmin"`, or
+whichever role they run as. They are a cron job's `query`, and the `gqlQuery` of a cron job, a handler
+or an `init` hook, which run on the superadmin schema. They move in both operation series and in the
+operation span's `graphoria.role`, so a query or an alert that selects them by role has to change.
+
 ### Cardinality
 
 `operation` is the one label a caller controls, and it is capped. The first
 `METRICS_MAX_OPERATION_LABELS` (default `200`) distinct names each get their own series, and every
 name after that is recorded as `operation="other"` — a client sending a fresh operation name per
-request cannot grow the exposition without bound. The cap is per metric and counts for the lifetime
-of the process. Names already known keep their own series after the cap is reached.
+request cannot grow the exposition without bound. The cap holds per metric **and role** and counts
+for the lifetime of the process. Names already known keep their own series after the cap is reached,
+and a name from the configuration always has its own series, up to as many names as the cap.
 
 Raise it if you have more than 200 distinct named operations and want each one separately; watch the
 exposition's size when you do.
