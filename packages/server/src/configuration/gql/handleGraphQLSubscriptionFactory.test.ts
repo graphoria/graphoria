@@ -9,6 +9,7 @@ import type { ServerWebSocket, WebSocketHandler } from "bun";
 import type { AnalyzedConfiguration } from "../../configuration";
 import type { AuditEvent } from "../../logging/audit";
 
+import { installSpanSink } from "../../__test/spanSink";
 import { EntitySource } from "../../types/resolver";
 
 // `singletons/env` parses process.env at module load. Set required vars before
@@ -301,7 +302,7 @@ describe("websocketHandlerFactory connection_init", () => {
 
 // A subscription id is the client's choice, unique only on its own socket: two
 // sockets numbering theirs 1, 2, 3 collide, by accident or on purpose.
-describe("websocketHandlerFactory with two sockets using one subscription id", () => {
+describe("websocketHandlerFactory table subscriptions on two sockets", () => {
   let dir: string;
   let handlers: Awaited<ReturnType<typeof import("../../index").createHandlers>>;
   let db: SQLiteDatabase;
@@ -373,12 +374,16 @@ describe("websocketHandlerFactory with two sockets using one subscription id", (
     return { a, b };
   };
 
-  const receives = async (socket: ReturnType<typeof fakeSocket>["socket"], name: string) => {
+  const receives = async (
+    socket: ReturnType<typeof fakeSocket>["socket"],
+    name: string,
+    id = "1",
+  ) => {
     const has = () =>
       sent(socket).some(
         (message) =>
           message.type === "next" &&
-          message.id === "1" &&
+          message.id === id &&
           message.payload.data.main_items.some((item: { name: string }) => item.name === name),
       );
     // The poller ticks every second.
@@ -410,6 +415,48 @@ describe("websocketHandlerFactory with two sockets using one subscription id", (
       expect(await receives(b.socket, "after close")).toBe(true);
     } finally {
       b.close();
+    }
+  }, 10_000);
+
+  // The same question from the same caller joins the group that asked it first.
+  it.each(["completes", "closes"])(
+    "keeps a shared poller running when the socket that started it %s",
+    async (leaves) => {
+      const a = await connect();
+      const b = await connect();
+      const query = "subscription { main_items { name } }";
+      try {
+        await a.send({ id: "1", type: "subscribe", payload: { query } });
+        await b.send({ id: "2", type: "subscribe", payload: { query } });
+        if (leaves === "completes") await a.send({ id: "1", type: "complete" });
+        else a.close();
+        db.run("INSERT INTO items (name) VALUES (?)", [`shared, ${leaves}`]);
+
+        expect(await receives(b.socket, `shared, ${leaves}`, "2")).toBe(true);
+      } finally {
+        a.close();
+        b.close();
+      }
+    },
+    10_000,
+  );
+
+  it("stops a shared poller once its last socket leaves", async () => {
+    const a = await connect();
+    const b = await connect();
+    const query = "subscription { main_items { id name } }";
+    await a.send({ id: "1", type: "subscribe", payload: { query } });
+    await b.send({ id: "2", type: "subscribe", payload: { query } });
+    await a.send({ id: "1", type: "complete" });
+    b.close();
+    a.close();
+
+    const sink = installSpanSink();
+    try {
+      await Bun.sleep(2_000);
+      expect((await sink.spans()).filter((span) => span.name === "subscription.poll")).toEqual([]);
+    } finally {
+      sink.restore();
     }
   }, 10_000);
 });

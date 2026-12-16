@@ -72,8 +72,9 @@ export const createDatabaseSubscriptionStrategy = (): SubscriptionStrategy => ({
     // Start polling
     poller.start();
 
-    return {
-      cleanup: () => poller.stop(),
-    };
+    // No cleanup: the poller is the group's, and the event emitter stops it when
+    // the group's last client leaves. Stopping it here, when the client that
+    // started it leaves, would stop it for every client still in the group.
+    return {};
   },
 });
