@@ -187,3 +187,80 @@ describe("createDatabasePoller — tracing", () => {
     expect(await sink.spans()).toHaveLength(0);
   });
 });
+
+describe("createDatabasePoller — scheduling", () => {
+  const original = { ...databaseAdapters.pg };
+  let hashQuery: () => Promise<void>;
+
+  beforeEach(() => {
+    hashQuery = async () => undefined;
+    databaseAdapters.pg.query = ((
+      _entities: unknown,
+      _operation: unknown,
+      _variables: unknown,
+      forHash: boolean,
+    ) => (forHash ? "SELECT hash" : "SELECT data")) as never;
+    databaseAdapters.pg.execute = (async () => {
+      await hashQuery();
+      return [{ ResultHash: "unchanged" }];
+    }) as never;
+    databaseAdapters.pg.executeJson = (async () => ({ orders: [] })) as never;
+  });
+
+  afterEach(() => {
+    Object.assign(databaseAdapters.pg, original);
+  });
+
+  const poller = () =>
+    createDatabasePoller({
+      analysis,
+      variables: {},
+      schemaEntity,
+      subscriptionKey: "sub-slow",
+      eventEmitter,
+      pollIntervalMs: 5,
+    });
+
+  it("starts no poll while the previous one is still running", async () => {
+    const created = await poller();
+    let polls = 0;
+    let running = 0;
+    let mostRunning = 0;
+    hashQuery = async () => {
+      polls++;
+      running++;
+      mostRunning = Math.max(mostRunning, running);
+      await Bun.sleep(20);
+      running--;
+    };
+
+    created.start();
+    await Bun.sleep(100);
+    created.stop();
+    await Bun.sleep(30);
+
+    expect(polls).toBeGreaterThan(1);
+    expect(mostRunning).toBe(1);
+  });
+
+  it("runs nothing more once stopped while a slow poll is running", async () => {
+    const created = await poller();
+    let polls = 0;
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    hashQuery = async () => {
+      polls++;
+      entered.resolve();
+      await release.promise;
+    };
+
+    created.start();
+    await entered.promise;
+    await Bun.sleep(30);
+    created.stop();
+    release.resolve();
+    await Bun.sleep(30);
+
+    expect(polls).toBe(1);
+  });
+});
