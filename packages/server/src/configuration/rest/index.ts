@@ -47,6 +47,7 @@ export const buildApiRoutes = (
         enforceDepthLimit: false,
         enforceCostLimit: false,
         operator: true,
+        countRejection: false,
       });
 
       if (validationErrors.hasErrors) {
@@ -57,6 +58,7 @@ export const buildApiRoutes = (
               enforceDepthLimit: false,
               enforceCostLimit: false,
               operator: true,
+              countRejection: false,
             })
           : validationErrors;
 

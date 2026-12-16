@@ -58,7 +58,7 @@ import { logger, configureLogging } from "./logging";
 import { actorFromSession, audit } from "./logging/audit";
 import { IDLE_TIMEOUT_S, pauseIdleTimeout } from "./idleTimeout";
 import { createHealthRoutes } from "./observability/health";
-import { configureMetrics, renderMetrics } from "./observability/metrics";
+import { configureMetrics, incMetric, renderMetrics } from "./observability/metrics";
 import { configureTracing, flushSpans } from "./observability/tracing";
 import { withHttpMetrics } from "./observability/httpMetrics";
 import { withHttpTracing } from "./observability/httpTracing";
@@ -120,6 +120,17 @@ const renderPlayground = async (filepath: string, replacements: Record<string, s
     (acc, [key, value]) => acc.replaceAll(`"{{${key}}}"`, JSON.stringify(value)),
     content,
   );
+};
+
+// A body that is not a JSON object is refused as a document that does not parse.
+const readGraphQLBody = async (req: BunRequest) => {
+  try {
+    const { query, variables, operationName } = await req.json();
+    return { query, variables, operationName };
+  } catch (error) {
+    incMetric("graphoria_graphql_rejections_total", { reason: "syntax" });
+    throw error;
+  }
 };
 
 const html = (html: string) =>
@@ -680,7 +691,7 @@ const createGraphQLServer = async (env: Env) => {
               const { gql, session, limit } = await getRoleHandlers(req, server);
               if (limit && !limit.allowed) return new S429(limit.retryAfterMs);
 
-              const { query, variables, operationName } = await req.json();
+              const { query, variables, operationName } = await readGraphQLBody(req);
 
               if (gql.isNoDataQuery(query)) return new S200(gql.noDataResult);
 

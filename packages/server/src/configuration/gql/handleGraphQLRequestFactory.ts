@@ -515,6 +515,15 @@ export const handleGraphQLRequestFactory = (
         ),
     );
 
+  const rejecting = <T>(reason: "syntax" | "validation", run: () => T): T => {
+    try {
+      return run();
+    } catch (error) {
+      incMetric("graphoria_graphql_rejections_total", { reason });
+      throw error;
+    }
+  };
+
   const gql = {
     // Check if the query is a _no_data query (AST-based, not substring)
     isNoDataQuery: (query: string) => {
@@ -543,6 +552,8 @@ export const handleGraphQLRequestFactory = (
         enforceCostLimit?: boolean;
         operator?: boolean;
         variables?: Record<string, unknown>;
+        /** `false` for a document the boot checks: no caller sent it. */
+        countRejection?: boolean;
       },
     ) => {
       const enforceDepthLimit = options?.enforceDepthLimit ?? true;
@@ -557,7 +568,7 @@ export const handleGraphQLRequestFactory = (
       let costRejected = false;
       const entry = getCacheEntry(query);
       // Unparseable queries aren't cached; let parse surface the syntax error
-      const document = entry?.document ?? parse(query);
+      const document = entry?.document ?? rejecting("syntax", () => parse(query));
 
       let validationErrors = slot ? entry?.[slot] : undefined;
       if (!validationErrors) {
@@ -589,7 +600,7 @@ export const handleGraphQLRequestFactory = (
         }
       }
 
-      if (validationErrors.length > 0) {
+      if (validationErrors.length > 0 && options?.countRejection !== false) {
         incMetric("graphoria_graphql_rejections_total", {
           reason: costRejected
             ? "cost"
@@ -643,7 +654,9 @@ export const handleGraphQLRequestFactory = (
         queryAnalysis = entry.analysis;
         analyzeSpan?.setAttribute("graphoria.analysis.cached", true);
       } else {
-        queryAnalysis = isString(query) ? analyzeQuery(query, entities) : query;
+        queryAnalysis = isString(query)
+          ? rejecting("validation", () => analyzeQuery(query, entities))
+          : query;
         if (entry) entry.analysis = queryAnalysis;
         analyzeSpan?.setAttribute("graphoria.analysis.cached", false);
       }
@@ -653,7 +666,9 @@ export const handleGraphQLRequestFactory = (
         return { data: {} };
       }
 
-      const operation = selectOperation(queryAnalysis.operations, options?.operationName);
+      const operation = rejecting("validation", () =>
+        selectOperation(queryAnalysis.operations, options?.operationName),
+      );
       // What follows reads the document's first operation.
       if (operation !== queryAnalysis.operations[0]) {
         queryAnalysis = { ...queryAnalysis, operations: [operation] };
