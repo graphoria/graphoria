@@ -217,7 +217,7 @@ A Prometheus exposition of what the server is doing, at `/metrics`. It ships **o
 `404`, not `401`.
 
 A scrape has to carry a credential in the admin-secret header (`x-admin-secret` by default), because
-the series name your operations, your roles and your databases. `METRICS_SECRET` is the scoped
+the series name your operations and your roles. `METRICS_SECRET` is the scoped
 credential for it and opens nothing else; `ADMIN_SECRET` works too, as the superset, and writes a
 `warn` line each time it is used where the scoped one would have done — once per scrape, so hand
 Prometheus `METRICS_SECRET`.
@@ -249,9 +249,9 @@ and counting it against a caller ceiling would drop samples.
 | `graphoria_graphql_operations_total`           | counter   | `operation`, `type`, `role`, `outcome`   | Operations handled. `outcome` is `success` or `error`, see below                                     |
 | `graphoria_graphql_operation_duration_seconds` | histogram | `operation`, `type`, `role`              | Time spent handling one, database time included                                                      |
 | `graphoria_handler_operations_total`           | counter   | `operation`, `type`, `role`, `outcome`   | Runs of an operation's `handler`. `outcome` is `success` or `error` (it threw)                       |
-| `graphoria_handler_operation_duration_seconds` | histogram | `operation`, `type`, `role`              | Time spent in the `handler`                                                                          |
+| `graphoria_handler_operation_duration_seconds` | histogram | `operation`, `type`, `role`              | Time spent in the `handler`; its hooks are not included                                              |
 | `graphoria_remote_requests_total`              | counter   | `kind`, `name`, `outcome`                | Calls to a remote schema (`graphql`) or remote REST API (`rest`). `error`: threw or HTTP 500 or more |
-| `graphoria_remote_request_duration_seconds`    | histogram | `kind`, `name`                           | Time spent in one of those calls                                                                     |
+| `graphoria_remote_request_duration_seconds`    | histogram | `kind`, `name`                           | Time until the answer arrived: a REST API's headers, a remote schema's whole body                    |
 | `graphoria_operation_errors_total`             | counter   | `class`, `operation`, `role`             | Operations that failed, by `class`, see below                                                        |
 | `graphoria_graphql_rejections_total`           | counter   | `reason`                                 | Operations refused before execution: `syntax`, `validation`, `depth` or `cost`                       |
 | `graphoria_rate_limit_rejections_total`        | counter   | `role`                                   | Requests the rate limiter refused, by the role its ceiling came from                                 |
@@ -273,11 +273,14 @@ or
 Histogram buckets are in seconds: `.005 .01 .025 .05 .1 .25 .5 1 2.5 5 10`, plus `+Inf`, `_sum` and
 `_count`.
 
-`role` is the caller's, or, for a document that runs without a session (a cron `query`, `gqlQuery`),
-the role it runs as, `superadmin` by default. `anonymous` is an unauthenticated caller only. `operation` is the operation's name, or its root
-field names joined by a comma when the document is anonymous — never the document itself, which
-would carry inline literals, and never variable values. It is the same rule the slow query log
-follows.
+`role` is the caller's. For a document that runs without a session (a cron `query`, a `gqlQuery`) it
+is the role the document runs as, `superadmin` by default. `anonymous` is an unauthenticated caller
+only.
+
+`operation` is the operation's name, or its root field names joined by a comma when the document is
+anonymous. For a handler or a hook it is the operation's key in the configuration, for a remote REST
+API its configured `name`, and for the agent `ask`. It is never the document itself, which would
+carry inline literals, and never variable values. It is the same rule the slow query log follows.
 
 `outcome` is `error` for an operation that threw or whose response carries `errors`, whatever the
 HTTP status: a mutation whose stored procedure failed answers `200` and counts as `error`. A cron
@@ -357,6 +360,33 @@ handler and are not counted or timed. The websocket upgrade itself answers no re
 in `graphoria_http_requests_total` either. The broker messages a queue subscription streams are
 counted as deliveries, not per client, by `graphoria_queue_messages_consumed_total`.
 
+Two other gaps in `graphoria_graphql_rejections_total`: the console's `/api/graphql` and the
+`graphql_execute` tool of the agent and of MCP parse a document before they validate it, so a
+document that does not parse counts no `syntax`. With the MCP depth limit set, the tool's own
+validation, depth and cost refusals are not counted either.
+
+### Alerting
+
+Page on a failure that is the operator's, held for a few minutes, so a blip does not wake anyone:
+
+```promql
+sum(rate(graphoria_operation_errors_total{class=~"database|timeout|internal"}[5m])) > 0
+```
+
+A caller's ordinary mistakes never count there: they are `client`. Alert on a sustained rate of
+`remote`, not on single errors, since another service's bad minute is not yours. Watch `handler`
+apart, because throwing is also how a handler refuses a caller.
+
+Two more are worth a rule each, because each means something upstream of an operation is broken:
+
+```promql
+increase(graphoria_auth_token_rejections_total{reason=~"reused|store_unavailable"}[10m]) > 0
+increase(graphoria_rate_limit_fail_open_total[10m]) > 0
+```
+
+The first failure of an operation has no rate, because its series cannot exist before it: one that
+repeats does.
+
 ## Tracing
 
 One trace per request, from the HTTP handler down to the statements the database ran, exported over
@@ -430,8 +460,8 @@ the whole error of a failed statement, cron tick or subscription poll.
 
 An inbound `traceparent` is honored: a well-formed one continues that trace and the server's span
 becomes a child of the caller's. A malformed one is ignored and a fresh trace starts — it never
-throws into the request path. `tracestate` is passed along unmodified but is neither parsed nor
-extended.
+throws into the request path. `tracestate` is neither parsed nor extended, and it reaches a remote
+service only when its `forwardHeaders` lists it.
 
 Outbound, a remote schema call and a remote REST proxy each carry a `traceparent` for the client
 span they opened, so a remote service's spans join the same trace.

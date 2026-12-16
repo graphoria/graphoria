@@ -633,7 +633,7 @@ const createGraphQLServer = async (env: Env) => {
     );
 
     // Prometheus exposition, opt-in via METRICS_ENABLED. Gated: the series name
-    // operations, roles and databases.
+    // operations and roles.
     if (env.metrics.enabled) {
       Object.assign(
         routes,

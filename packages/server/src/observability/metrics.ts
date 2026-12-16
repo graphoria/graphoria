@@ -23,7 +23,7 @@ export const METRICS = {
   },
   graphoria_http_requests_total: {
     type: "counter",
-    help: "HTTP requests answered by the GraphQL and REST routes, by status.",
+    help: "HTTP requests answered by the GraphQL, REST and tRPC routes, by status.",
     labelNames: ["method", "route", "status"],
   },
   graphoria_http_request_duration_seconds: {
