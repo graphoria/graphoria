@@ -61,6 +61,26 @@ export const METRICS = {
     help: "GraphQL operations rejected before execution.",
     labelNames: ["reason"],
   },
+  graphoria_handler_operations_total: {
+    type: "counter",
+    help: "Operations run by a handler, by outcome.",
+    labelNames: ["operation", "outcome", "role", "type"],
+  },
+  graphoria_handler_operation_duration_seconds: {
+    type: "histogram",
+    help: "Time spent in an operation's handler, in seconds.",
+    labelNames: ["operation", "role", "type"],
+  },
+  graphoria_remote_requests_total: {
+    type: "counter",
+    help: "Calls to a remote schema or remote REST API, by outcome.",
+    labelNames: ["kind", "name", "outcome"],
+  },
+  graphoria_remote_request_duration_seconds: {
+    type: "histogram",
+    help: "Time spent calling a remote schema or remote REST API, in seconds.",
+    labelNames: ["kind", "name"],
+  },
 } as const satisfies Record<string, MetricDefinition>;
 
 export type MetricName = keyof typeof METRICS;
@@ -260,3 +280,12 @@ export const reserveOperationLabel = (operation: string): void => {
 };
 
 export const renderMetrics = (): string => registry().render();
+
+export const recordRemoteCall = (
+  labels: { kind: "graphql" | "rest"; name: string },
+  seconds: number,
+  outcome: "success" | "error",
+): void => {
+  incMetric("graphoria_remote_requests_total", { ...labels, outcome });
+  observeMetric("graphoria_remote_request_duration_seconds", labels, seconds);
+};

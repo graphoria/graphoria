@@ -4,7 +4,7 @@ import type { ProcedureErrorCode } from "../databases/core/procedureErrors";
 import type { DatabaseType } from "../types/configuration";
 
 import { classifyProcedureError, ProcedureCallError } from "../databases/core/procedureErrors";
-import { incMetric, isMetricsEnabled } from "./metrics";
+import { incMetric, isMetricsEnabled, observeMetric } from "./metrics";
 
 export type OperationErrorClass =
   | "client"
@@ -129,6 +129,37 @@ export const countingHandlerErrors = <TArgs extends unknown[], TResult>(
 ) =>
   function (this: unknown, ...args: TArgs): Promise<TResult> {
     return countingErrors(labels, () => run.apply(this, args), "handler");
+  };
+
+/**
+ * `countingHandlerErrors`'s contract, plus one run counted by outcome and timed.
+ * The clock is read only while metrics are on.
+ */
+export const timingHandler = <F extends (...args: never[]) => unknown>(
+  run: F,
+  labels: { operation: string; role: string; type: "query" | "mutation" },
+) =>
+  async function (
+    this: ThisParameterType<F>,
+    ...args: Parameters<F>
+  ): Promise<Awaited<ReturnType<F>>> {
+    const started = isMetricsEnabled() ? Bun.nanoseconds() : 0;
+    let outcome: "success" | "error" = "success";
+    try {
+      return (await run.apply(this, args)) as Awaited<ReturnType<F>>;
+    } catch (error) {
+      outcome = "error";
+      throw error;
+    } finally {
+      if (isMetricsEnabled()) {
+        incMetric("graphoria_handler_operations_total", { ...labels, outcome });
+        observeMetric(
+          "graphoria_handler_operation_duration_seconds",
+          labels,
+          (Bun.nanoseconds() - started) / 1e9,
+        );
+      }
+    }
   };
 
 /** For a failed stored procedure, which an operation answers with instead of throwing. */

@@ -28,6 +28,30 @@ const PANELS: Panel[] = [
     unit: "s",
   },
   {
+    title: "Handler operations/s",
+    expr: "sum by (operation, outcome) (rate(graphoria_handler_operations_total[$__rate_interval]))",
+    legend: "{{operation}} {{outcome}}",
+    unit: "ops",
+  },
+  {
+    title: "Handler p95",
+    expr: "histogram_quantile(0.95, sum by (le, operation) (rate(graphoria_handler_operation_duration_seconds_bucket[$__rate_interval])))",
+    legend: "{{operation}}",
+    unit: "s",
+  },
+  {
+    title: "Remote API calls/s",
+    expr: "sum by (name, outcome) (rate(graphoria_remote_requests_total[$__rate_interval]))",
+    legend: "{{name}} {{outcome}}",
+    unit: "ops",
+  },
+  {
+    title: "Remote API p95",
+    expr: "histogram_quantile(0.95, sum by (le, name) (rate(graphoria_remote_request_duration_seconds_bucket[$__rate_interval])))",
+    legend: "{{name}}",
+    unit: "s",
+  },
+  {
     title: "Failed operations/s",
     expr: "sum by (class) (rate(graphoria_operation_errors_total[$__rate_interval]))",
     legend: "{{class}}",

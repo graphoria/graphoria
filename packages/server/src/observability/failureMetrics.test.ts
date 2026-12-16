@@ -126,6 +126,11 @@ beforeAll(async () => {
           rest: { path: "/bad-handler" },
           trpc: {},
         }),
+        report: operation({
+          type: "query",
+          handler: () => ({ ok: true }),
+          rest: { path: "/report" },
+        }),
         keptError: operation({
           type: "query",
           handler: (): Record<string, unknown> => {
@@ -318,5 +323,76 @@ describe("a failed request in /metrics", () => {
 
     expect(response.status).toBe(status);
     expect(counters()).toEqual(before);
+  });
+});
+
+const RATES = /^graphoria_(handler_operation|remote_request)(s_total|_duration_seconds_count)/;
+
+const rates = () =>
+  new Map(
+    registry
+      .render()
+      .split("\n")
+      .filter((line) => RATES.test(line))
+      .map((line) => {
+        const at = line.lastIndexOf(" ");
+        return [line.slice(0, at), Number(line.slice(at + 1))] as const;
+      }),
+  );
+
+const handlerRun = (operation: string, outcome: string, type: string) =>
+  `graphoria_handler_operations_total{operation="${operation}",outcome="${outcome}",role="anonymous",type="${type}"}`;
+const handlerTime = (operation: string, type: string) =>
+  `graphoria_handler_operation_duration_seconds_count{operation="${operation}",role="anonymous",type="${type}"}`;
+const remoteRun = (outcome: string) =>
+  `graphoria_remote_requests_total{kind="rest",name="far",outcome="${outcome}"}`;
+const remoteTime = `graphoria_remote_request_duration_seconds_count{kind="rest",name="far"}`;
+
+describe("a handler operation or a remote API in /metrics", () => {
+  it.each<[string, Sent, number, string[]]>([
+    [
+      "a handler that answers",
+      ["GET", "/rest/report"],
+      200,
+      [handlerRun("report", "success", "query"), handlerTime("report", "query")],
+    ],
+    [
+      "a handler that throws over tRPC",
+      ["GET", "/trpc/badHandler"],
+      500,
+      [handlerRun("badHandler", "error", "query"), handlerTime("badHandler", "query")],
+    ],
+    [
+      "a handler behind a GraphQL field",
+      graphql({ query: "mutation F { badField }" }),
+      400,
+      [handlerRun("badField", "error", "mutation"), handlerTime("badField", "mutation")],
+    ],
+    [
+      "a remote REST API that answers 503",
+      ["GET", "/rest/far/down"],
+      503,
+      [remoteRun("error"), remoteTime],
+    ],
+    [
+      "a remote REST API that answers 404",
+      ["GET", "/rest/far/missing"],
+      404,
+      [remoteRun("success"), remoteTime],
+    ],
+    [
+      "a remote REST API that does not answer",
+      ["GET", "/rest/far/gone"],
+      502,
+      [remoteRun("error"), remoteTime],
+    ],
+  ])("moves the series of %s by one", async (_case, request, status, series) => {
+    const before = rates();
+
+    const response = await send(...request);
+
+    expect(response.status).toBe(status);
+    const moved = [...rates()].filter(([name, value]) => value !== (before.get(name) ?? 0));
+    expect(moved).toEqual(series.map((name) => [name, (before.get(name) ?? 0) + 1]));
   });
 });

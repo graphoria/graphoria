@@ -20,7 +20,11 @@ import {
   ProcedureCallError,
   UNSAFE_PROCEDURE_MESSAGE,
 } from "../../databases/core/procedureErrors";
-import { isMetricsEnabled, reserveOperationLabel } from "../../observability/metrics";
+import {
+  isMetricsEnabled,
+  recordRemoteCall,
+  reserveOperationLabel,
+} from "../../observability/metrics";
 import { countingErrors, recordRemoteFailure } from "../../observability/operationErrors";
 import { proxyRemoteRESTRequest } from "../../remoteREST/proxy";
 import { actorFromSession, audit } from "../../logging/audit";
@@ -253,11 +257,21 @@ export const handleRESTRequestFactory = (
             }
 
             const labels = { operation: remote.resolved.config.name, role };
-            const response = await countingErrors(labels, () =>
-              proxyRemoteRESTRequest(remote.route, remote.resolved, req, pathParams, queryString),
-            );
-            // A 4xx is between the caller and the API.
-            if (response.status >= 500) recordRemoteFailure(response, labels);
+            const started = Bun.nanoseconds();
+            let response: Response | undefined;
+            try {
+              response = await countingErrors(labels, () =>
+                proxyRemoteRESTRequest(remote.route, remote.resolved, req, pathParams, queryString),
+              );
+              // A 4xx is between the caller and the API.
+              if (response.status >= 500) recordRemoteFailure(response, labels);
+            } finally {
+              recordRemoteCall(
+                { kind: "rest", name: labels.operation },
+                (Bun.nanoseconds() - started) / 1e9,
+                response && response.status < 500 ? "success" : "error",
+              );
+            }
             return response;
           }
         }

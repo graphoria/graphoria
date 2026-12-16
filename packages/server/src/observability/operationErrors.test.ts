@@ -12,6 +12,7 @@ import {
   countingHandlerErrors,
   markDatabaseError,
   markOperationError,
+  timingHandler,
 } from "./operationErrors";
 
 const LABELS = { operation: "getBooks", role: "user" };
@@ -178,5 +179,33 @@ describe("countingHandlerErrors", () => {
     expect(await rejecting().catch((thrown: unknown) => thrown)).toBeInstanceOf(TypeError);
     expect(await rejectingText().catch((thrown: unknown) => thrown)).toBe("x");
     expect(recorded()).toEqual(["handler 3"]);
+  });
+});
+
+describe("timingHandler", () => {
+  const lines = (pattern: RegExp) =>
+    registry
+      .render()
+      .split("\n")
+      .filter((line) => pattern.test(line));
+  const scale = function (this: { factor: number }, value: number) {
+    return value * this.factor;
+  };
+
+  it("counts each run of a handler with its outcome, and times it", async () => {
+    const labels = { operation: "report", role: "analyst", type: "query" } as const;
+    const owner = { factor: 3, run: timingHandler(scale, labels) };
+    expect(await owner.run(2)).toBe(6);
+    await timingHandler(() => {
+      throw new Error("no");
+    }, labels)().catch(() => {});
+
+    expect(lines(/^graphoria_handler_operations_total/)).toEqual([
+      'graphoria_handler_operations_total{operation="report",outcome="success",role="analyst",type="query"} 1',
+      'graphoria_handler_operations_total{operation="report",outcome="error",role="analyst",type="query"} 1',
+    ]);
+    expect(lines(/^graphoria_handler_operation_duration_seconds_count/)).toEqual([
+      'graphoria_handler_operation_duration_seconds_count{operation="report",role="analyst",type="query"} 2',
+    ]);
   });
 });

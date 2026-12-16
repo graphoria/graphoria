@@ -548,4 +548,35 @@ describe("Remote Schema Proxy — a failed call in /metrics", () => {
       'graphoria_operation_errors_total{class="remote",operation="Q",role="user"} 1',
     );
   });
+
+  it.each<[string, () => Promise<Response>, string]>([
+    [
+      "rejects",
+      async () => {
+        throw new TypeError("Unable to connect");
+      },
+      "error",
+    ],
+    ["answers", async () => Response.json({ data: { data: { id: 1 } } }), "success"],
+  ])("counts and times a remote schema that %s", async (_case, answer, outcome) => {
+    globalThis.fetch = mock(answer) as unknown as typeof fetch;
+    const [base] = [createMockRemoteSchema()];
+    const remote = createMockRemoteSchema({ config: { ...base.config, name: "catalog" } });
+
+    await proxyRemoteField(
+      { name: "test_data", isArray: false, arguments: {} },
+      remote,
+      "data",
+      {},
+      "query",
+    ).catch(() => {});
+
+    const lines = registry.render().split("\n");
+    expect(lines).toContain(
+      `graphoria_remote_requests_total{kind="graphql",name="catalog",outcome="${outcome}"} 1`,
+    );
+    expect(lines).toContain(
+      'graphoria_remote_request_duration_seconds_count{kind="graphql",name="catalog"} 1',
+    );
+  });
 });

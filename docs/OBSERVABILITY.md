@@ -242,19 +242,31 @@ and counting it against a caller ceiling would drop samples.
 
 ### What is exported
 
-| Metric                                         | Type      | Labels                                   | Means                                                                            |
-| ---------------------------------------------- | --------- | ---------------------------------------- | -------------------------------------------------------------------------------- |
-| `graphoria_http_requests_total`                | counter   | `route`, `method`, `status`              | Requests answered by the API routes. `route` is one of `graphql`, `rest`, `trpc` |
-| `graphoria_http_request_duration_seconds`      | histogram | `route`, `method`                        | Time to answer one of those requests                                             |
-| `graphoria_graphql_operations_total`           | counter   | `operation`, `type`, `role`, `outcome`   | Operations handled. `outcome` is `success` or `error`, see below                 |
-| `graphoria_graphql_operation_duration_seconds` | histogram | `operation`, `type`, `role`              | Time spent handling one, database time included                                  |
-| `graphoria_operation_errors_total`             | counter   | `class`, `operation`, `role`             | Operations that failed, by `class`, see below                                    |
-| `graphoria_graphql_rejections_total`           | counter   | `reason`                                 | Operations refused before execution: `syntax`, `validation`, `depth` or `cost`   |
-| `graphoria_rate_limit_rejections_total`        | counter   | `role`                                   | Requests the rate limiter refused, by the role its ceiling came from             |
-| `graphoria_cron_runs_total`                    | counter   | `job`, `outcome`                         | Cron ticks, by `outcome`, see below                                              |
-| `graphoria_cron_run_duration_seconds`          | histogram | `job`                                    | Time spent in a tick                                                             |
-| `graphoria_queue_messages_published_total`     | counter   | `broker`, `publisher`, `outcome`         | Messages handed to a broker. `outcome: "error"`: the publish answered `false`    |
-| `graphoria_queue_messages_consumed_total`      | counter   | `broker`, `queue`, `consumer`, `outcome` | Messages delivered. `error`: the handler threw; only RabbitMQ nacks the message  |
+| Metric                                         | Type      | Labels                                   | Means                                                                                                |
+| ---------------------------------------------- | --------- | ---------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `graphoria_http_requests_total`                | counter   | `route`, `method`, `status`              | Requests answered by the API routes. `route` is one of `graphql`, `rest`, `trpc`                     |
+| `graphoria_http_request_duration_seconds`      | histogram | `route`, `method`                        | Time to answer one of those requests                                                                 |
+| `graphoria_graphql_operations_total`           | counter   | `operation`, `type`, `role`, `outcome`   | Operations handled. `outcome` is `success` or `error`, see below                                     |
+| `graphoria_graphql_operation_duration_seconds` | histogram | `operation`, `type`, `role`              | Time spent handling one, database time included                                                      |
+| `graphoria_handler_operations_total`           | counter   | `operation`, `type`, `role`, `outcome`   | Runs of an operation's `handler`. `outcome` is `success` or `error` (it threw)                       |
+| `graphoria_handler_operation_duration_seconds` | histogram | `operation`, `type`, `role`              | Time spent in the `handler`                                                                          |
+| `graphoria_remote_requests_total`              | counter   | `kind`, `name`, `outcome`                | Calls to a remote schema (`graphql`) or remote REST API (`rest`). `error`: threw or HTTP 500 or more |
+| `graphoria_remote_request_duration_seconds`    | histogram | `kind`, `name`                           | Time spent in one of those calls                                                                     |
+| `graphoria_operation_errors_total`             | counter   | `class`, `operation`, `role`             | Operations that failed, by `class`, see below                                                        |
+| `graphoria_graphql_rejections_total`           | counter   | `reason`                                 | Operations refused before execution: `syntax`, `validation`, `depth` or `cost`                       |
+| `graphoria_rate_limit_rejections_total`        | counter   | `role`                                   | Requests the rate limiter refused, by the role its ceiling came from                                 |
+| `graphoria_cron_runs_total`                    | counter   | `job`, `outcome`                         | Cron ticks, by `outcome`, see below                                                                  |
+| `graphoria_cron_run_duration_seconds`          | histogram | `job`                                    | Time spent in a tick                                                                                 |
+| `graphoria_queue_messages_published_total`     | counter   | `broker`, `publisher`, `outcome`         | Messages handed to a broker. `outcome: "error"`: the publish answered `false`                        |
+| `graphoria_queue_messages_consumed_total`      | counter   | `broker`, `queue`, `consumer`, `outcome` | Messages delivered. `error`: the handler threw; only RabbitMQ nacks the message                      |
+
+To read every operation, whatever implements it:
+
+```promql
+  sum by (operation) (rate(graphoria_graphql_operations_total[5m]))
+or
+  sum by (operation) (rate(graphoria_handler_operations_total[5m]))
+```
 
 Histogram buckets are in seconds: `.005 .01 .025 .05 .1 .25 .5 1 2.5 5 10`, plus `+Inf`, `_sum` and
 `_count`.

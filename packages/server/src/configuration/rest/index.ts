@@ -9,7 +9,7 @@ import type { HandleGraphQLRequest } from "../gql/handleGraphQLRequestFactory";
 
 import { analyzeQuery } from "../../analyzeQuery";
 import { isMetricsEnabled, reserveOperationLabel } from "../../observability/metrics";
-import { countingHandlerErrors } from "../../observability/operationErrors";
+import { countingHandlerErrors, timingHandler } from "../../observability/operationErrors";
 import { buildCacheStore, registerCache } from "../../singletons/cache";
 
 export type AuthOperation = "login" | "logout" | "refresh" | "me";
@@ -29,12 +29,14 @@ export type OperationsEnhanced = {
 
 // The operation's own code, counted on whichever surface runs it.
 const recordedCode = (
-  { handler, hooks }: Operations[string],
+  { handler, hooks, type }: Operations[string],
   labels: { operation: string; role: string },
 ) => {
   reserveOperationLabel(labels.operation);
   return {
-    ...(handler && { handler: countingHandlerErrors(handler, labels) }),
+    ...(handler && {
+      handler: timingHandler(countingHandlerErrors(handler, labels), { ...labels, type }),
+    }),
     ...(hooks && {
       hooks: {
         // A hook this list misses still runs, uncounted.
