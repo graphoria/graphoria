@@ -1,4 +1,9 @@
-import type { SubscriptionContext, SubscriptionResult, SubscriptionStrategy } from "../types";
+import type {
+  DatabasePoller,
+  SubscriptionContext,
+  SubscriptionResult,
+  SubscriptionStrategy,
+} from "../types";
 import { EntitySource } from "../../types/resolver";
 import { claimsDigestOf } from "../../utils/sessionVariables";
 import { createDatabasePoller } from "../utils/polling";
@@ -52,11 +57,21 @@ export const createDatabaseSubscriptionStrategy = (): SubscriptionStrategy => ({
       return { alreadyExists: true };
     }
 
-    // Register new connection
-    eventEmitter.addConnection(subscriptionKey, subscriptionId, ws);
+    // Register new connection. The group gets its poller's stop now, before the
+    // first query runs: the client may leave while it runs, and the emitter
+    // stops a group's poller when its last client leaves. A poller stopped
+    // before it was built never starts.
+    let poller: DatabasePoller | undefined;
+    let stopped = false;
+    eventEmitter.addConnection(subscriptionKey, subscriptionId, ws, {
+      start: () => poller?.start(),
+      stop: () => {
+        stopped = true;
+        poller?.stop();
+      },
+    });
 
-    // Create and start the poller
-    const poller = await createDatabasePoller({
+    poller = await createDatabasePoller({
       analysis,
       variables,
       schemaEntity,
@@ -66,11 +81,7 @@ export const createDatabaseSubscriptionStrategy = (): SubscriptionStrategy => ({
       role: session.role,
     });
 
-    // Store poll reference for cleanup by event emitter
-    eventEmitter.setPoll(subscriptionKey, poller);
-
-    // Start polling
-    poller.start();
+    if (!stopped) poller.start();
 
     // No cleanup: the poller is the group's, and the event emitter stops it when
     // the group's last client leaves. Stopping it here, when the client that

@@ -459,6 +459,35 @@ describe("websocketHandlerFactory table subscriptions on two sockets", () => {
       sink.restore();
     }
   }, 10_000);
+
+  // Not awaited: the subscribe is still waiting on its first query when the
+  // client leaves, so the group it registered is gone before its poller exists.
+  it.each(["closes", "completes the id"])(
+    "starts no poller when the socket %s before the first query answers",
+    async (leaves) => {
+      const c = await connect();
+      const subscribing = c.send({
+        id: "1",
+        type: "subscribe",
+        payload: { query: "subscription { main_items { name id } }" },
+      });
+      if (leaves === "closes") c.close();
+      else await c.send({ id: "1", type: "complete" });
+      await subscribing;
+      c.close();
+
+      const sink = installSpanSink();
+      try {
+        await Bun.sleep(2_000);
+        expect((await sink.spans()).filter((span) => span.name === "subscription.poll")).toEqual(
+          [],
+        );
+      } finally {
+        sink.restore();
+      }
+    },
+    10_000,
+  );
 });
 
 describe("websocketHandlerFactory closeAll", () => {
