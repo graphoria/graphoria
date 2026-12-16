@@ -23,6 +23,7 @@ const COUNTERS = /^graphoria_(graphql_rejections|operation_errors)_total/;
 let dir: string;
 let registry: Registry;
 let atBoot: string[];
+let exposedAtBoot: string;
 type Sent = [method: string, path: string, body?: string];
 let send: (...sent: Sent) => Promise<Response>;
 let upstream: ReturnType<typeof spyOn>;
@@ -166,6 +167,7 @@ beforeAll(async () => {
     }),
   });
   atBoot = [...counters().keys()];
+  exposedAtBoot = registry.render();
 
   const { routes } = handlers.serverHandlers;
   type Route = (req: Request) => Promise<Response>;
@@ -214,6 +216,17 @@ const graphql = (body: object | string): Sent => [
 const TWO = "query A { main_books { id } } query B { main_books { id } }";
 
 describe("a failed request in /metrics", () => {
+  it("starts at zero what an alert watches for a first event", () => {
+    expect(exposedAtBoot.match(/^graphoria_(auth|rate_limit).*$/gm)).toEqual([
+      "graphoria_rate_limit_fail_open_total 0",
+      'graphoria_auth_token_rejections_total{reason="expired"} 0',
+      'graphoria_auth_token_rejections_total{reason="invalid"} 0',
+      'graphoria_auth_token_rejections_total{reason="revoked"} 0',
+      'graphoria_auth_token_rejections_total{reason="reused"} 0',
+      'graphoria_auth_token_rejections_total{reason="store_unavailable"} 0',
+    ]);
+  });
+
   it("counts nothing while booting, though the reader role cannot run two of the operations", () => {
     expect(atBoot).toEqual([]);
   });

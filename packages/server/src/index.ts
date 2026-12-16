@@ -58,7 +58,12 @@ import { logger, configureLogging } from "./logging";
 import { actorFromSession, audit } from "./logging/audit";
 import { IDLE_TIMEOUT_S, pauseIdleTimeout } from "./idleTimeout";
 import { createHealthRoutes } from "./observability/health";
-import { configureMetrics, incMetric, renderMetrics } from "./observability/metrics";
+import {
+  configureMetrics,
+  incMetric,
+  renderMetrics,
+  startAlertSeries,
+} from "./observability/metrics";
 import { configureTracing, flushSpans } from "./observability/tracing";
 import { withHttpMetrics } from "./observability/httpMetrics";
 import { withHttpTracing } from "./observability/httpTracing";
@@ -220,6 +225,7 @@ const bootAnalyzedConfiguration = async (
     enabled: env.metrics.enabled,
     maxOperationLabels: env.metrics.maxOperationLabels,
   });
+  startAlertSeries();
   configureTracing({
     enabled: env.tracing.enabled,
     endpoint: env.tracing.endpoint,

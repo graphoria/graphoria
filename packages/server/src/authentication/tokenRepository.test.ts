@@ -1,7 +1,8 @@
-import { beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
 import type { TokenRepositoryClient } from "./tokenRepository";
 
+import { configureMetrics, createRegistry, setMetricsRegistry } from "../observability/metrics";
 import {
   createConfiguredTokenRepository,
   createMemoryTokenRepository,
@@ -494,5 +495,75 @@ describe("a store that fails a write", () => {
     );
 
     expect(thrown?.cause).toBe(down);
+  });
+});
+
+describe("tokenRepository - metrics", () => {
+  let registry: ReturnType<typeof createRegistry>;
+  let client: FakeClient;
+  let repo: ReturnType<typeof createTokenRepositoryWithClient>;
+
+  const refusals = () =>
+    [
+      ...registry
+        .render()
+        .matchAll(/^graphoria_auth_token_rejections_total\{reason="(\w+)"\} (\d+)$/gm),
+    ]
+      .map((m) => `${m[1]} ${m[2]}`)
+      .sort();
+
+  beforeEach(() => {
+    registry = createRegistry();
+    setMetricsRegistry(registry);
+    configureMetrics({ enabled: true });
+    client = createFakeClient();
+    repo = createTokenRepositoryWithClient(client);
+  });
+
+  afterEach(() => {
+    setMetricsRegistry(null);
+    configureMetrics({ enabled: false });
+  });
+
+  it("counts nothing for a fresh token, nor for isRevoked on a used one", async () => {
+    await repo.saveJti("fresh", "1h");
+    await repo.isRevoked("fresh");
+    await repo.checkRefresh("other");
+    expect(refusals()).toEqual([]);
+  });
+
+  it("counts a revoked token twice and a reused one once", async () => {
+    await repo.saveJti("used", "1h");
+    await repo.revoke("gone", "1h");
+    await repo.isRevoked("gone");
+    await repo.checkRefresh("gone");
+    await repo.checkRefresh("used");
+    expect(refusals()).toEqual(["reused 1", "revoked 2"]);
+  });
+
+  it("counts a token that is both revoked and used once, as revoked", async () => {
+    await repo.saveJti("both", "1h");
+    await repo.revoke("both", "1h");
+    await repo.checkRefresh("both");
+    expect(refusals()).toEqual(["revoked 1"]);
+  });
+
+  it("counts a refresh token issued before the user's revocation, not one issued after", async () => {
+    await repo.revokeUserRefreshTokens("ana", "1h");
+    const now = Math.floor(Date.now() / 1000);
+    expect(await repo.isUserRefreshTokenRevoked("ana", now - 10)).toBe(true);
+    expect(refusals()).toEqual(["revoked 1"]);
+    expect(await repo.isUserRefreshTokenRevoked("ana", now + 10)).toBe(false);
+    expect(refusals()).toEqual(["revoked 1"]);
+  });
+
+  it("counts store_unavailable once for each of the three checks", async () => {
+    client.hmget = async () => {
+      throw new Error("down");
+    };
+    await repo.isRevoked("a");
+    await repo.checkRefresh("a");
+    await repo.isUserRefreshTokenRevoked("ana", 1);
+    expect(refusals()).toEqual(["store_unavailable 3"]);
   });
 });

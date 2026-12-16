@@ -255,6 +255,8 @@ and counting it against a caller ceiling would drop samples.
 | `graphoria_operation_errors_total`             | counter   | `class`, `operation`, `role`             | Operations that failed, by `class`, see below                                                        |
 | `graphoria_graphql_rejections_total`           | counter   | `reason`                                 | Operations refused before execution: `syntax`, `validation`, `depth` or `cost`                       |
 | `graphoria_rate_limit_rejections_total`        | counter   | `role`                                   | Requests the rate limiter refused, by the role its ceiling came from                                 |
+| `graphoria_rate_limit_fail_open_total`         | counter   |                                          | Requests let through because the rate limit store did not answer                                     |
+| `graphoria_auth_token_rejections_total`        | counter   | `reason`                                 | Tokens refused, by `reason`, see below                                                               |
 | `graphoria_cron_runs_total`                    | counter   | `job`, `outcome`                         | Cron ticks, by `outcome`, see below                                                                  |
 | `graphoria_cron_run_duration_seconds`          | histogram | `job`                                    | Time spent in a tick                                                                                 |
 | `graphoria_queue_messages_published_total`     | counter   | `broker`, `publisher`, `outcome`         | Messages handed to a broker. `outcome: "error"`: the publish answered `false`                        |
@@ -294,6 +296,22 @@ tick counts as `error` likewise: it threw, or its `query` answered with `errors`
 
 An operation that fails because one inside it did, such as a handler's `gqlQuery` or a GraphQL field
 backed by an operation, is counted once, under the inner one's name.
+
+`reason` says why a token was refused:
+
+| `reason`            | Counts                                                                                     |
+| ------------------- | ------------------------------------------------------------------------------------------ |
+| `expired`           | A token past its expiry                                                                    |
+| `invalid`           | A token that does not verify: malformed, signed with another key, made for another purpose |
+| `revoked`           | A token revoked by a logout, or with all of its user's tokens                              |
+| `reused`            | A refresh token used a second time, which can mean it was stolen                           |
+| `store_unavailable` | Any token, because the store that holds the revocations did not answer                     |
+
+It covers bearer tokens over HTTP and WebSocket and refresh tokens, JWT and PASETO alike. A request
+without a token counts nothing, nor does the console's session cookie or a refresh token that a
+logout cannot read. A refused token is still answered as `anonymous`, so the HTTP status does not show
+it: this counter does. Both series start at `0` at boot, so the first `reused` token is an increase
+an alert can see.
 
 ### Upgrading from 0.8
 

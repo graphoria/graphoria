@@ -10,6 +10,8 @@ import { parseDurationToSeconds } from "./duration";
 import { matchesAnySecret } from "./secrets";
 import { createMemoryTokenRepository } from "./tokenRepository";
 import { logger } from "../logging";
+import { countTokenRefusal } from "../observability/metrics";
+import { markOperationError } from "../observability/operationErrors";
 
 // Audience constants to distinguish token types
 const ACCESS_TOKEN_AUDIENCE = "access";
@@ -21,6 +23,8 @@ export type JWTTokenPayload = JWTPayload &
   TokenGenerationParameters & {
     jti: string;
   };
+
+const refusalOf = (error: unknown) => (error instanceof errors.JWTExpired ? "expired" : "invalid");
 
 const ALGORITHM = "HS256";
 const TYP = "JWT";
@@ -147,6 +151,7 @@ export const createJWTService = (
       };
     } catch (error) {
       log.debug({ err: error }, "token verification failed");
+      countTokenRefusal(refusalOf(error));
       return { sub: "anonymous", role: env.anonymousRole };
     }
   };
@@ -183,6 +188,10 @@ export const createJWTService = (
     // Verify refresh token with correct audience
     const payload = await verifyToken(refresh_token, {
       audience: REFRESH_TOKEN_AUDIENCE,
+    }).catch((error: unknown) => {
+      countTokenRefusal(refusalOf(error));
+      markOperationError(error, "client");
+      throw error;
     });
 
     // One round trip for both flags; revoked wins the error.

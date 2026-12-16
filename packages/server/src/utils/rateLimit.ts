@@ -111,6 +111,7 @@ export const createRedisRateLimitStore = (
           ? { allowed: true, retryAfterMs: 0 }
           : { allowed: false, retryAfterMs: Math.ceil((1 - tokens) / refillPerMs) };
       } catch (error) {
+        incMetric("graphoria_rate_limit_fail_open_total", {});
         // A dead cache must not take the API down, and a dead cache must not
         // produce a log line per request either — the flood would outlast the
         // outage.

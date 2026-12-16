@@ -8,6 +8,7 @@ import {
   expect,
   it,
   mock,
+  setSystemTime,
   spyOn,
 } from "bun:test";
 import { buildSchema, introspectionFromSchema } from "graphql";
@@ -3165,6 +3166,64 @@ describe("handleGraphQLRequestFactory — metrics", () => {
     expect(registry.render().match(/^graphoria_operation_errors_total.*$/gm)).toEqual([
       'graphoria_operation_errors_total{class="internal",operation="Login",role="anonymous"} 1',
     ]);
+  });
+
+  describe("a refresh token it refuses", () => {
+    let previous: TokenService;
+    let setTokenService: (service: TokenService) => void;
+    let tokens: TokenService;
+
+    beforeAll(async () => {
+      const { createJWTService } = await import("../../authentication/jwt");
+      const { env } = await import("../../singletons/env");
+      const authentication = await import("../../singletons/authentication");
+      setTokenService = authentication.setTokenService;
+      previous = authentication.getTokenService();
+      tokens = createJWTService({
+        ...env,
+        jwt: { secrets: ["refresh-metrics-test"], expiresIn: "5m", rtExpiresIn: "1s" },
+      });
+      setTokenService(tokens);
+    });
+
+    afterAll(() => {
+      setTokenService(previous);
+    });
+
+    it.each([
+      ["an expired one", "expired"],
+      ["garbage", "invalid"],
+      ["an access token", "invalid"],
+    ])("counts %s as the caller's, once", async (given, reason) => {
+      const pair = await tokens.createTokenPair({ sub: "alice", role: "user" });
+      const refresh_token =
+        given === "garbage"
+          ? "garbage"
+          : given === "an access token"
+            ? (pair.access_token as string)
+            : pair.refresh_token;
+      const req = { cookies: new CookieMap({ refresh_token }) } as unknown as BunRequest;
+      if (given === "an expired one") setSystemTime(Date.now() + 5000);
+      try {
+        await expect(
+          factoryFn(buildEntities(), { enabled: true } as Auth).handler(
+            "mutation Refresh { auth_refresh { access_token } }",
+            {},
+            req,
+            undefined,
+          ),
+        ).rejects.toThrow();
+      } finally {
+        setSystemTime();
+      }
+
+      expect(registry.render().match(/^graphoria_operation_errors_total.*$/gm)).toEqual([
+        'graphoria_operation_errors_total{class="client",operation="Refresh",role="anonymous"} 1',
+      ]);
+      expect(registry.render().match(/^graphoria_auth_token_rejections_total.*$/gm)).toEqual([
+        `graphoria_auth_token_rejections_total{reason="${reason}"} 1`,
+      ]);
+    });
   });
 
   it("records nothing for a request carrying no operation", async () => {

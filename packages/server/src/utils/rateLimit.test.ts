@@ -426,6 +426,22 @@ describe("createRateLimiter — metrics", () => {
     configureMetrics({ enabled: false });
   });
 
+  it("counts every request the store let through because it did not answer", async () => {
+    const store = createRedisRateLimitStore(
+      {
+        send: async () => {
+          throw new Error("connection refused");
+        },
+      },
+      { now: () => 0, log: { warn: () => {} } },
+    );
+
+    await store.consume("k", 1, 1, 1000);
+    await store.consume("k", 1, 1, 1000);
+
+    expect(registry.render()).toContain("graphoria_rate_limit_fail_open_total 2");
+  });
+
   it("counts a refusal against the caller's role", async () => {
     await limiterRefusing(false).check({ role: "user", sub: "42" }, "1.2.3.4");
 

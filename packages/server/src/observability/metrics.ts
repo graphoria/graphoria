@@ -81,6 +81,16 @@ export const METRICS = {
     help: "Time spent calling a remote schema or remote REST API, in seconds.",
     labelNames: ["kind", "name"],
   },
+  graphoria_rate_limit_fail_open_total: {
+    type: "counter",
+    help: "Requests let through because the rate limit store did not answer.",
+    labelNames: [],
+  },
+  graphoria_auth_token_rejections_total: {
+    type: "counter",
+    help: "Tokens refused, by reason.",
+    labelNames: ["reason"],
+  },
 } as const satisfies Record<string, MetricDefinition>;
 
 export type MetricName = keyof typeof METRICS;
@@ -288,4 +298,19 @@ export const recordRemoteCall = (
 ): void => {
   incMetric("graphoria_remote_requests_total", { ...labels, outcome });
   observeMetric("graphoria_remote_request_duration_seconds", labels, seconds);
+};
+
+const TOKEN_REFUSALS = ["expired", "invalid", "revoked", "reused", "store_unavailable"] as const;
+
+export const countTokenRefusal = (reason: (typeof TOKEN_REFUSALS)[number]): void =>
+  incMetric("graphoria_auth_token_rejections_total", { reason });
+
+/**
+ * Prometheus sees no increase in a series that appears at 1, and the first reused token is worth an
+ * alert: the counters an alert watches for a first event start at 0.
+ */
+export const startAlertSeries = (): void => {
+  incMetric("graphoria_rate_limit_fail_open_total", {}, 0);
+  for (const reason of TOKEN_REFUSALS)
+    incMetric("graphoria_auth_token_rejections_total", { reason }, 0);
 };

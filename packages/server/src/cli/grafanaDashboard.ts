@@ -69,6 +69,18 @@ const PANELS: Panel[] = [
     legend: "{{role}}",
     unit: "reqps",
   },
+  {
+    title: "Requests let through without a rate limit/s",
+    expr: "sum(rate(graphoria_rate_limit_fail_open_total[$__rate_interval]))",
+    legend: "unchecked",
+    unit: "reqps",
+  },
+  {
+    title: "Tokens refused/s",
+    expr: "sum by (reason) (rate(graphoria_auth_token_rejections_total[$__rate_interval]))",
+    legend: "{{reason}}",
+    unit: "ops",
+  },
   // The scaffold's job ticks once a minute, so the cron panels read 5 minutes:
   // a shorter window often holds no tick.
   {

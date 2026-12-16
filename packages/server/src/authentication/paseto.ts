@@ -1,4 +1,8 @@
-import { PasetoDecryptionFailed, PasetoSignatureInvalid } from "paseto-ts/lib/errors";
+import {
+  PasetoClaimInvalid,
+  PasetoDecryptionFailed,
+  PasetoSignatureInvalid,
+} from "paseto-ts/lib/errors";
 import { decrypt, encrypt, sign, verify } from "paseto-ts/v4";
 
 import type { Env } from "../types/env";
@@ -10,10 +14,18 @@ import { parseDurationToSeconds, toPasetoDuration } from "./duration";
 import { matchesAnySecret } from "./secrets";
 import { createMemoryTokenRepository } from "./tokenRepository";
 import { logger } from "../logging";
+import { countTokenRefusal } from "../observability/metrics";
+import { markOperationError } from "../observability/operationErrors";
 
 // Audience constants to distinguish token types
 const ACCESS_TOKEN_AUDIENCE = "access";
 const REFRESH_TOKEN_AUDIENCE = "refresh";
+
+// paseto-ts has no class for an expired token: its message is the only tell.
+const refusalOf = (error: unknown) =>
+  error instanceof PasetoClaimInvalid && error.message.includes("has expired")
+    ? "expired"
+    : "invalid";
 
 type PasetoPayload = {
   sub: string;
@@ -196,6 +208,7 @@ export const createPASETOService = (
       logger("auth")
         .child({ strategy: "paseto" })
         .debug({ err: error }, "token verification failed");
+      countTokenRefusal(refusalOf(error));
       return { sub: "anonymous", role: env.anonymousRole };
     }
   };
@@ -229,6 +242,10 @@ export const createPASETOService = (
   const refreshAccessToken = async (refresh_token: string): Promise<TokenResponse> => {
     const payload = await verifyToken<PasetoPayload>(refresh_token, {
       audience: REFRESH_TOKEN_AUDIENCE,
+    }).catch((error: unknown) => {
+      countTokenRefusal(refusalOf(error));
+      markOperationError(error, "client");
+      throw error;
     });
 
     // One round trip for both flags; revoked wins the error.
