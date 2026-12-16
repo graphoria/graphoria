@@ -1,5 +1,5 @@
 import { Database as SQLiteDatabase } from "bun:sqlite";
-import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import { afterAll, beforeAll, describe, expect, it, spyOn } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,6 +17,7 @@ process.env.LOG_LEVEL ??= "silent";
  * boot the server runs. The statuses are pinned too: counting changes no answer.
  */
 
+const UPSTREAM = "http://upstream.test";
 const COUNTERS = /^graphoria_(graphql_rejections|operation_errors)_total/;
 
 let dir: string;
@@ -24,6 +25,7 @@ let registry: Registry;
 let atBoot: string[];
 type Sent = [method: string, path: string, body?: string];
 let send: (...sent: Sent) => Promise<Response>;
+let upstream: ReturnType<typeof spyOn>;
 
 const counters = () =>
   new Map(
@@ -37,6 +39,29 @@ const counters = () =>
       }),
   );
 
+const kept = new Error("No credit left");
+
+const boom = (what: string) => (): Record<string, unknown> => {
+  throw new TypeError(`${what} exploded`);
+};
+
+const answerUpstream = async (input: unknown) => {
+  const { pathname } = new URL(String(input));
+  if (pathname === "/openapi.json") {
+    const get = (operationId: string) => ({
+      get: { operationId, responses: { 200: { description: "ok" } } },
+    });
+    return Response.json({
+      openapi: "3.0.0",
+      info: { title: "far", version: "1" },
+      paths: { "/down": get("down"), "/gone": get("gone"), "/missing": get("missing") },
+    });
+  }
+  if (pathname === "/down") return new Response("nope", { status: 503 });
+  if (pathname === "/missing") return new Response("nope", { status: 404 });
+  throw new TypeError("Unable to connect");
+};
+
 beforeAll(async () => {
   dir = await mkdtemp(join(tmpdir(), "graphoria-failure-metrics-"));
   const file = join(dir, "app.db");
@@ -45,6 +70,7 @@ beforeAll(async () => {
   seed.run("CREATE TABLE doomed (id INTEGER PRIMARY KEY)");
   seed.close();
 
+  upstream = spyOn(globalThis, "fetch").mockImplementation(answerUpstream as never);
   registry = createRegistry();
   setMetricsRegistry(registry);
 
@@ -72,10 +98,12 @@ beforeAll(async () => {
           anonymous: {
             tables: ["main_books", "main_doomed"],
             operations: "ALL",
+            remoteREST: "ALL",
           },
           reader: { tables: ["main_books"], operations: "ALL" },
         },
       },
+      remoteREST: [{ name: "far", url: UPSTREAM, specUrl: `${UPSTREAM}/openapi.json` }],
       operations: {
         doomed: operation({
           query: query("Doomed", "main_doomed"),
@@ -91,6 +119,43 @@ beforeAll(async () => {
           type: "query",
           handler: ({ caller }) => caller.gqlQuery(query("Inner", "main_doomed")),
           rest: { path: "/inner-doomed" },
+        }),
+        badHandler: operation({
+          type: "query",
+          handler: boom("handler"),
+          rest: { path: "/bad-handler" },
+          trpc: {},
+        }),
+        keptError: operation({
+          type: "query",
+          handler: (): Record<string, unknown> => {
+            throw kept;
+          },
+          rest: { path: "/kept-error" },
+        }),
+        badField: operation({ type: "mutation", handler: boom("field"), graphql: {} }),
+        badInit: operation({
+          query: query("BadInit"),
+          hooks: { init: boom("init") },
+          rest: { path: "/bad-init" },
+        }),
+        badBefore: operation({
+          query: query("BadBefore"),
+          hooks: { beforeRequest: boom("beforeRequest") },
+          rest: { path: "/bad-before" },
+        }),
+        badAfter: operation({
+          query: query("BadAfter"),
+          hooks: { afterRequest: boom("afterRequest") },
+          rest: { path: "/bad-after" },
+        }),
+        selfDescribed: operation({
+          type: "query",
+          description: "Answers with its own description",
+          handler() {
+            return { description: this.description };
+          },
+          rest: { path: "/self-described" },
         }),
       },
     }),
@@ -124,6 +189,7 @@ afterAll(async () => {
   const { setCronJobs } = await import("../singletons/cron");
   const { setQueueManager } = await import("../singletons/queues");
 
+  upstream.mockRestore();
   setMetricsRegistry(null);
   configureMetrics({ enabled: false });
   await disconnectDatabases();
@@ -186,6 +252,51 @@ describe("a failed request in /metrics", () => {
     ],
     ["… over tRPC", ["GET", "/trpc/doomed"], 500, failure("database", "Doomed")],
     ["… inside a handler", ["GET", "/rest/inner-doomed"], 401, failure("database", "Inner")],
+    [
+      "a handler that throws, over REST",
+      ["GET", "/rest/bad-handler"],
+      401,
+      failure("handler", "badHandler"),
+    ],
+    ["… over tRPC", ["GET", "/trpc/badHandler"], 500, failure("handler", "badHandler")],
+    [
+      "… behind a GraphQL field",
+      graphql({ query: "mutation F { badField }" }),
+      400,
+      failure("handler", "badField"),
+    ],
+    [
+      "a handler that throws an error object it keeps",
+      ["GET", "/rest/kept-error"],
+      401,
+      failure("handler", "keptError"),
+    ],
+    ["… and throws it again", ["GET", "/rest/kept-error"], 401, failure("handler", "keptError")],
+    ["an init hook that throws", ["GET", "/rest/bad-init"], 400, failure("handler", "badInit")],
+    [
+      "a beforeRequest hook that throws",
+      ["GET", "/rest/bad-before"],
+      400,
+      failure("handler", "badBefore"),
+    ],
+    [
+      "an afterRequest hook that throws",
+      ["GET", "/rest/bad-after"],
+      400,
+      failure("handler", "badAfter"),
+    ],
+    [
+      "a remote REST API that answers 503",
+      ["GET", "/rest/far/down"],
+      503,
+      failure("remote", "far"),
+    ],
+    [
+      "a remote REST API that does not answer",
+      ["GET", "/rest/far/gone"],
+      502,
+      failure("remote", "far"),
+    ],
   ])("counts %s once", async (_case, request, status, series) => {
     const before = counters();
 
@@ -198,6 +309,8 @@ describe("a failed request in /metrics", () => {
 
   it.each<[string, Sent, number]>([
     ["a query that succeeds", graphql({ query: "{ main_books { id } }" }), 200],
+    ["a remote REST API that answers 404", ["GET", "/rest/far/missing"], 404],
+    ["a handler that is a method using `this`", ["GET", "/rest/self-described"], 200],
   ])("counts nothing for %s", async (_case, request, status) => {
     const before = counters();
 

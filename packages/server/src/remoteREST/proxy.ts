@@ -1,5 +1,7 @@
 import type { RemoteRESTResolved, RemoteRESTRoute } from "./types";
 
+import { isMetricsEnabled } from "../observability/metrics";
+import { markOperationError } from "../observability/operationErrors";
 import { formatTraceparent, startSpan } from "../observability/tracing";
 import { S502, S504 } from "../utils/responses";
 
@@ -75,13 +77,13 @@ export const proxyRemoteRESTRequest = async (
   });
   if (span) headers["traceparent"] = formatTraceparent(span.context);
 
-  try {
-    const fetchInit: RequestInit = {
-      method: route.method.toUpperCase(),
-      headers,
-      signal: controller.signal,
-    };
+  const fetchInit: RequestInit = {
+    method: route.method.toUpperCase(),
+    headers,
+    signal: controller.signal,
+  };
 
+  try {
     // Forward body for methods that support it
     if (clientRequest.body && ["post", "put", "patch"].includes(route.method)) {
       fetchInit.body = clientRequest.body;
@@ -103,9 +105,19 @@ export const proxyRemoteRESTRequest = async (
   } catch (error) {
     span?.recordError(error);
     // The upstream failed the call, not the caller: only the timer aborts it.
-    return controller.signal.aborted
+    const answer = controller.signal.aborted
       ? new S504({ errors: [{ message: "Remote REST API timed out" }] })
       : new S502({ errors: [{ message: "Remote REST API call failed" }] });
+    // An upload that its caller cut off fails here too: in /metrics, that one is the caller's.
+    if (
+      isMetricsEnabled() &&
+      fetchInit.body !== undefined &&
+      clientRequest.signal.aborted &&
+      !controller.signal.aborted
+    ) {
+      markOperationError(answer, "client");
+    }
+    return answer;
   } finally {
     span?.end();
     clearTimeout(timeoutId);

@@ -119,9 +119,26 @@ export const countingErrors = <T>(
   }
 };
 
+/**
+ * An operation's handler or hook, counting what it throws under the operation.
+ * Arguments, `this` and the result pass through: it may be a method.
+ */
+export const countingHandlerErrors = <TArgs extends unknown[], TResult>(
+  run: (...args: TArgs) => TResult | Promise<TResult>,
+  labels: OperationLabels,
+) =>
+  function (this: unknown, ...args: TArgs): Promise<TResult> {
+    return countingErrors(labels, () => run.apply(this, args), "handler");
+  };
+
 /** For a failed stored procedure, which an operation answers with instead of throwing. */
 export const recordProcedureFailure = (code: ProcedureErrorCode, labels: OperationLabels): void => {
   if (isMetricsEnabled()) {
     incMetric("graphoria_operation_errors_total", { ...labels, class: CLASS_OF_CODE[code] });
   }
+};
+
+/** For a remote API's 5xx, its own or the one its proxy answers with: `remote`, unless marked. */
+export const recordRemoteFailure = (answer: Response, labels: OperationLabels): void => {
+  incMetric("graphoria_operation_errors_total", { ...labels, class: classOf(answer, "remote") });
 };

@@ -11,6 +11,8 @@ import { categorizeSqlType, isNumericType } from "../databases/sqlTypeUtils";
 import { columnFieldName } from "../databases/transformers/graphqlName";
 import { logger } from "../logging";
 import { audit } from "../logging/audit";
+import { isMetricsEnabled } from "../observability/metrics";
+import { countingErrors } from "../observability/operationErrors";
 import { S429 } from "../utils/responses";
 import { env } from "./env";
 
@@ -69,13 +71,22 @@ export const instantiateAI = async (
   const mod = await importAi();
   if (!mod) throw new Error("ai.enabled requires @graphoria/ai (add it to dependencies)");
 
+  const agent = mod.createAgent(makeAiToolDeps(env), {
+    systemPrompt: envOverrides?.systemPrompt ?? aiConfig.systemPrompt ?? mod.defaults.systemPrompt,
+    promptTemplate: envOverrides?.promptTemplate ?? mod.defaults.promptTemplate,
+    timeoutMs: envOverrides?.timeoutMs ?? 0,
+  });
+
   settings = {
-    agent: mod.createAgent(makeAiToolDeps(env), {
-      systemPrompt:
-        envOverrides?.systemPrompt ?? aiConfig.systemPrompt ?? mod.defaults.systemPrompt,
-      promptTemplate: envOverrides?.promptTemplate ?? mod.defaults.promptTemplate,
-      timeoutMs: envOverrides?.timeoutMs ?? 0,
-    }),
+    agent: isMetricsEnabled()
+      ? // The agent answers its tools' failures itself: what it throws is the provider's.
+        (prompt, caller) =>
+          countingErrors(
+            { operation: "ask", role: caller.session?.role ?? caller.roleName ?? "anonymous" },
+            () => agent(prompt, caller),
+            "remote",
+          )
+      : agent,
   };
 };
 

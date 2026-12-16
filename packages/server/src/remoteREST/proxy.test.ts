@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
 import type { RemoteRESTResolved, RemoteRESTRoute } from "./types";
 
 import { attributeOf, installSpanSink, stringAttribute } from "../__test/spanSink";
+import { configureMetrics, createRegistry, setMetricsRegistry } from "../observability/metrics";
+import { recordRemoteFailure } from "../observability/operationErrors";
 import { startSpan, withActiveSpan } from "../observability/tracing";
 import { proxyRemoteRESTRequest } from "./proxy";
 
@@ -360,4 +362,87 @@ describe("Remote REST Proxy — tracing", () => {
 
     expect(headers["traceparent"]).toBeUndefined();
   });
+});
+
+describe("Remote REST Proxy — a failed call in /metrics", () => {
+  const originalFetch = globalThis.fetch;
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    setMetricsRegistry(null);
+    configureMetrics({ enabled: false });
+  });
+
+  it.each([
+    ["a remote that does not answer", false, "remote"],
+    ["an upload its caller cut off", true, "client"],
+  ])("counts %s by who caused it", async (_case, hungUp, errorClass) => {
+    const registry = createRegistry();
+    setMetricsRegistry(registry);
+    configureMetrics({ enabled: true });
+    const caller = new AbortController();
+    globalThis.fetch = mock(async () => {
+      if (hungUp) caller.abort();
+      throw new DOMException("The connection was closed.", "AbortError");
+    }) as unknown as typeof globalThis.fetch;
+
+    const answer = await proxyRemoteRESTRequest(
+      makeRoute("post", "/pets"),
+      baseResolved,
+      new Request("http://localhost:3000/rest/petstore/pets", {
+        method: "POST",
+        body: "{}",
+        signal: caller.signal,
+      }),
+      {},
+      "",
+    );
+    recordRemoteFailure(answer, { operation: "petstore", role: "user" });
+
+    expect(answer.status).toBe(502);
+    expect(registry.render().match(/^graphoria_operation_errors_total.*$/gm)).toEqual([
+      `graphoria_operation_errors_total{class="${errorClass}",operation="petstore",role="user"} 1`,
+    ]);
+  });
+
+  // A caller may leave while a remote hangs: the proxy's own timeout still answers for it.
+  it.each([
+    ["a GET", "get", undefined],
+    ["a completed upload", "post", "{}"],
+  ])(
+    "counts a hung remote as the remote's once the caller is gone, for %s",
+    async (_case, method, body) => {
+      const registry = createRegistry();
+      setMetricsRegistry(registry);
+      configureMetrics({ enabled: true });
+      const caller = new AbortController();
+      globalThis.fetch = mock(
+        (_url: string, init: RequestInit) =>
+          new Promise((_resolve, reject) => {
+            caller.abort();
+            init.signal?.addEventListener("abort", () =>
+              reject(new DOMException("The operation timed out.", "TimeoutError")),
+            );
+          }),
+      ) as unknown as typeof globalThis.fetch;
+
+      const answer = await proxyRemoteRESTRequest(
+        makeRoute(method, "/pets"),
+        { ...baseResolved, config: { ...baseResolved.config, timeout: 20 } },
+        new Request("http://localhost:3000/rest/petstore/pets", {
+          method: method.toUpperCase(),
+          body,
+          signal: caller.signal,
+        }),
+        {},
+        "",
+      );
+      recordRemoteFailure(answer, { operation: "petstore", role: "user" });
+
+      expect(answer.status).toBe(504);
+      expect(registry.render().match(/^graphoria_operation_errors_total.*$/gm)).toEqual([
+        'graphoria_operation_errors_total{class="remote",operation="petstore",role="user"} 1',
+      ]);
+    },
+  );
 });

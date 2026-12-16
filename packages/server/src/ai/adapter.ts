@@ -37,7 +37,13 @@ export type RoleEntities = SchemaEntities & { handlers: { gql: RoleGraphQL } };
 
 export type ToolCaller = { session?: SessionContext; req?: BunRequest };
 
-export type AgentCaller = { role: RoleEntities; session?: SessionContext; req?: BunRequest };
+export type AgentCaller = {
+  role: RoleEntities;
+  session?: SessionContext;
+  req?: BunRequest;
+  /** The name of the role it runs as: a caller without a session carries it nowhere else. */
+  roleName?: string;
+};
 
 /** The agent's text answer, and each GraphQL query it ran that returned, in run order. */
 export type AgentAnswer = { answer: string; queries: string[] };

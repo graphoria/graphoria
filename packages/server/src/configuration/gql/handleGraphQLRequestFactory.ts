@@ -820,7 +820,12 @@ export const handleGraphQLRequestFactory = (
                 target: { kind: "ai", via: "graphql" },
                 prompt,
               });
-              const agentAnswer = await getAgent()(prompt, { role: asAgentRole(), session, req });
+              const agentAnswer = await getAgent()(prompt, {
+                role: asAgentRole(),
+                roleName: role,
+                session,
+                req,
+              });
               aiData[alias] = filterResultBySelection(agentAnswer, field.selections ?? []);
             }
 

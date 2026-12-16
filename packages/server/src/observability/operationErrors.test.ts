@@ -7,7 +7,12 @@ import type { OperationErrorClass } from "./operationErrors";
 
 import { ProcedureCallError } from "../databases/core/procedureErrors";
 import { configureMetrics, createRegistry, setMetricsRegistry } from "./metrics";
-import { countingErrors, markDatabaseError, markOperationError } from "./operationErrors";
+import {
+  countingErrors,
+  countingHandlerErrors,
+  markDatabaseError,
+  markOperationError,
+} from "./operationErrors";
 
 const LABELS = { operation: "getBooks", role: "user" };
 
@@ -146,5 +151,32 @@ describe("countingErrors", () => {
     await failWith(error);
 
     expect(recorded()).toEqual(["client 1"]);
+  });
+});
+
+function scale(this: { factor: number }, value: number) {
+  return this.factor * value;
+}
+
+describe("countingHandlerErrors", () => {
+  it("passes arguments, this and the result through", async () => {
+    const owner = { factor: 3, run: countingHandlerErrors(scale, LABELS) };
+
+    expect(await owner.run(2)).toBe(6);
+    expect(recorded()).toEqual([]);
+  });
+
+  it("counts what the code throws, synchronously or not, and rethrows it", async () => {
+    const refusal = new Error("No credit left");
+    const throwing = countingHandlerErrors(() => {
+      throw refusal;
+    }, LABELS);
+    const rejecting = countingHandlerErrors(() => Promise.reject(new TypeError("x")), LABELS);
+    const rejectingText = countingHandlerErrors(() => Promise.reject("x"), LABELS);
+
+    expect(await throwing().catch((thrown: unknown) => thrown)).toBe(refusal);
+    expect(await rejecting().catch((thrown: unknown) => thrown)).toBeInstanceOf(TypeError);
+    expect(await rejectingText().catch((thrown: unknown) => thrown)).toBe("x");
+    expect(recorded()).toEqual(["handler 3"]);
   });
 });
