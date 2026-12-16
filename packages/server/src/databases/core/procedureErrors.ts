@@ -139,6 +139,16 @@ const MSSQL_NUMBER: Record<number, ProcedureErrorCode> = {
   8115: "INVALID_INPUT",
   8152: "INVALID_INPUT",
   2628: "INVALID_INPUT",
+  // A conversion that failed or overflowed: money, dates and times, small
+  // integers, int, uniqueidentifier.
+  235: "INVALID_INPUT",
+  293: "INVALID_INPUT",
+  241: "INVALID_INPUT",
+  242: "INVALID_INPUT",
+  295: "INVALID_INPUT",
+  244: "INVALID_INPUT",
+  248: "INVALID_INPUT",
+  8169: "INVALID_INPUT",
   1205: "CONFLICT",
   // An update conflict under snapshot isolation.
   3960: "CONFLICT",

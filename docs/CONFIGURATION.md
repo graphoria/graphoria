@@ -815,6 +815,10 @@ A document with one stored procedure field therefore sends two or three statemen
 
 **A pooled connection per database.** A document holds one connection on each database it calls, from its first call there until its commit or rollback: for up to the sum of its calls' deadlines, plus up to 5 seconds per constraint check, commit or rollback, or for a procedure that does not stop. A document over three databases holds three connections at once, and they are out of their pools for that long, idle or not. A MySQL call that passes its deadline takes a second one for the kill, for 1 second at most. A pool holds 10 connections by default ([ConnectionOptions](#connectionoptions)), so ten slow documents on one database make every other statement there, a read included, wait for a connection.
 
+### Upgrading from 0.8
+
+On SQL Server, a stored procedure given a value that cannot be converted to a date, a time, a money amount or a GUID, or that overflows an integer, now answers `INVALID_INPUT` instead of `INTERNAL_ERROR`. Over REST that is `400` where it was `500`, over tRPC `BAD_REQUEST` where it was `INTERNAL_ERROR`, and its log record is a `warn` instead of an `error`. A client or an alert that matches on the `500`, on `INTERNAL_ERROR` or on the `error` level for these inputs must change.
+
 ### Upgrading from 0.7
 
 A stored procedure that fails still answers `false`, and now the response carries an `errors` entry as well, for an unknown failure too: 0.7 answered `false` and nothing else. Many GraphQL client libraries turn any `errors` into a thrown or returned error, so code that only checked the field for `false` is no longer reached: handle the failure where the client reports errors, and read `extensions.code` to tell a retryable `CONFLICT` from a `UNIQUE_VIOLATION`.
