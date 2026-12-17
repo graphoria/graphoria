@@ -104,4 +104,25 @@ describe("createMetricsRoute", () => {
 
     expect(renders).toBe(0);
   });
+
+  it.each<[string, Record<string, string>, number]>([
+    ["a bearer token", { authorization: "Bearer s3cret" }, 200],
+    ["the scheme in lower case", { authorization: "bearer s3cret" }, 200],
+    ["the admin-secret header, as before", { "x-admin-secret": "s3cret" }, 200],
+    [
+      "a wrong header and a right bearer token",
+      { "x-admin-secret": "nope", authorization: "Bearer s3cret" },
+      200,
+    ],
+    ["a wrong secret", { authorization: "Bearer nope" }, 401],
+    ["another scheme", { authorization: "Basic czNjcmV0" }, 401],
+    ["a bearer token in another header", { "x-token": "Bearer s3cret" }, 401],
+    ["nothing", {}, 401],
+  ])("answers %s with %i", async (_name, headers, status) => {
+    const response = await routeFor("s3cret")["/metrics"]!.GET(
+      new Request("http://localhost/metrics", { headers }),
+    );
+
+    expect(response.status).toBe(status);
+  });
 });

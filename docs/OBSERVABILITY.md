@@ -216,7 +216,8 @@ A Prometheus exposition of what the server is doing, at `/metrics`. It ships **o
 `METRICS_ENABLED=true` to mount the route, and it is not mounted at all while off — a scrape gets
 `404`, not `401`.
 
-A scrape has to carry a credential in the admin-secret header (`x-admin-secret` by default), because
+A scrape has to carry a credential, in the admin-secret header (`x-admin-secret` by default) or as
+`Authorization: Bearer <secret>`, because
 the series name your operations and your roles. `METRICS_SECRET` is the scoped
 credential for it and opens nothing else; `ADMIN_SECRET` works too, as the superset, and writes a
 `warn` line each time it is used where the scoped one would have done — once per scrape, so hand
@@ -232,6 +233,20 @@ scrape_configs:
       x-admin-secret:
         values: ["<METRICS_SECRET>"]
 ```
+
+The same scrape with the credential as a bearer token:
+
+```yaml
+scrape_configs:
+  - job_name: graphoria
+    honor_labels: true
+    static_configs:
+      - targets: ["graphoria:3000"]
+    authorization:
+      credentials: "<METRICS_SECRET>"
+```
+
+Prometheus Operator's `PodMonitor` and `ServiceMonitor` can only send a credential this way.
 
 `honor_labels: true` keeps the `job` label the cron series carry. Without it, Prometheus moves that
 label to `exported_job` and sets `job` to the scrape job's name, so a query by `job` no longer tells
