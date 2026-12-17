@@ -14,6 +14,7 @@ const metricsEnv = {
     endpoint: "/metrics",
     secrets: [SCRAPE_SECRET],
     maxOperationLabels: 200,
+    dependencyIntervalMs: 0,
   },
 };
 

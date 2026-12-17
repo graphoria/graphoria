@@ -80,6 +80,14 @@ afterAll(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
+const until = async (predicate: () => boolean, ms = 1_000) => {
+  const deadline = Date.now() + ms;
+  while (!predicate()) {
+    if (Date.now() > deadline) throw new Error("condition not met in time");
+    await Bun.sleep(5);
+  }
+};
+
 describe("the levels in /metrics", () => {
   it("reports the runtime levels at the first scrape", () => {
     const text = renderMetrics();
@@ -91,6 +99,12 @@ describe("the levels in /metrics", () => {
   it("holds no request in flight once it is answered", async () => {
     await send("POST", "/graphql", { query: "{ main_books { id } }" });
     expect(renderMetrics()).toContain('graphoria_http_requests_in_flight{route="graphql"} 0');
+  });
+
+  it("reports the database as up", async () => {
+    await until(() =>
+      renderMetrics().includes('graphoria_dependency_up{kind="database",name="default"} 1'),
+    );
   });
 
   it("stops every collector at shutdown", async () => {

@@ -134,6 +134,7 @@ describe.skipIf(!integrationEnabled)("tRPC surface", () => {
           endpoint: "/metrics",
           secrets: [SCRAPE_SECRET],
           maxOperationLabels: 200,
+          dependencyIntervalMs: 0,
         },
         tracing: {
           enabled: true,

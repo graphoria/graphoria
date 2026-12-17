@@ -156,6 +156,12 @@ const PANELS: Panel[] = [
     unit: "bytes",
   },
   {
+    title: "Dependencies up",
+    expr: "min by (kind, name) (graphoria_dependency_up)",
+    legend: "{{kind}} {{name}}",
+    unit: "short",
+  },
+  {
     title: "Metrics workers",
     expr: "sum by (state) (graphoria_metrics_workers)",
     legend: "{{state}}",

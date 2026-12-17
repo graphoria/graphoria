@@ -162,6 +162,12 @@ export const METRICS = {
     help: "Resident set size of the process.",
     labelNames: [],
   },
+  graphoria_dependency_up: {
+    type: "gauge",
+    aggregate: "min",
+    help: "1 while the readiness check of a database, Redis store or broker passes, 0 otherwise.",
+    labelNames: ["kind", "name"],
+  },
 } as const satisfies Record<string, MetricDefinition>;
 
 export type MetricName = keyof typeof METRICS;

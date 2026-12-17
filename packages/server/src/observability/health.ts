@@ -28,6 +28,17 @@ const runCheck = async ({ probe }: HealthCheck, timeoutMs: number) => {
   }
 };
 
+export const runChecks = (checks: readonly HealthCheck[], timeoutMs: number) =>
+  Promise.all(
+    checks.map(async (check) => {
+      try {
+        return { check, ok: (await runCheck(check, timeoutMs)) === true };
+      } catch (error) {
+        return { check, ok: false, error };
+      }
+    }),
+  );
+
 /**
  * Unauthenticated probes for an orchestrator. Liveness touches nothing, so a
  * dependency outage never gets the process restarted; readiness pings every
@@ -41,18 +52,14 @@ export const createHealthRoutes = ({ basePath, checks, timeoutMs }: HealthRoutes
   const live = () => new S200({ status: "ok" });
 
   const ready = async () => {
-    const results = await Promise.all(
-      checks().map(async (check) => {
-        let ok = false;
-        try {
-          ok = (await runCheck(check, timeoutMs)) === true;
-          if (!ok) log.warn({ kind: check.kind, name: check.name }, "readiness check failed");
-        } catch (error) {
-          log.warn({ kind: check.kind, name: check.name, err: error }, "readiness check failed");
-        }
-        return { kind: check.kind, ...(check.name ? { name: check.name } : {}), ok };
-      }),
-    );
+    const results = (await runChecks(checks(), timeoutMs)).map(({ check, ok, error }) => {
+      if (error !== undefined) {
+        log.warn({ kind: check.kind, name: check.name, err: error }, "readiness check failed");
+      } else if (!ok) {
+        log.warn({ kind: check.kind, name: check.name }, "readiness check failed");
+      }
+      return { kind: check.kind, ...(check.name ? { name: check.name } : {}), ok };
+    });
 
     const healthy = results.every((result) => result.ok);
     const body = { status: healthy ? "ok" : "unavailable", checks: results };

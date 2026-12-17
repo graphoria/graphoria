@@ -214,7 +214,9 @@ them: the boot fails on the others.
 
 A Prometheus exposition of what the server is doing, at `/metrics`. It ships **off**: set
 `METRICS_ENABLED=true` to mount the route, and it is not mounted at all while off — a scrape gets
-`404`, not `401`.
+`404`, not `401`. `METRICS_DEPENDENCY_INTERVAL_MS` (default `15000`) is how often each process checks
+its databases, Redis stores and brokers for `graphoria_dependency_up`, in ms, counted from the end
+of the previous check; `0` turns the checks off, and the series with them.
 
 A scrape has to carry a credential, in the admin-secret header (`x-admin-secret` by default) or as
 `Authorization: Bearer <secret>`, because
@@ -286,6 +288,7 @@ and counting it against a caller ceiling would drop samples.
 | `graphoria_http_requests_in_flight`            | gauge     | `route`                                  | Requests to the API routes not yet answered. The count drops when the handler returns its `Response`, before a streamed body ends                                                                                    |
 | `graphoria_websockets_open`                    | gauge     |                                          | WebSocket connections open                                                                                                                                                                                           |
 | `graphoria_process_resident_memory_bytes`      | gauge     |                                          | Resident set size of the process                                                                                                                                                                                     |
+| `graphoria_dependency_up`                      | gauge     | `kind`, `name`                           | 1 while the readiness check of a database, Redis store or broker passes, 0 otherwise; each process pings once per `METRICS_DEPENDENCY_INTERVAL_MS`, so the state can be one interval old                             |
 
 To read every operation, whatever implements it:
 

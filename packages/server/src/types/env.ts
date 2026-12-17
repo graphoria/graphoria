@@ -70,6 +70,13 @@ export const EnvZod = z
     METRICS_ENDPOINT: z.string().default("/metrics"),
     METRICS_SECRET: secretList,
     METRICS_MAX_OPERATION_LABELS: z.coerce.number().int().min(1).default(200),
+    // The longest delay a timer takes: one set for longer fires at once.
+    METRICS_DEPENDENCY_INTERVAL_MS: z.coerce
+      .number()
+      .int()
+      .min(0)
+      .max(2_147_483_647)
+      .default(15_000),
     TRPC_ENABLED: z.stringbool().default(false),
     TRPC_ENDPOINT: z.string().default("/trpc"),
     TRPC_MAX_BATCH_SIZE: z.coerce.number().int().positive().default(10),
@@ -181,6 +188,7 @@ export const EnvZod = z
       endpoint: env.METRICS_ENDPOINT,
       secrets: env.METRICS_SECRET,
       maxOperationLabels: env.METRICS_MAX_OPERATION_LABELS,
+      dependencyIntervalMs: env.METRICS_DEPENDENCY_INTERVAL_MS,
     },
     trpc: {
       enabled: env.TRPC_ENABLED,

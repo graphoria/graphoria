@@ -325,6 +325,7 @@ describe("EnvZod metrics", () => {
       endpoint: "/metrics",
       secrets: [],
       maxOperationLabels: 200,
+      dependencyIntervalMs: 15000,
     });
   });
 
@@ -342,7 +343,27 @@ describe("EnvZod metrics", () => {
       endpoint: "/_metrics",
       secrets: ["new", "old"],
       maxOperationLabels: 50,
+      dependencyIntervalMs: 15000,
     });
+  });
+
+  it("reads the dependency interval, accepts 0 and refuses a negative or fractional one", () => {
+    expect(
+      EnvZod.parse({ ...baseEnv, METRICS_DEPENDENCY_INTERVAL_MS: "0" }).metrics
+        .dependencyIntervalMs,
+    ).toBe(0);
+    expect(() => EnvZod.parse({ ...baseEnv, METRICS_DEPENDENCY_INTERVAL_MS: "-1" })).toThrow();
+    expect(() => EnvZod.parse({ ...baseEnv, METRICS_DEPENDENCY_INTERVAL_MS: "1.5" })).toThrow();
+  });
+
+  it("accepts the longest timer delay as the dependency interval and refuses one past it", () => {
+    expect(
+      EnvZod.parse({ ...baseEnv, METRICS_DEPENDENCY_INTERVAL_MS: "2147483647" }).metrics
+        .dependencyIntervalMs,
+    ).toBe(2_147_483_647);
+    expect(() =>
+      EnvZod.parse({ ...baseEnv, METRICS_DEPENDENCY_INTERVAL_MS: "2147483648" }),
+    ).toThrow();
   });
 
   it("rejects a cap below one", () => {

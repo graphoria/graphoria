@@ -60,7 +60,8 @@ import { actorFromSession, audit } from "./logging/audit";
 import { IDLE_TIMEOUT_S, pauseIdleTimeout } from "./idleTimeout";
 import { databaseAdapters } from "./databases/core/function-mapping";
 import { recordPoolSizes } from "./observability/dbMetrics";
-import { createHealthRoutes } from "./observability/health";
+import { startDependencyChecks } from "./observability/dependencyMetrics";
+import { createHealthRoutes, type HealthCheck } from "./observability/health";
 import {
   configureMetrics,
   incMetric,
@@ -603,41 +604,42 @@ const createGraphQLServer = async (env: Env) => {
         logger("graphoria").warn({ store: name }, "cache store is declared but nothing reads it");
       }
     }
+    const readinessChecks = (): HealthCheck[] => [
+      ...analyzedConfiguration.databases.map((database) => ({
+        kind: "database",
+        name: database.name,
+        probe: async () => {
+          const connection = databasesConnections[database.name];
+          if (!connection) return false;
+          await pingConnection(connection, database.type);
+          return true;
+        },
+      })),
+      ...redisStores.map((name) => ({
+        kind: "redis",
+        name,
+        // The token store answers on the connections it holds, rather than on a
+        // cache pool opened only to probe it.
+        probe:
+          name === env.authStore
+            ? () => tokenRepository.ping()
+            : async () =>
+                (await getCacheRedisClient(
+                  projectConfiguration.caches.stores[name]!.url,
+                ).ping()) === "PONG",
+      })),
+      ...(queueManager?.connections() ?? []).map(({ type, name, connected }) => ({
+        kind: type,
+        name,
+        probe: () => connected,
+      })),
+    ];
     Object.assign(
       routes,
       createHealthRoutes({
         basePath: prefixes.health,
         timeoutMs: HEALTH_CHECK_TIMEOUT_MS,
-        checks: () => [
-          ...analyzedConfiguration.databases.map((database) => ({
-            kind: "database",
-            name: database.name,
-            probe: async () => {
-              const connection = databasesConnections[database.name];
-              if (!connection) return false;
-              await pingConnection(connection, database.type);
-              return true;
-            },
-          })),
-          ...redisStores.map((name) => ({
-            kind: "redis",
-            name,
-            // The token store answers on the connections it holds, rather than on a
-            // cache pool opened only to probe it.
-            probe:
-              name === env.authStore
-                ? () => tokenRepository.ping()
-                : async () =>
-                    (await getCacheRedisClient(
-                      projectConfiguration.caches.stores[name]!.url,
-                    ).ping()) === "PONG",
-          })),
-          ...(queueManager?.connections() ?? []).map(({ type, name, connected }) => ({
-            kind: type,
-            name,
-            probe: () => connected,
-          })),
-        ],
+        checks: readinessChecks,
       }),
     );
 
@@ -852,6 +854,11 @@ const createGraphQLServer = async (env: Env) => {
     if (env.metrics.enabled) {
       levelStops.push(
         startRuntimeMetrics(),
+        startDependencyChecks({
+          checks: readinessChecks,
+          timeoutMs: HEALTH_CHECK_TIMEOUT_MS,
+          intervalMs: env.metrics.dependencyIntervalMs,
+        }),
         onScrape(() => setGauge("graphoria_websockets_open", {}, openCount())),
       );
     }
