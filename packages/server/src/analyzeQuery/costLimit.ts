@@ -212,6 +212,19 @@ export const estimateQueryCost = (
   pageLimits: CostPageLimits,
 ): number => costliestOperation(document, schema, variables, pageLimits).cost;
 
+const overBudget = (
+  cost: number,
+  operation: OperationDefinitionNode | undefined,
+  maxCost: number,
+): GraphQLError => {
+  const operationName = operation?.name?.value ?? "anonymous";
+
+  return new GraphQLError(
+    `Estimated query cost of ${cost} exceeds the maximum allowed cost of ${maxCost} (operation: "${operationName}"). Raise MAX_QUERY_COST to allow more expensive queries.`,
+    { nodes: operation ? [operation] : undefined },
+  );
+};
+
 /**
  * Reject a document whose estimated cost exceeds `maxCost`. Returns `null` when
  * it is within budget.
@@ -225,12 +238,25 @@ export const checkQueryCost = (
 ): GraphQLError | null => {
   const { cost, operation } = costliestOperation(document, schema, variables, pageLimits);
 
-  if (cost <= maxCost) return null;
+  return cost <= maxCost ? null : overBudget(cost, operation, maxCost);
+};
 
-  const operationName = operation?.name?.value ?? "anonymous";
+/**
+ * The cost and the verdict of one walk. `error` is `checkQueryCost`'s, but only
+ * above a positive `maxCost`: 0 here means no limit, so a caller can score a
+ * document it does not limit.
+ */
+export const scoreQueryCost = (
+  document: DocumentNode,
+  schema: GraphQLSchema,
+  variables: Record<string, unknown>,
+  pageLimits: CostPageLimits,
+  maxCost: number,
+): { cost: number; error: GraphQLError | null } => {
+  const { cost, operation } = costliestOperation(document, schema, variables, pageLimits);
 
-  return new GraphQLError(
-    `Estimated query cost of ${cost} exceeds the maximum allowed cost of ${maxCost} (operation: "${operationName}"). Raise MAX_QUERY_COST to allow more expensive queries.`,
-    { nodes: operation ? [operation] : undefined },
-  );
+  return {
+    cost,
+    error: maxCost > 0 && cost > maxCost ? overBudget(cost, operation, maxCost) : null,
+  };
 };

@@ -101,6 +101,18 @@ export const METRICS = {
     help: "GraphQL operations rejected before execution.",
     labelNames: ["reason"],
   },
+  graphoria_graphql_document_cost: {
+    type: "histogram",
+    help: "Estimated cost of accepted documents.",
+    labelNames: [],
+    buckets: [10, 100, 1000, 10000, 100000, 1000000, 10000000],
+  },
+  graphoria_graphql_document_depth: {
+    type: "histogram",
+    help: "Depth of the deepest operation of accepted documents.",
+    labelNames: [],
+    buckets: [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 16, 20],
+  },
   graphoria_handler_operations_total: {
     type: "counter",
     help: "Operations run by a handler, by outcome.",

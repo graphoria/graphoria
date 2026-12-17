@@ -1,6 +1,12 @@
 import { GraphQLError, Kind } from "graphql";
 
-import type { ASTNode, ASTVisitor, FragmentDefinitionNode, ValidationContext } from "graphql";
+import type {
+  ASTNode,
+  ASTVisitor,
+  DocumentNode,
+  FragmentDefinitionNode,
+  ValidationContext,
+} from "graphql";
 
 import { collectFragments } from "./fragments";
 
@@ -128,3 +134,30 @@ export const depthLimitRule =
       },
     };
   };
+
+const documentDepths = new WeakMap<DocumentNode, number>();
+
+/**
+ * The depth of a document's deepest operation, counted as `depthLimitRule`
+ * counts it but without a limit to stop at. Measured once per parsed document.
+ */
+export const documentDepth = (document: DocumentNode): number => {
+  const known = documentDepths.get(document);
+  if (known !== undefined) return known;
+
+  const walk = {
+    fragments: collectFragments(document),
+    maxDepth: Infinity,
+    fragmentDepths: new Map<string, number>(),
+  };
+
+  let deepest = 0;
+  for (const def of document.definitions) {
+    if (def.kind !== Kind.OPERATION_DEFINITION) continue;
+
+    deepest = Math.max(deepest, computeDepth(def, 0, walk, new Set<string>()));
+  }
+
+  documentDepths.set(document, deepest);
+  return deepest;
+};

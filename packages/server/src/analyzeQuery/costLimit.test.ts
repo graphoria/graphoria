@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { buildSchema, parse } from "graphql";
 
-import { checkQueryCost, estimateQueryCost } from "./costLimit";
+import { checkQueryCost, estimateQueryCost, scoreQueryCost } from "./costLimit";
 
 const schema = buildSchema(`
   type Query {
@@ -181,6 +181,23 @@ describe("checkQueryCost", () => {
     expect(check(mutation, 50)).toBeNull();
     expect(check(mutation, 10)?.message).toContain(
       "Estimated query cost of 50 exceeds the maximum allowed cost of 10",
+    );
+  });
+});
+
+describe("scoreQueryCost", () => {
+  const doc = parse(`{ tasks { id comments { id } } }`);
+
+  it("scores a document, and refuses it only above a positive limit", () => {
+    const expected = estimateQueryCost(doc, schema, {}, pageLimits);
+
+    expect(scoreQueryCost(doc, schema, {}, pageLimits, 0)).toEqual({ cost: expected, error: null });
+    expect(scoreQueryCost(doc, schema, {}, pageLimits, expected)).toEqual({
+      cost: expected,
+      error: null,
+    });
+    expect(scoreQueryCost(doc, schema, {}, pageLimits, expected - 1).error?.message).toBe(
+      checkQueryCost(doc, schema, {}, pageLimits, expected - 1)?.message,
     );
   });
 });

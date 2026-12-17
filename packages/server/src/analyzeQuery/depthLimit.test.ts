@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { buildSchema, parse, specifiedRules, validate } from "graphql";
 
-import { depthLimitRule } from "./depthLimit";
+import { depthLimitRule, documentDepth } from "./depthLimit";
 
 const schema = buildSchema(`
   type Query {
@@ -352,5 +352,18 @@ describe("depthLimitRule — a fragment spread more than once", () => {
 
     expect(validate(schema, parse(query), [depthLimitRule(1_000)])).toHaveLength(0);
     expect(performance.now() - started).toBeLessThan(500);
+  });
+});
+
+describe("documentDepth", () => {
+  it("measures a document's depth as the limit counts it", () => {
+    expect(documentDepth(parse("{ a { b { c } } }"))).toBe(3);
+    expect(documentDepth(parse("query { ...F } fragment F on Query { a { b } }"))).toBe(2);
+    expect(documentDepth(parse("{ a { __typename } }"))).toBe(1);
+    expect(documentDepth(parse("query A { a } query B { a { b { c { d } } } }"))).toBe(4);
+  });
+
+  it("measures past any limit", () => {
+    expect(documentDepth(parse(`{ ${"a { ".repeat(30)}b${" }".repeat(30)} }`))).toBe(31);
   });
 });

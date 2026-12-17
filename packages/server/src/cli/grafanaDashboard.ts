@@ -70,6 +70,18 @@ const PANELS: Panel[] = [
     unit: "ops",
   },
   {
+    title: "Document cost p99",
+    expr: "histogram_quantile(0.99, sum by (le) (rate(graphoria_graphql_document_cost_bucket[$__rate_interval])))",
+    legend: "p99",
+    unit: "short",
+  },
+  {
+    title: "Document depth p99",
+    expr: "histogram_quantile(0.99, sum by (le) (rate(graphoria_graphql_document_depth_bucket[$__rate_interval])))",
+    legend: "p99",
+    unit: "short",
+  },
+  {
     title: "Rate-limit rejections/s",
     expr: "sum by (role) (rate(graphoria_rate_limit_rejections_total[$__rate_interval]))",
     legend: "{{role}}",

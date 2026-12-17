@@ -15,6 +15,9 @@ import { buildSchema, introspectionFromSchema } from "graphql";
 
 import type { BunRequest } from "bun";
 
+import * as costLimit from "../../analyzeQuery/costLimit";
+import * as depthLimit from "../../analyzeQuery/depthLimit";
+
 import { databaseAdapters } from "../../databases/core/function-mapping";
 import { unsafeProcedureError } from "../../databases/core/procedureErrors";
 import type { AnalysisResult } from "../../analyzeQuery/types";
@@ -24,7 +27,14 @@ import type { Auth } from "../../types/configuration";
 
 import { fragmentFanOut } from "../../__test/fragmentFanOut";
 import { attributeOf, installSpanSink, stringAttribute } from "../../__test/spanSink";
-import { configureMetrics, createRegistry, setMetricsRegistry } from "../../observability/metrics";
+import {
+  configureMetrics,
+  createRegistry,
+  mergeSnapshots,
+  renderSnapshot,
+  setMetricsRegistry,
+  snapshotMetrics,
+} from "../../observability/metrics";
 import { startSpan, withActiveSpan } from "../../observability/tracing";
 import { EntitySource } from "../../types/resolver";
 import { procedureBlockMessage } from "./procedureBlock";
@@ -3262,6 +3272,110 @@ describe("handleGraphQLRequestFactory — metrics", () => {
     factory.hasErrors("query { users { id name } }");
 
     expect(registry.render()).not.toContain("graphoria_graphql_rejections_total");
+  });
+
+  describe("document cost and depth", () => {
+    // oxlint-disable-next-line typescript/no-explicit-any
+    let env: any;
+    let previousCost: number;
+
+    beforeEach(async () => {
+      ({ env } = await import("../../singletons/env"));
+      previousCost = env.maxQueryCost;
+      env.maxQueryCost = 0;
+    });
+
+    afterEach(() => {
+      env.maxQueryCost = previousCost;
+    });
+
+    it("records the depth and cost of an accepted document, with MAX_QUERY_COST at 0", () => {
+      factoryFn(buildEntities()).hasErrors("{ users { id } }");
+
+      const text = registry.render();
+      expect(text).toContain("graphoria_graphql_document_depth_count 1");
+      expect(text).toContain("graphoria_graphql_document_cost_count 1");
+    });
+
+    it("records nothing for a refused document", () => {
+      factoryFn(buildEntities()).hasErrors(`
+        query Deep {
+          users { posts { comments { replies { replies { replies { replies { replies { id } } } } } } } }
+        }
+      `);
+
+      expect(registry.render()).not.toContain("graphoria_graphql_document_depth_count");
+      expect(registry.render()).not.toContain("graphoria_graphql_document_cost_count");
+    });
+
+    const paged = "query ($limit: Int) { users(limit: $limit) { id name } }";
+
+    it.each([Number.POSITIVE_INFINITY, -1])(
+      "records no cost for a limit of %p, and still records the depth",
+      (limit) => {
+        factoryFn(buildEntities()).hasErrors(paged, { variables: { limit } });
+
+        const text = registry.render();
+        expect(text).toContain("graphoria_graphql_document_depth_count 1");
+        expect(text).not.toContain("graphoria_graphql_document_cost_count");
+      },
+    );
+
+    it("keeps the cost sum finite for a limit of 1e308, through the CLI's IPC", () => {
+      const factory = factoryFn(buildEntities());
+      const single = "query ($limit: Int) { users(limit: $limit) { id } }";
+      factory.hasErrors(single, { variables: { limit: 1e308 } });
+      factory.hasErrors(single, { variables: { limit: 1e308 } });
+
+      const text = registry.render();
+      expect(text).toContain("graphoria_graphql_document_cost_count 2");
+
+      const sent = JSON.parse(JSON.stringify(snapshotMetrics()));
+      const rendered = renderSnapshot(mergeSnapshots([sent]));
+      expect(rendered).toContain("graphoria_graphql_document_cost_count 2");
+      const samples = rendered
+        .split("\n")
+        .filter((line) => line && !line.startsWith("#"))
+        .map((line) => line.slice(line.lastIndexOf(" ") + 1));
+      expect(samples).not.toContain("null");
+      for (const value of samples) expect(Number.isFinite(Number(value))).toBe(true);
+    });
+
+    it("records neither depth nor cost for a document refused for its cost", () => {
+      env.maxQueryCost = 1;
+
+      const result = factoryFn(buildEntities()).hasErrors(paged, { variables: { limit: 100 } });
+
+      expect(result.hasErrors).toBe(true);
+      expect(registry.render()).not.toContain("graphoria_graphql_document_depth_count");
+      expect(registry.render()).not.toContain("graphoria_graphql_document_cost_count");
+    });
+
+    it("records nothing for a document checked without the limits", () => {
+      factoryFn(buildEntities()).hasErrors("{ users { id } }", {
+        enforceDepthLimit: false,
+        enforceCostLimit: false,
+        operator: true,
+      });
+
+      expect(registry.render()).not.toContain("graphoria_graphql_document_");
+    });
+
+    it("walks the document for nothing while metrics are off and MAX_QUERY_COST is 0", () => {
+      configureMetrics({ enabled: false });
+      const score = spyOn(costLimit, "scoreQueryCost");
+      const depth = spyOn(depthLimit, "documentDepth");
+
+      try {
+        factoryFn(buildEntities()).hasErrors("{ users { id } }");
+
+        expect(score).not.toHaveBeenCalled();
+        expect(depth).not.toHaveBeenCalled();
+      } finally {
+        score.mockRestore();
+        depth.mockRestore();
+      }
+    });
   });
 });
 

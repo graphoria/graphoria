@@ -67,6 +67,8 @@ Over the limit answers a validation error naming both numbers:
 Query depth of 12 exceeds the maximum allowed depth of 8 (operation: "Feed"). Raise MAX_QUERY_DEPTH to allow deeper queries.
 ```
 
+With metrics on, `graphoria_graphql_document_depth` shows how deep the documents callers send are; set the limit above the tail you want to keep.
+
 **`AI_MCP_MAX_QUERY_DEPTH` overrides it for the MCP endpoint only.** An agent exploring a schema
 legitimately writes deeper queries than an application does. Unset, MCP runs on `MAX_QUERY_DEPTH`;
 set, it replaces that value for `/mcp` rather than being capped by it, so it can be raised as well
@@ -274,6 +276,8 @@ because an agent legitimately writes deeper queries than an application does; no
 argument for asking a database for more rows, so `/mcp` and the agent are scored against the same
 budget as any other caller. Full derivation, including the one legitimate query shape it rejects, is
 under [Bounding how much one query asks for](./CONFIGURATION.md#bounding-how-much-one-query-asks-for).
+
+With metrics on, `graphoria_graphql_document_cost` records each accepted document's estimate, even while `MAX_QUERY_COST` is `0`; read its tail before you turn the limit on.
 
 A document with named fragments is bounded whether or not `MAX_QUERY_COST` is set. A fragment can be
 spread under many fields, so a few lines can describe a tree of millions of selections, each of which
