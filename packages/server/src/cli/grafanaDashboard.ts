@@ -113,6 +113,12 @@ const PANELS: Panel[] = [
     legend: "{{consumer}} {{outcome}}",
     unit: "mps",
   },
+  {
+    title: "Metrics workers",
+    expr: "sum by (state) (graphoria_metrics_workers)",
+    legend: "{{state}}",
+    unit: "short",
+  },
 ];
 
 // The uid grafana/datasources.yml gives Prometheus.

@@ -262,6 +262,7 @@ and counting it against a caller ceiling would drop samples.
 | `graphoria_queue_messages_published_total`     | counter   | `broker`, `publisher`, `outcome`         | Messages handed to a broker. `outcome: "error"`: the publish answered `false`                        |
 | `graphoria_queue_messages_consumed_total`      | counter   | `broker`, `queue`, `consumer`, `outcome` | Messages delivered. `error`: the handler threw; only RabbitMQ nacks the message                      |
 | `graphoria_build_info`                         | gauge     | `version`, `bun_version`                 | Always `1`: the Graphoria and Bun versions this process runs                                         |
+| `graphoria_metrics_workers`                    | gauge     | `state`                                  | Workers in this scrape: `answered` in time, `stale` (previous numbers used) or `missing` (none yet)  |
 
 To read every operation, whatever implements it:
 

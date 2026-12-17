@@ -107,6 +107,12 @@ export const METRICS = {
     labelNames: ["bun_version", "version"],
     aggregate: "max",
   },
+  graphoria_metrics_workers: {
+    type: "gauge",
+    help: "Workers whose numbers this scrape holds, by how fresh they are.",
+    labelNames: ["state"],
+    aggregate: "sum",
+  },
 } as const satisfies Record<string, MetricDefinition>;
 
 export type MetricName = keyof typeof METRICS;
