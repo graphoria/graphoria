@@ -126,6 +126,18 @@ const PANELS: Panel[] = [
     unit: "short",
   },
   {
+    title: "AI call p95",
+    expr: "histogram_quantile(0.95, sum by (le, model) (rate(graphoria_ai_request_duration_seconds_bucket[$__rate_interval])))",
+    legend: "{{model}}",
+    unit: "s",
+  },
+  {
+    title: "AI tokens/s",
+    expr: "sum by (direction) (rate(graphoria_ai_tokens_total[$__rate_interval]))",
+    legend: "{{direction}}",
+    unit: "short",
+  },
+  {
     title: "Queue messages published/s",
     expr: "sum by (publisher, outcome) (rate(graphoria_queue_messages_published_total[$__rate_interval]))",
     legend: "{{publisher}} {{outcome}}",

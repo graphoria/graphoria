@@ -1,4 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
+import type { Usage } from "@anthropic-ai/sdk/resources/messages";
 
 import type { ChatResult, Message, Provider, ToolCall, ToolDefinition } from "@graphoria/server";
 
@@ -6,6 +7,17 @@ export interface AnthropicConfig {
   apiKey: string;
   model: string;
   maxTokens?: number;
+}
+
+/** Cached tokens are input the model read too: they count with the fresh ones. */
+export function anthropicUsage(usage: Usage): NonNullable<ChatResult["usage"]> {
+  return {
+    inputTokens:
+      (usage.input_tokens ?? 0) +
+      (usage.cache_creation_input_tokens ?? 0) +
+      (usage.cache_read_input_tokens ?? 0),
+    outputTokens: usage.output_tokens ?? 0,
+  };
 }
 
 function toAnthropicTool(t: ToolDefinition): Anthropic.Tool {
@@ -112,7 +124,12 @@ export function makeAnthropic(cfg: AnthropicConfig): Provider {
         }
       }
 
-      return { content, toolCalls, finishReason: res.stop_reason ?? undefined };
+      return {
+        content,
+        toolCalls,
+        finishReason: res.stop_reason ?? undefined,
+        usage: anthropicUsage(res.usage),
+      };
     },
   };
 }

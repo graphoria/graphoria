@@ -12,6 +12,7 @@ import { introspectionLimitRule } from "../analyzeQuery/introspectionLimit";
 import { categorizeSqlType, isNumericType } from "../databases/sqlTypeUtils";
 import { columnFieldName } from "../databases/transformers/graphqlName";
 import { logger } from "../logging";
+import { incMetric, observeMetric } from "../observability/metrics";
 
 export type { GetSchemaReturn } from "../configuration/getSchemas";
 
@@ -52,6 +53,8 @@ export type Agent = (prompt: string, caller: AgentCaller) => Promise<AgentAnswer
 
 export type AiToolDeps = {
   logger: typeof logger;
+  incMetric: typeof incMetric;
+  observeMetric: typeof observeMetric;
   checkQueryCost: typeof checkQueryCost;
   depthLimitRule: typeof depthLimitRule;
   introspectionLimitRule: typeof introspectionLimitRule;
@@ -90,6 +93,7 @@ export type ChatResult = {
   toolCalls: ToolCall[];
   /** The provider's stop reason, when it reports one: `length` explains an empty reply. */
   finishReason?: string;
+  usage?: { inputTokens: number; outputTokens: number };
 };
 
 export type Provider = {

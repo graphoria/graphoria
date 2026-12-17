@@ -195,6 +195,17 @@ export const METRICS = {
     help: "Subscription polls that threw.",
     labelNames: [],
   },
+  graphoria_ai_request_duration_seconds: {
+    type: "histogram",
+    help: "Calls to the LLM provider, by outcome.",
+    labelNames: ["model", "outcome", "provider"],
+    buckets: [0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300],
+  },
+  graphoria_ai_tokens_total: {
+    type: "counter",
+    help: "Tokens the LLM provider reported, by direction.",
+    labelNames: ["direction", "model", "provider"],
+  },
   graphoria_dependency_up: {
     type: "gauge",
     aggregate: "min",

@@ -456,6 +456,29 @@ describe("histogram buckets", () => {
       ([, le, count]) => [le, Number(count)],
     );
 
+  it("renders the edges a histogram declares", () => {
+    const registry = createRegistry();
+    registry.observe(
+      "graphoria_ai_request_duration_seconds",
+      { model: "m", outcome: "success", provider: "p" },
+      200,
+    );
+
+    expect(edges(registry.render(), "graphoria_ai_request_duration_seconds")).toEqual([
+      ["0.25", 0],
+      ["0.5", 0],
+      ["1", 0],
+      ["2.5", 0],
+      ["5", 0],
+      ["10", 0],
+      ["30", 0],
+      ["60", 0],
+      ["120", 0],
+      ["300", 1],
+      ["+Inf", 1],
+    ]);
+  });
+
   it("renders the default edges, from 1 ms to 60 s", () => {
     const registry = createRegistry();
     registry.observe(

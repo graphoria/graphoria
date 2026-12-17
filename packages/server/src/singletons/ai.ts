@@ -11,7 +11,7 @@ import { categorizeSqlType, isNumericType } from "../databases/sqlTypeUtils";
 import { columnFieldName } from "../databases/transformers/graphqlName";
 import { logger } from "../logging";
 import { audit } from "../logging/audit";
-import { isMetricsEnabled } from "../observability/metrics";
+import { incMetric, isMetricsEnabled, observeMetric } from "../observability/metrics";
 import { countingErrors } from "../observability/operationErrors";
 import { S429 } from "../utils/responses";
 import { env } from "./env";
@@ -38,6 +38,8 @@ export const importAiPackage = async (): Promise<AiPackage | undefined> => {
 /** The runtime the package's tools need, assembled from the server's own pieces. */
 export const makeAiToolDeps = (env: Env): AiToolDeps => ({
   logger,
+  incMetric,
+  observeMetric,
   checkQueryCost,
   depthLimitRule,
   introspectionLimitRule,

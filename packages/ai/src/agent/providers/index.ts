@@ -64,6 +64,19 @@ export const setProvider = (provider: Provider | null): void => {
   override = provider;
 };
 
+/** The labels an LLM call's metrics carry: the provider key and the model in use. */
+export function providerLabels(): { provider: string; model: string } {
+  if (override) return { provider: "custom", model: "custom" };
+
+  const provider = (process.env.LLM_PROVIDER ?? "ollama").toLowerCase();
+  const model =
+    process.env.LLM_MODEL ??
+    (provider === "ollama" ? process.env.OLLAMA_MODEL : undefined) ??
+    (DEFAULT_MODELS as Record<string, string | undefined>)[provider] ??
+    provider;
+  return { provider, model };
+}
+
 /**
  * Resolve the active LLM provider from `LLM_PROVIDER` (default "ollama").
  * The provider module (and its SDK) is dynamically imported on demand, so

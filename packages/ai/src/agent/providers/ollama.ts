@@ -63,9 +63,21 @@ interface OllamaMessage {
   tool_name?: string;
 }
 
-interface OllamaChatResponse {
+export interface OllamaChatResponse {
   message: { role: "assistant"; content: string; tool_calls?: OllamaToolCall[] };
   done_reason?: string;
+  prompt_eval_count?: number;
+  eval_count?: number;
+}
+
+export function ollamaUsage(response: OllamaChatResponse): ChatResult["usage"] {
+  if (response.prompt_eval_count === undefined && response.eval_count === undefined) {
+    return undefined;
+  }
+  return {
+    inputTokens: response.prompt_eval_count ?? 0,
+    outputTokens: response.eval_count ?? 0,
+  };
 }
 
 /** Serialize normalized history → Ollama's wire shape (tool results keyed by tool_name). */
@@ -131,6 +143,11 @@ export const ollamaProvider: Provider = {
       function: { name: tc.function.name, arguments: tc.function.arguments },
     }));
 
-    return { content: data.message.content ?? "", toolCalls, finishReason: data.done_reason };
+    return {
+      content: data.message.content ?? "",
+      toolCalls,
+      finishReason: data.done_reason,
+      usage: ollamaUsage(data),
+    };
   },
 };
