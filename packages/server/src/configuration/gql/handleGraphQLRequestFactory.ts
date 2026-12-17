@@ -34,7 +34,7 @@ import type { CallerContext } from "../rest/handleRESTRequestFactory";
 
 import { analyzeQuery } from "../../analyzeQuery";
 import { scoreQueryCost } from "../../analyzeQuery/costLimit";
-import { depthLimitRule, documentDepth, isDepthLimitError } from "../../analyzeQuery/depthLimit";
+import { depthLimitRule, isDepthLimitError } from "../../analyzeQuery/depthLimit";
 import { CONTROL_FLOW_DIRECTIVES } from "../../analyzeQuery/directiveUtils";
 import { introspectionLimitRule } from "../../analyzeQuery/introspectionLimit";
 import { reservedVariableNamesRule } from "../../analyzeQuery/reservedVariables";
@@ -67,6 +67,7 @@ import { filterResultBySelection } from "../../utils/selection";
 import { handleAuthMeQuery, handleAuthMutation } from "./gqlAuthOperations";
 import { findProcedureBlock } from "./procedureBlock";
 import { logger } from "../../logging";
+import { recordDocument } from "../../observability/documentMetrics";
 import {
   incMetric,
   isMetricsEnabled,
@@ -98,10 +99,6 @@ export type FieldError = {
   path: string[];
   extensions: { code: ProcedureErrorCode; innerPath?: (string | number)[] };
 };
-
-// Far above the histogram's top bucket edge, so capping moves no observation, yet
-// small enough that the histogram's sum cannot reach Infinity by accumulation.
-const MAX_RECORDED_COST = 1e12;
 
 // Handle GraphQL query
 export const handleGraphQLRequestFactory = (
@@ -637,13 +634,8 @@ export const handleGraphQLRequestFactory = (
         });
       }
 
-      if (validationErrors.length === 0 && isMetricsEnabled()) {
-        if (enforceDepthLimit) {
-          observeMetric("graphoria_graphql_document_depth", {}, documentDepth(document));
-        }
-        if (cost !== undefined && Number.isFinite(cost) && cost >= 0) {
-          observeMetric("graphoria_graphql_document_cost", {}, Math.min(cost, MAX_RECORDED_COST));
-        }
+      if (validationErrors.length === 0) {
+        recordDocument(document, { depth: enforceDepthLimit, cost });
       }
 
       return {

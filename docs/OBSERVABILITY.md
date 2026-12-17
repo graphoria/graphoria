@@ -470,8 +470,7 @@ deliveries, not per client, by `graphoria_queue_messages_consumed_total`, as bef
 Two other gaps in `graphoria_graphql_rejections_total`: the console's `/api/graphql` and the
 `graphql_execute` tool of the agent and of MCP parse a document before they validate it, so a
 document that does not parse counts no `syntax`. With the MCP depth limit set, the tool's own
-validation, depth and cost refusals are not counted either, and its accepted queries record no
-depth and no cost.
+validation, depth and cost refusals are not counted either.
 
 ### Alerting
 

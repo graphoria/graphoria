@@ -6,13 +6,14 @@ import type { GetSchemaReturn, SchemaEntities } from "../configuration/getSchema
 import type { ConsumeResult } from "../utils/rateLimit";
 import type { SessionContext } from "../utils/sessionVariables";
 
-import { checkQueryCost } from "../analyzeQuery/costLimit";
+import { scoreQueryCost } from "../analyzeQuery/costLimit";
 import { depthLimitRule } from "../analyzeQuery/depthLimit";
 import { introspectionLimitRule } from "../analyzeQuery/introspectionLimit";
 import { categorizeSqlType, isNumericType } from "../databases/sqlTypeUtils";
 import { columnFieldName } from "../databases/transformers/graphqlName";
 import { logger } from "../logging";
-import { incMetric, observeMetric } from "../observability/metrics";
+import { recordDocument } from "../observability/documentMetrics";
+import { incMetric, isMetricsEnabled, observeMetric } from "../observability/metrics";
 
 export type { GetSchemaReturn } from "../configuration/getSchemas";
 
@@ -55,7 +56,9 @@ export type AiToolDeps = {
   logger: typeof logger;
   incMetric: typeof incMetric;
   observeMetric: typeof observeMetric;
-  checkQueryCost: typeof checkQueryCost;
+  isMetricsEnabled: typeof isMetricsEnabled;
+  scoreQueryCost: typeof scoreQueryCost;
+  recordDocument: typeof recordDocument;
   depthLimitRule: typeof depthLimitRule;
   introspectionLimitRule: typeof introspectionLimitRule;
   categorizeSqlType: typeof categorizeSqlType;

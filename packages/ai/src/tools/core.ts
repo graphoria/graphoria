@@ -262,16 +262,19 @@ export const makeValidateQuery =
     ]);
     if (errors.length > 0) return { hasErrors: true, validationErrors: errors };
 
-    if (deps.maxQueryCost > 0) {
-      const costError = deps.checkQueryCost(
+    let cost: number | undefined;
+    if (deps.maxQueryCost > 0 || deps.isMetricsEnabled()) {
+      const scored = deps.scoreQueryCost(
         document,
         role.schema,
         variables ?? {},
         { defaultPageSize: deps.defaultPageSize, maxPageSize: deps.maxPageSize },
         deps.maxQueryCost,
       );
-      if (costError) return { hasErrors: true, validationErrors: [costError] };
+      if (scored.error) return { hasErrors: true, validationErrors: [scored.error] };
+      cost = scored.cost;
     }
+    deps.recordDocument(document, { depth: true, cost });
 
     return { hasErrors: false, validationErrors: errors };
   };
