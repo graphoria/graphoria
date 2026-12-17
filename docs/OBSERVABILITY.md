@@ -423,9 +423,26 @@ already injects them into its pods sets one graphoria-specific variable and inhe
 | `OTEL_EXPORTER_OTLP_HEADERS`  | _(empty)_               | `k=v,k2=v2`, sent on every export — an API key for a hosted collector   |
 | `OTEL_SERVICE_NAME`           | `graphoria`             | The OTLP resource's `service.name`                                      |
 | `OTEL_TRACES_SAMPLER_ARG`     | `1`                     | Head-sampling ratio, `0`–`1`. See [Sampling](#sampling)                 |
+| `OTEL_RESOURCE_ATTRIBUTES`    | _(empty)_               | `k=v,k2=v2` added to the resource, values percent-decoded               |
 
 The resource also carries `service.version`, taken from the running package's version, so a trace
 names the build it came from.
+
+It also carries `service.instance.id`, a random UUID each process makes at boot, so a span says
+which process sent it. Set `service.instance.id` in `OTEL_RESOURCE_ATTRIBUTES` to name it yourself.
+Every other attribute there is added as given; `service.name` and `service.version` are not
+replaced, so use `OTEL_SERVICE_NAME` for the name. A value that is not `key=value` pairs is ignored
+whole, with one warning. On Kubernetes, the downward API gives each pod its own name:
+
+```yaml
+env:
+  - name: POD_NAME
+    valueFrom:
+      fieldRef:
+        fieldPath: metadata.name
+  - name: OTEL_RESOURCE_ATTRIBUTES
+    value: k8s.pod.name=$(POD_NAME)
+```
 
 There is no new runtime dependency: the ids, the W3C propagation and the OTLP payload are written by
 hand, the same way the Prometheus exposition above is.

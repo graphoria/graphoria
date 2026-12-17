@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
 
 import type { Tracer } from "./tracing";
 
@@ -6,7 +6,9 @@ import {
   activeSpanContext,
   configureTracing,
   createTracer,
+  flushSpans,
   formatTraceparent,
+  parseResourceAttributes,
   parseTraceparent,
   setTracer,
   startSpan,
@@ -434,6 +436,146 @@ describe("batching", () => {
 
     expect(attempts).toBe(1);
     expect(warnings).toHaveLength(1);
+  });
+});
+
+describe("resource attributes", () => {
+  afterEach(() => {
+    configureTracing({
+      enabled: false,
+      endpoint: "http://localhost:4318",
+      headers: "",
+      serviceName: "graphoria",
+      sampleRatio: 1,
+    });
+  });
+
+  const warnings = () => {
+    const lines: unknown[] = [];
+    return { lines, log: { warn: (record: unknown) => lines.push(record) } as never };
+  };
+
+  it.each<[string, Record<string, string>]>([
+    [
+      "k8s.pod.name=api-7f9c,deployment.environment=prod%20eu",
+      { "k8s.pod.name": "api-7f9c", "deployment.environment": "prod eu" },
+    ],
+    ["", {}],
+    [" a = 1 , b=2 ", { a: "1", b: "2" }],
+  ])("reads %p", (value, expected) => {
+    const { log } = warnings();
+
+    expect(parseResourceAttributes(value, log)).toEqual(expected);
+  });
+
+  it.each(["a=1,b", "a=%zz", "=1"])("drops %p whole, and warns once", (value) => {
+    const { lines, log } = warnings();
+
+    expect(parseResourceAttributes(value, log)).toEqual({});
+    expect(lines).toHaveLength(1);
+  });
+
+  it("exports service.instance.id and the operator's attributes, and keeps service.name and service.version", async () => {
+    const { tracer, sent } = tracerWith({
+      resourceAttributes: {
+        "service.instance.id": "i-1",
+        "k8s.pod.name": "p",
+        "service.name": "x",
+        "service.version": "9",
+      },
+    });
+    tracer.startSpan("root").end();
+    await tracer.flush();
+
+    const attributes = (
+      JSON.parse(sent[0]!.body) as {
+        resourceSpans: {
+          resource: { attributes: { key: string; value: { stringValue: string } }[] };
+        }[];
+      }
+    ).resourceSpans[0]!.resource.attributes;
+    const byKey = Object.fromEntries(attributes.map((a) => [a.key, a.value.stringValue]));
+
+    expect(byKey).toEqual({
+      "service.name": "graphoria",
+      "service.version": "1.2.3",
+      "service.instance.id": "i-1",
+      "k8s.pod.name": "p",
+    });
+    expect(attributes.map((a) => a.key).slice(0, 3)).toEqual([
+      "service.name",
+      "service.version",
+      "service.instance.id",
+    ]);
+  });
+
+  it("gives each process an instance id of its own when none is set", async () => {
+    const fetched = spyOn(globalThis, "fetch").mockImplementation((async () => ({
+      ok: true,
+    })) as unknown as typeof fetch);
+    const instanceId = async (attributes: string) => {
+      configureTracing({
+        enabled: true,
+        endpoint: "http://collector:4318",
+        headers: "",
+        serviceName: "graphoria",
+        sampleRatio: 1,
+        resourceAttributes: attributes,
+      });
+      startSpan("root")?.end();
+      await flushSpans();
+      const body = JSON.parse(fetched.mock.calls.at(-1)![1]!.body as string) as {
+        resourceSpans: {
+          resource: { attributes: { key: string; value: { stringValue: string } }[] };
+        }[];
+      };
+      return body.resourceSpans[0]!.resource.attributes.find(
+        (a) => a.key === "service.instance.id",
+      )!.value.stringValue;
+    };
+    try {
+      const first = await instanceId("");
+      const second = await instanceId("");
+      const set = await instanceId("service.instance.id=mine");
+
+      expect(first).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+      expect(second).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-/);
+      expect(second).not.toBe(first);
+      expect(set).toBe("mine");
+    } finally {
+      fetched.mockRestore();
+    }
+  });
+
+  it("keeps 0.8.1's settings, which have no resourceAttributes, working", async () => {
+    const fetched = spyOn(globalThis, "fetch").mockImplementation((async () => ({
+      ok: true,
+    })) as unknown as typeof fetch);
+    try {
+      expect(() =>
+        configureTracing({
+          enabled: true,
+          endpoint: "http://collector:4318",
+          headers: "",
+          serviceName: "graphoria",
+          sampleRatio: 1,
+        }),
+      ).not.toThrow();
+      startSpan("root")?.end();
+      await flushSpans();
+      const body = JSON.parse(fetched.mock.calls.at(-1)![1]!.body as string) as {
+        resourceSpans: {
+          resource: { attributes: { key: string; value: { stringValue: string } }[] };
+        }[];
+      };
+
+      expect(
+        body.resourceSpans[0]!.resource.attributes.find((a) => a.key === "service.instance.id")!
+          .value.stringValue,
+      ).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+    } finally {
+      fetched.mockRestore();
+    }
   });
 });
 

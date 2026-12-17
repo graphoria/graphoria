@@ -81,6 +81,7 @@ export const EnvZod = z
     OTEL_EXPORTER_OTLP_HEADERS: z.string().default(""),
     OTEL_SERVICE_NAME: z.string().default("graphoria"),
     OTEL_TRACES_SAMPLER_ARG: z.coerce.number().min(0).max(1).default(1),
+    OTEL_RESOURCE_ATTRIBUTES: z.string().optional(),
     MAX_QUERY_COST: z.coerce.number().int().min(0).default(0),
     RATE_LIMIT_MAX: z.coerce.number().int().min(0).default(0),
     RATE_LIMIT_ANONYMOUS_MAX: z.coerce.number().int().min(0).default(0),
@@ -192,6 +193,10 @@ export const EnvZod = z
       headers: env.OTEL_EXPORTER_OTLP_HEADERS,
       serviceName: env.OTEL_SERVICE_NAME,
       sampleRatio: env.OTEL_TRACES_SAMPLER_ARG,
+      // Optional: a caller's `tracing` option replaces this whole object, and may not have it.
+      ...(env.OTEL_RESOURCE_ATTRIBUTES === undefined
+        ? {}
+        : { resourceAttributes: env.OTEL_RESOURCE_ATTRIBUTES }),
     },
     console: {
       enabled: env.CONSOLE_ENABLED,
