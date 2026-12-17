@@ -410,6 +410,7 @@ describe("EnvZod tracing", () => {
       OTEL_EXPORTER_OTLP_HEADERS: "api-key=abc",
       OTEL_SERVICE_NAME: "graphoria-eu",
       OTEL_TRACES_SAMPLER_ARG: "0.25",
+      OTEL_RESOURCE_ATTRIBUTES: "k8s.pod.name=api-1",
     });
 
     expect(env.tracing).toEqual({
@@ -418,6 +419,7 @@ describe("EnvZod tracing", () => {
       headers: "api-key=abc",
       serviceName: "graphoria-eu",
       sampleRatio: 0.25,
+      resourceAttributes: "k8s.pod.name=api-1",
     });
   });
 

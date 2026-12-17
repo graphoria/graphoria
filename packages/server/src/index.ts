@@ -9,6 +9,7 @@ import type { Configuration } from "./types/configuration";
 import type { Env } from "./types/env";
 import type { SessionContext } from "./utils/sessionVariables";
 
+import { version } from "../package.json";
 import { createTokenService } from "./authentication";
 import { createConfiguredTokenRepository } from "./authentication/tokenRepository";
 import { MEMORY_STORE } from "./config/types/cache";
@@ -62,12 +63,14 @@ import {
   configureMetrics,
   incMetric,
   renderMetrics,
+  setGauge,
   startAlertSeries,
 } from "./observability/metrics";
 import { configureTracing, flushSpans } from "./observability/tracing";
 import { withHttpMetrics } from "./observability/httpMetrics";
 import { withHttpTracing } from "./observability/httpTracing";
 import { createMetricsRoute } from "./observability/metricsRoute";
+import { cliWorkerChannel, createWorkerMetrics } from "./observability/workerMetrics";
 import {
   createShutdown,
   createSignalHandler,
@@ -225,6 +228,7 @@ const bootAnalyzedConfiguration = async (
     enabled: env.metrics.enabled,
     maxOperationLabels: env.metrics.maxOperationLabels,
   });
+  setGauge("graphoria_build_info", { version, bun_version: Bun.version }, 1);
   startAlertSeries();
   configureTracing({
     enabled: env.tracing.enabled,
@@ -232,6 +236,7 @@ const bootAnalyzedConfiguration = async (
     headers: env.tracing.headers,
     serviceName: env.tracing.serviceName,
     sampleRatio: env.tracing.sampleRatio,
+    resourceAttributes: env.tracing.resourceAttributes,
   });
 
   if (env.queryTimeoutMs === 0) {
@@ -635,13 +640,14 @@ const createGraphQLServer = async (env: Env) => {
     // Prometheus exposition, opt-in via METRICS_ENABLED. Gated: the series name
     // operations and roles.
     if (env.metrics.enabled) {
+      const channel = cliWorkerChannel();
       Object.assign(
         routes,
         createMetricsRoute({
           path: prefixes.metrics,
           secretHeader: env.admin.header,
           authorize: (candidate) => authorizeCapability(candidate, "metrics"),
-          render: renderMetrics,
+          render: channel ? createWorkerMetrics(channel).render : renderMetrics,
         }),
       );
     }

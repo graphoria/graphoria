@@ -54,7 +54,11 @@ const readOutput = (stream: ReadableStream<Uint8Array>) => {
 const startCli = async (
   args: string[],
   workers: number,
-  { detached = false, config = configPath } = {},
+  {
+    detached = false,
+    config = configPath,
+    env = {},
+  }: { detached?: boolean; config?: string; env?: Record<string, string> } = {},
 ) => {
   const cli = Bun.spawn(["bun", join(import.meta.dir, "cli.ts"), "--config", config, ...args], {
     env: {
@@ -65,6 +69,7 @@ const startCli = async (
       // The config declares no store, so an inherited one would refuse the boot.
       AUTH_STORE: "memory",
       RATE_LIMIT_STORE: "memory",
+      ...env,
     },
     stdout: "pipe",
     stderr: "inherit",
@@ -1444,6 +1449,49 @@ describe("cli supervisor", () => {
     spawned.push(cli.pid);
 
     expect(await cli.exited).toBe(1);
+  }, 30_000);
+});
+
+// SO_REUSEPORT spreads connections across the workers on Linux only.
+describe.skipIf(process.platform !== "linux")("cli workers share one /metrics", () => {
+  const scrapeMetrics = async (port: number) => {
+    const response = await Bun.fetch(`http://localhost:${port}/metrics`, {
+      keepalive: false,
+      headers: { connection: "close", "x-admin-secret": "cli-metrics" },
+    });
+    expect(response.status).toBe(200);
+    return response.text();
+  };
+
+  it("adds every worker's requests up in each scrape", async () => {
+    const probe = Bun.serve({ port: 0, fetch: () => new Response() });
+    const port = probe.port!;
+    await probe.stop();
+    const { cli, children } = await startCli(["--workers", "3", "--port", String(port)], 3, {
+      env: { METRICS_ENABLED: "true", METRICS_SECRET: "cli-metrics" },
+    });
+
+    for (let request = 0; request < 30; request++) {
+      const response = await Bun.fetch(`http://localhost:${port}/graphql`, {
+        method: "POST",
+        keepalive: false,
+        headers: { connection: "close", "content-type": "application/json" },
+        body: JSON.stringify({ query: "{ __typename }" }),
+      });
+      expect(response.status).toBe(200);
+      await response.text();
+    }
+
+    for (let scrape = 0; scrape < 6; scrape++) {
+      const text = await scrapeMetrics(port);
+      expect(text).toContain(
+        'graphoria_http_requests_total{method="POST",route="graphql",status="200"} 30\n',
+      );
+      expect(text).toContain('graphoria_metrics_workers{state="answered"} 3\n');
+    }
+
+    process.kill(cli.pid, "SIGTERM");
+    expect(await waitUntilGone(children)).toEqual([]); // every worker still exits on SIGTERM
   }, 30_000);
 });
 

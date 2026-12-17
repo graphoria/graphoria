@@ -2,7 +2,9 @@
 import { parseArgs } from "util";
 
 import { version } from "./package.json";
+import { createMetricsAggregator } from "./src/cli/metricsAggregator";
 import { createSupervisor } from "./src/cli/supervisor";
+import { CLI_WORKER_ENV } from "./src/observability/workerMetrics";
 
 const rawArgs = Bun.argv.slice(2);
 
@@ -99,12 +101,27 @@ const clusterSize =
   Number.isNaN(requested) || requested <= 0 ? navigator.hardwareConcurrency : requested;
 const workers = clustered ? clusterSize : 1;
 
+const aggregator = createMetricsAggregator();
 const supervisor = createSupervisor({
   workers,
   // Detached: the terminal's Ctrl-C reaches only this process, which passes
   // each worker exactly one SIGTERM. A second signal would force its exit.
-  spawn: () =>
-    Bun.spawn({ cmd, stdout: "inherit", stderr: "inherit", stdin: "inherit", detached: true }),
+  spawn: () => {
+    const worker = Bun.spawn({
+      cmd,
+      stdout: "inherit",
+      stderr: "inherit",
+      stdin: "inherit",
+      detached: true,
+      // The env schema types some of process.env's variables as unknown, which `env` refuses.
+      env: { ...(process.env as Record<string, string | undefined>), [CLI_WORKER_ENV]: "1" },
+      serialization: "json",
+      ipc: (message, child) => aggregator.receive(child, message),
+    });
+    aggregator.add(worker);
+    void worker.exited.then(() => aggregator.retire(worker.pid));
+    return worker;
+  },
 });
 supervisor.start();
 

@@ -1,9 +1,19 @@
-type MetricDefinition = {
-  type: "counter" | "histogram";
-  help: string;
-  /** Declared sorted, so a rendered series lists its labels in a stable order. */
-  labelNames: readonly string[];
-};
+export type GaugeAggregate = "sum" | "max" | "min";
+
+type MetricDefinition =
+  | {
+      type: "counter" | "histogram";
+      help: string;
+      /** Declared sorted, so a rendered series lists its labels in a stable order. */
+      labelNames: readonly string[];
+    }
+  | {
+      type: "gauge";
+      help: string;
+      labelNames: readonly string[];
+      /** How the workers of one server combine this gauge. */
+      aggregate: GaugeAggregate;
+    };
 
 export const METRICS = {
   graphoria_graphql_operations_total: {
@@ -91,6 +101,18 @@ export const METRICS = {
     help: "Tokens refused, by reason.",
     labelNames: ["reason"],
   },
+  graphoria_build_info: {
+    type: "gauge",
+    help: "The Graphoria and Bun versions of this process, always 1.",
+    labelNames: ["bun_version", "version"],
+    aggregate: "max",
+  },
+  graphoria_metrics_workers: {
+    type: "gauge",
+    help: "Workers whose numbers this scrape holds, by how fresh they are.",
+    labelNames: ["state"],
+    aggregate: "sum",
+  },
 } as const satisfies Record<string, MetricDefinition>;
 
 export type MetricName = keyof typeof METRICS;
@@ -100,9 +122,23 @@ export type Labels = Record<string, string>;
 export type Registry = {
   inc(metric: MetricName, labels: Labels, value?: number): void;
   observe(metric: MetricName, labels: Labels, seconds: number): void;
+  set(metric: MetricName, labels: Labels, value: number): void;
+  add(metric: MetricName, labels: Labels, delta: number): void;
   /** Gives a configured name its own series, outside every role's budget. */
   reserveOperation(operation: string): void;
+  /** Runs no collector. */
+  snapshot(): MetricsSnapshot;
   render(): string;
+};
+
+/**
+ * Plain JSON, keyed by metric name, then by the registry's series key. A gauge carries its rule,
+ * so merging needs no definitions: the CLI, which never configures metrics, merges.
+ */
+export type MetricsSnapshot = {
+  counters: Record<string, Record<string, number>>;
+  histograms: Record<string, Record<string, { counts: number[]; sum: number; count: number }>>;
+  gauges: Record<string, { aggregate: GaugeAggregate; series: Record<string, number> }>;
 };
 
 export type RegistryOptions = {
@@ -123,6 +159,67 @@ type HistogramSeries = { counts: number[]; sum: number; count: number };
 const escapeLabelValue = (value: string) =>
   value.replaceAll("\\", "\\\\").replaceAll("\n", "\\n").replaceAll('"', '\\"');
 
+const gaugeRuleOf = (metric: string): GaugeAggregate => {
+  const definition = Object.hasOwn(METRICS, metric) ? METRICS[metric as MetricName] : undefined;
+  return definition?.type === "gauge" ? definition.aggregate : "sum";
+};
+
+const renderLabels = (metric: MetricName, key: string, extra?: string) => {
+  const values = key.split(SEPARATOR);
+  const pairs = METRICS[metric].labelNames.map(
+    (name, index) => `${name}="${escapeLabelValue(values[index] ?? "")}"`,
+  );
+  if (extra) pairs.push(extra);
+  return pairs.length > 0 ? `{${pairs.join(",")}}` : "";
+};
+
+const renderHeader = (lines: string[], metric: MetricName) => {
+  const definition = METRICS[metric];
+  lines.push(`# HELP ${metric} ${definition.help}`, `# TYPE ${metric} ${definition.type}`);
+};
+
+const known = (metric: string): metric is MetricName => Object.hasOwn(METRICS, metric);
+
+/** The text exposition of a snapshot, line for line what `render()` writes for the same numbers. */
+export const renderSnapshot = (snapshot: MetricsSnapshot): string => {
+  const lines: string[] = [];
+
+  for (const [metric, series] of Object.entries(snapshot.counters)) {
+    if (!known(metric)) continue;
+    renderHeader(lines, metric);
+    for (const [key, value] of Object.entries(series)) {
+      lines.push(`${metric}${renderLabels(metric, key)} ${value}`);
+    }
+  }
+
+  for (const [metric, series] of Object.entries(snapshot.histograms)) {
+    if (!known(metric)) continue;
+    renderHeader(lines, metric);
+    for (const [key, entry] of Object.entries(series)) {
+      for (let index = 0; index < BUCKETS.length; index++) {
+        lines.push(
+          `${metric}_bucket${renderLabels(metric, key, `le="${BUCKETS[index]}"`)} ${entry.counts[index]}`,
+        );
+      }
+      lines.push(
+        `${metric}_bucket${renderLabels(metric, key, 'le="+Inf"')} ${entry.count}`,
+        `${metric}_sum${renderLabels(metric, key)} ${entry.sum}`,
+        `${metric}_count${renderLabels(metric, key)} ${entry.count}`,
+      );
+    }
+  }
+
+  for (const [metric, { series }] of Object.entries(snapshot.gauges)) {
+    if (!known(metric)) continue;
+    renderHeader(lines, metric);
+    for (const [key, value] of Object.entries(series)) {
+      lines.push(`${metric}${renderLabels(metric, key)} ${value}`);
+    }
+  }
+
+  return lines.length > 0 ? `${lines.join("\n")}\n` : "";
+};
+
 /**
  * A metric store with no dependencies. The `operation` label is the only one a
  * caller controls, so it is the only one capped: past the cap every new name
@@ -134,6 +231,7 @@ export const createRegistry = ({
 }: RegistryOptions = {}): Registry => {
   const counters = new Map<MetricName, Map<string, number>>();
   const histograms = new Map<MetricName, Map<string, HistogramSeries>>();
+  const gauges = new Map<MetricName, Map<string, number>>();
   const knownOperations = new Map<string, Set<string>>();
   const reservedOperations = new Set<string>();
 
@@ -159,15 +257,6 @@ export const createRegistry = ({
       })
       .join(SEPARATOR);
 
-  const renderLabels = (metric: MetricName, key: string, extra?: string) => {
-    const values = key.split(SEPARATOR);
-    const pairs = METRICS[metric].labelNames.map(
-      (name, index) => `${name}="${escapeLabelValue(values[index] ?? "")}"`,
-    );
-    if (extra) pairs.push(extra);
-    return pairs.length > 0 ? `{${pairs.join(",")}}` : "";
-  };
-
   const seriesOf = <T>(store: Map<MetricName, Map<string, T>>, metric: MetricName) => {
     let series = store.get(metric);
     if (!series) {
@@ -177,12 +266,7 @@ export const createRegistry = ({
     return series;
   };
 
-  const renderHeader = (lines: string[], metric: MetricName) => {
-    const definition = METRICS[metric];
-    lines.push(`# HELP ${metric} ${definition.help}`, `# TYPE ${metric} ${definition.type}`);
-  };
-
-  return {
+  const registry: Registry = {
     inc: (metric, labels, value = 1) => {
       const series = seriesOf(counters, metric);
       const key = keyOf(metric, labels);
@@ -204,41 +288,45 @@ export const createRegistry = ({
       }
     },
 
+    set: (metric, labels, value) => {
+      seriesOf(gauges, metric).set(keyOf(metric, labels), value);
+    },
+
+    add: (metric, labels, delta) => {
+      const series = seriesOf(gauges, metric);
+      const key = keyOf(metric, labels);
+      series.set(key, (series.get(key) ?? 0) + delta);
+    },
+
     reserveOperation: (operation) => {
       if (reservedOperations.size < maxOperationLabels) reservedOperations.add(operation);
     },
 
-    render: () => {
-      const lines: string[] = [];
-
-      for (const [metric, series] of counters) {
-        if (series.size === 0) continue;
-        renderHeader(lines, metric);
-        for (const [key, value] of series) {
-          lines.push(`${metric}${renderLabels(metric, key)} ${value}`);
-        }
-      }
-
-      for (const [metric, series] of histograms) {
-        if (series.size === 0) continue;
-        renderHeader(lines, metric);
-        for (const [key, entry] of series) {
-          for (let index = 0; index < BUCKETS.length; index++) {
-            lines.push(
-              `${metric}_bucket${renderLabels(metric, key, `le="${BUCKETS[index]}"`)} ${entry.counts[index]}`,
-            );
-          }
-          lines.push(
-            `${metric}_bucket${renderLabels(metric, key, 'le="+Inf"')} ${entry.count}`,
-            `${metric}_sum${renderLabels(metric, key)} ${entry.sum}`,
-            `${metric}_count${renderLabels(metric, key)} ${entry.count}`,
-          );
-        }
-      }
-
-      return lines.length > 0 ? `${lines.join("\n")}\n` : "";
+    snapshot: () => {
+      const family = <T, U>(store: Map<MetricName, Map<string, T>>, copy: (value: T) => U) =>
+        Object.fromEntries(
+          [...store]
+            .filter(([, series]) => series.size > 0)
+            .map(([metric, series]) => [
+              metric,
+              Object.fromEntries([...series].map(([key, value]) => [key, copy(value)])),
+            ]),
+        );
+      return {
+        counters: family(counters, (value) => value),
+        histograms: family(histograms, (entry) => ({ ...entry, counts: [...entry.counts] })),
+        gauges: Object.fromEntries(
+          Object.entries(family(gauges, (value) => value)).map(([metric, series]) => [
+            metric,
+            { aggregate: gaugeRuleOf(metric), series },
+          ]),
+        ),
+      };
     },
+
+    render: () => renderSnapshot(registry.snapshot()),
   };
+  return registry;
 };
 
 /**
@@ -289,7 +377,34 @@ export const reserveOperationLabel = (operation: string): void => {
   registry().reserveOperation(operation);
 };
 
-export const renderMetrics = (): string => registry().render();
+export const setGauge = (metric: MetricName, labels: Labels, value: number): void => {
+  if (!enabled) return;
+  registry().set(metric, labels, value);
+};
+
+export const addGauge = (metric: MetricName, labels: Labels, delta: number): void => {
+  if (!enabled) return;
+  registry().add(metric, labels, delta);
+};
+
+const collectors = new Set<() => void>();
+
+/**
+ * `renderMetrics()` runs every collector first. Returns a function that unregisters it. A collector
+ * writes with `setGauge`, so it records nothing while metrics are off.
+ */
+export const onScrape = (collect: () => void): (() => void) => {
+  const entry = () => collect();
+  collectors.add(entry);
+  return () => {
+    collectors.delete(entry);
+  };
+};
+
+export const renderMetrics = (): string => {
+  for (const collect of collectors) collect();
+  return registry().render();
+};
 
 export const recordRemoteCall = (
   labels: { kind: "graphql" | "rest"; name: string },
@@ -314,3 +429,87 @@ export const startAlertSeries = (): void => {
   for (const reason of TOKEN_REFUSALS)
     incMetric("graphoria_auth_token_rejections_total", { reason }, 0);
 };
+
+/** Runs the scrape collectors, then snapshots the process registry. */
+export const snapshotMetrics = (): MetricsSnapshot => {
+  for (const collect of collectors) collect();
+  return registry().snapshot();
+};
+
+const combine = {
+  sum: (a: number, b: number) => a + b,
+  max: (a: number, b: number) => Math.max(a, b),
+  min: (a: number, b: number) => Math.min(a, b),
+} as const satisfies Record<GaugeAggregate, (a: number, b: number) => number>;
+
+/** Sums counters and histograms per series; combines gauges by their `aggregate`. */
+export const mergeSnapshots = (parts: readonly MetricsSnapshot[]): MetricsSnapshot => {
+  const counters = new Map<string, Map<string, number>>();
+  const histograms = new Map<string, Map<string, MetricsSnapshot["histograms"][string][string]>>();
+  const gauges = new Map<string, { aggregate: GaugeAggregate; series: Map<string, number> }>();
+  const into = <T>(map: Map<string, Map<string, T>>, name: string) => {
+    let series = map.get(name);
+    if (!series) {
+      series = new Map();
+      map.set(name, series);
+    }
+    return series;
+  };
+
+  for (const part of parts) {
+    for (const [name, series] of Object.entries(part.counters)) {
+      const target = into(counters, name);
+      for (const [key, value] of Object.entries(series)) {
+        target.set(key, (target.get(key) ?? 0) + value);
+      }
+    }
+    for (const [name, series] of Object.entries(part.histograms)) {
+      const target = into(histograms, name);
+      for (const [key, entry] of Object.entries(series)) {
+        const seen = target.get(key);
+        target.set(
+          key,
+          seen
+            ? {
+                counts: seen.counts.map((count, index) => count + (entry.counts[index] ?? 0)),
+                sum: seen.sum + entry.sum,
+                count: seen.count + entry.count,
+              }
+            : { counts: [...entry.counts], sum: entry.sum, count: entry.count },
+        );
+      }
+    }
+    for (const [name, { aggregate, series }] of Object.entries(part.gauges)) {
+      let target = gauges.get(name);
+      if (!target) {
+        target = { aggregate, series: new Map() };
+        gauges.set(name, target);
+      }
+      for (const [key, value] of Object.entries(series)) {
+        const seen = target.series.get(key);
+        target.series.set(key, seen === undefined ? value : combine[target.aggregate](seen, value));
+      }
+    }
+  }
+
+  const record = <T>(map: Map<string, Map<string, T>>) =>
+    Object.fromEntries([...map].map(([name, series]) => [name, Object.fromEntries(series)]));
+
+  return {
+    counters: record(counters),
+    histograms: record(histograms),
+    gauges: Object.fromEntries(
+      [...gauges].map(([name, { aggregate, series }]) => [
+        name,
+        { aggregate, series: Object.fromEntries(series) },
+      ]),
+    ),
+  };
+};
+
+/** What an exited process leaves behind: its counters and histograms, no gauge. */
+export const retiredPart = (snapshot: MetricsSnapshot): MetricsSnapshot => ({
+  counters: snapshot.counters,
+  histograms: snapshot.histograms,
+  gauges: {},
+});

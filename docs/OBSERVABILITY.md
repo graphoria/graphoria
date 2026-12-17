@@ -216,7 +216,8 @@ A Prometheus exposition of what the server is doing, at `/metrics`. It ships **o
 `METRICS_ENABLED=true` to mount the route, and it is not mounted at all while off — a scrape gets
 `404`, not `401`.
 
-A scrape has to carry a credential in the admin-secret header (`x-admin-secret` by default), because
+A scrape has to carry a credential, in the admin-secret header (`x-admin-secret` by default) or as
+`Authorization: Bearer <secret>`, because
 the series name your operations and your roles. `METRICS_SECRET` is the scoped
 credential for it and opens nothing else; `ADMIN_SECRET` works too, as the superset, and writes a
 `warn` line each time it is used where the scoped one would have done — once per scrape, so hand
@@ -233,6 +234,20 @@ scrape_configs:
         values: ["<METRICS_SECRET>"]
 ```
 
+The same scrape with the credential as a bearer token:
+
+```yaml
+scrape_configs:
+  - job_name: graphoria
+    honor_labels: true
+    static_configs:
+      - targets: ["graphoria:3000"]
+    authorization:
+      credentials: "<METRICS_SECRET>"
+```
+
+Prometheus Operator's `PodMonitor` and `ServiceMonitor` can only send a credential this way.
+
 `honor_labels: true` keeps the `job` label the cron series carry. Without it, Prometheus moves that
 label to `exported_job` and sets `job` to the scrape job's name, so a query by `job` no longer tells
 the cron jobs apart.
@@ -242,25 +257,27 @@ and counting it against a caller ceiling would drop samples.
 
 ### What is exported
 
-| Metric                                         | Type      | Labels                                   | Means                                                                                                |
-| ---------------------------------------------- | --------- | ---------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `graphoria_http_requests_total`                | counter   | `route`, `method`, `status`              | Requests answered by the API routes. `route` is one of `graphql`, `rest`, `trpc`                     |
-| `graphoria_http_request_duration_seconds`      | histogram | `route`, `method`                        | Time to answer one of those requests                                                                 |
-| `graphoria_graphql_operations_total`           | counter   | `operation`, `type`, `role`, `outcome`   | Operations handled. `outcome` is `success` or `error`, see below                                     |
-| `graphoria_graphql_operation_duration_seconds` | histogram | `operation`, `type`, `role`              | Time spent handling one, database time included                                                      |
-| `graphoria_handler_operations_total`           | counter   | `operation`, `type`, `role`, `outcome`   | Runs of an operation's `handler`. `outcome` is `success` or `error` (it threw)                       |
-| `graphoria_handler_operation_duration_seconds` | histogram | `operation`, `type`, `role`              | Time spent in the `handler`; its hooks are not included                                              |
-| `graphoria_remote_requests_total`              | counter   | `kind`, `name`, `outcome`                | Calls to a remote schema (`graphql`) or remote REST API (`rest`). `error`: threw or HTTP 500 or more |
-| `graphoria_remote_request_duration_seconds`    | histogram | `kind`, `name`                           | Time until the answer arrived: a REST API's headers, a remote schema's whole body                    |
-| `graphoria_operation_errors_total`             | counter   | `class`, `operation`, `role`             | Operations that failed, by `class`, see below                                                        |
-| `graphoria_graphql_rejections_total`           | counter   | `reason`                                 | Operations refused before execution: `syntax`, `validation`, `depth` or `cost`                       |
-| `graphoria_rate_limit_rejections_total`        | counter   | `role`                                   | Requests the rate limiter refused, by the role its ceiling came from                                 |
-| `graphoria_rate_limit_fail_open_total`         | counter   |                                          | Requests let through because the rate limit store did not answer                                     |
-| `graphoria_auth_token_rejections_total`        | counter   | `reason`                                 | Tokens refused, by `reason`, see below                                                               |
-| `graphoria_cron_runs_total`                    | counter   | `job`, `outcome`                         | Cron ticks, by `outcome`, see below                                                                  |
-| `graphoria_cron_run_duration_seconds`          | histogram | `job`                                    | Time spent in a tick                                                                                 |
-| `graphoria_queue_messages_published_total`     | counter   | `broker`, `publisher`, `outcome`         | Messages handed to a broker. `outcome: "error"`: the publish answered `false`                        |
-| `graphoria_queue_messages_consumed_total`      | counter   | `broker`, `queue`, `consumer`, `outcome` | Messages delivered. `error`: the handler threw; only RabbitMQ nacks the message                      |
+| Metric                                         | Type      | Labels                                   | Means                                                                                                                                                                                                                |
+| ---------------------------------------------- | --------- | ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `graphoria_http_requests_total`                | counter   | `route`, `method`, `status`              | Requests answered by the API routes. `route` is one of `graphql`, `rest`, `trpc`                                                                                                                                     |
+| `graphoria_http_request_duration_seconds`      | histogram | `route`, `method`                        | Time to answer one of those requests                                                                                                                                                                                 |
+| `graphoria_graphql_operations_total`           | counter   | `operation`, `type`, `role`, `outcome`   | Operations handled. `outcome` is `success` or `error`, see below                                                                                                                                                     |
+| `graphoria_graphql_operation_duration_seconds` | histogram | `operation`, `type`, `role`              | Time spent handling one, database time included                                                                                                                                                                      |
+| `graphoria_handler_operations_total`           | counter   | `operation`, `type`, `role`, `outcome`   | Runs of an operation's `handler`. `outcome` is `success` or `error` (it threw)                                                                                                                                       |
+| `graphoria_handler_operation_duration_seconds` | histogram | `operation`, `type`, `role`              | Time spent in the `handler`; its hooks are not included                                                                                                                                                              |
+| `graphoria_remote_requests_total`              | counter   | `kind`, `name`, `outcome`                | Calls to a remote schema (`graphql`) or remote REST API (`rest`). `error`: threw or HTTP 500 or more                                                                                                                 |
+| `graphoria_remote_request_duration_seconds`    | histogram | `kind`, `name`                           | Time until the answer arrived: a REST API's headers, a remote schema's whole body                                                                                                                                    |
+| `graphoria_operation_errors_total`             | counter   | `class`, `operation`, `role`             | Operations that failed, by `class`, see below                                                                                                                                                                        |
+| `graphoria_graphql_rejections_total`           | counter   | `reason`                                 | Operations refused before execution: `syntax`, `validation`, `depth` or `cost`                                                                                                                                       |
+| `graphoria_rate_limit_rejections_total`        | counter   | `role`                                   | Requests the rate limiter refused, by the role its ceiling came from                                                                                                                                                 |
+| `graphoria_rate_limit_fail_open_total`         | counter   |                                          | Requests let through because the rate limit store did not answer                                                                                                                                                     |
+| `graphoria_auth_token_rejections_total`        | counter   | `reason`                                 | Tokens refused, by `reason`, see below                                                                                                                                                                               |
+| `graphoria_cron_runs_total`                    | counter   | `job`, `outcome`                         | Cron ticks, by `outcome`, see below                                                                                                                                                                                  |
+| `graphoria_cron_run_duration_seconds`          | histogram | `job`                                    | Time spent in a tick                                                                                                                                                                                                 |
+| `graphoria_queue_messages_published_total`     | counter   | `broker`, `publisher`, `outcome`         | Messages handed to a broker. `outcome: "error"`: the publish answered `false`                                                                                                                                        |
+| `graphoria_queue_messages_consumed_total`      | counter   | `broker`, `queue`, `consumer`, `outcome` | Messages delivered. `error`: the handler threw; only RabbitMQ nacks the message                                                                                                                                      |
+| `graphoria_build_info`                         | gauge     | `version`, `bun_version`                 | Always `1`: the Graphoria and Bun versions this process runs                                                                                                                                                         |
+| `graphoria_metrics_workers`                    | gauge     | `state`                                  | Workers in this scrape: `answered` in time, `stale` (previous numbers used) or `missing` (none yet). Present only when the CLI runs the server (`--workers`, `--cluster`, or the single worker it runs without them) |
 
 To read every operation, whatever implements it:
 
@@ -269,6 +286,8 @@ To read every operation, whatever implements it:
 or
   sum by (operation) (rate(graphoria_handler_operations_total[5m]))
 ```
+
+A gauge is a level read now, not a count. Each gauge says how the workers of one server combine: `sum` for amounts, `max` for worst cases and timestamps, `min` for "every worker agrees". `graphoria_build_info` is `max`.
 
 Histogram buckets are in seconds: `.005 .01 .025 .05 .1 .25 .5 1 2.5 5 10`, plus `+Inf`, `_sum` and
 `_count`.
@@ -322,6 +341,44 @@ Documents that run without a session move from `role="anonymous"` to `role="supe
 whichever role they run as. They are a cron job's `query`, and the `gqlQuery` of a cron job, a handler
 or an `init` hook, which run on the superadmin schema. They move in both operation series and in the
 operation span's `graphoria.role`, so a query or an alert that selects them by role has to change.
+
+### Several processes and pods
+
+Under the `graphoria` CLI (`--workers`, `--cluster`, or the single worker it runs without them), one
+scrape of `/metrics` reads every worker added up, whichever worker the connection reaches.
+`graphoria_metrics_workers` says how fresh that is: `answered` workers sent their numbers for this
+scrape, `stale` ones their previous numbers, and `missing` ones none yet. When the CLI does not
+answer the worker within 2 seconds, the scrape gets `503` (`{"error":"Metrics unavailable"}`), never
+one worker's numbers. Only the CLI's workers are added up: processes that share a port some other
+way (pm2 in cluster mode, your own `reusePort` script) still read one process a scrape.
+
+Two limits show in the merged exposition. Each worker caps operation names on its own (see
+[Cardinality](#cardinality)), so it can hold one set of names per worker. A worker that exited keeps
+its set, so the bound grows with every worker restart since the CLI started. Cron runs every job in
+every worker, so a cron counter shows one run per worker per tick, which is what happened.
+
+Across pods, Prometheus scrapes each pod and the query adds them up: rate first, then sum.
+
+```promql
+sum by (operation) (rate(graphoria_graphql_operations_total[5m]))
+```
+
+Never `rate(sum(...))`: a sum over pods drops when one restarts, and `rate` reads that as a reset. A
+gauge is combined in the query by its own rule, `sum`, `max` or `min`, given under the table in
+[What is exported](#what-is-exported); `graphoria_metrics_workers` is a `sum`. A recording rule keeps
+a heavy panel cheap:
+
+```yaml
+groups:
+  - name: graphoria
+    rules:
+      - record: graphoria:http_request_duration_seconds:p95_5m
+        expr: histogram_quantile(0.95, sum by (le, route) (rate(graphoria_http_request_duration_seconds_bucket[5m])))
+```
+
+`count by (version) (graphoria_build_info)` follows a rollout: it counts the pods on each version.
+The dashboard `init` writes already sums every panel this way. The Kubernetes scrape config is in
+[Deployment](./DEPLOYMENT.md#scraping-the-pods).
 
 ### Cardinality
 
@@ -404,9 +461,26 @@ already injects them into its pods sets one graphoria-specific variable and inhe
 | `OTEL_EXPORTER_OTLP_HEADERS`  | _(empty)_               | `k=v,k2=v2`, sent on every export — an API key for a hosted collector   |
 | `OTEL_SERVICE_NAME`           | `graphoria`             | The OTLP resource's `service.name`                                      |
 | `OTEL_TRACES_SAMPLER_ARG`     | `1`                     | Head-sampling ratio, `0`–`1`. See [Sampling](#sampling)                 |
+| `OTEL_RESOURCE_ATTRIBUTES`    | _(empty)_               | `k=v,k2=v2` added to the resource, values percent-decoded               |
 
 The resource also carries `service.version`, taken from the running package's version, so a trace
 names the build it came from.
+
+It also carries `service.instance.id`, a random UUID each process makes at boot, so a span says
+which process sent it. Set `service.instance.id` in `OTEL_RESOURCE_ATTRIBUTES` to name it yourself.
+Every other attribute there is added as given; `service.name` and `service.version` are not
+replaced, so use `OTEL_SERVICE_NAME` for the name. A value that is not `key=value` pairs is ignored
+whole, with one warning. On Kubernetes, the downward API gives each pod its own name:
+
+```yaml
+env:
+  - name: POD_NAME
+    valueFrom:
+      fieldRef:
+        fieldPath: metadata.name
+  - name: OTEL_RESOURCE_ATTRIBUTES
+    value: k8s.pod.name=$(POD_NAME)
+```
 
 There is no new runtime dependency: the ids, the W3C propagation and the OTLP payload are written by
 hand, the same way the Prometheus exposition above is.

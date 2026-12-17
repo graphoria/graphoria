@@ -58,6 +58,8 @@ export type TracerOptions = {
   headers?: string;
   serviceName: string;
   serviceVersion: string;
+  /** Sent on the resource after `service.name` and `service.version`, which they cannot replace. */
+  resourceAttributes?: Record<string, string>;
   sampleRatio?: number;
   maxBatch?: number;
   maxQueue?: number;
@@ -174,13 +176,21 @@ const renderSpan = (span: FinishedSpan) => ({
   },
 });
 
-const renderPayload = (spans: FinishedSpan[], serviceName: string, serviceVersion: string) => ({
+const renderPayload = (
+  spans: FinishedSpan[],
+  serviceName: string,
+  serviceVersion: string,
+  resourceAttributes: Record<string, string>,
+) => ({
   resourceSpans: [
     {
       resource: {
         attributes: [
           { key: "service.name", value: { stringValue: serviceName } },
           { key: "service.version", value: { stringValue: serviceVersion } },
+          ...Object.entries(resourceAttributes)
+            .filter(([key]) => key !== "service.name" && key !== "service.version")
+            .map(([key, value]) => ({ key, value: { stringValue: value } })),
         ],
       },
       scopeSpans: [{ scope: { name: "graphoria" }, spans: spans.map(renderSpan) }],
@@ -220,6 +230,7 @@ export const createTracer = ({
   headers = "",
   serviceName,
   serviceVersion,
+  resourceAttributes = {},
   sampleRatio = 1,
   maxBatch = MAX_BATCH,
   maxQueue = MAX_QUEUE,
@@ -238,7 +249,7 @@ export const createTracer = ({
       await send(url, {
         method: "POST",
         headers: exportHeaders,
-        body: JSON.stringify(renderPayload(batch, serviceName, serviceVersion)),
+        body: JSON.stringify(renderPayload(batch, serviceName, serviceVersion, resourceAttributes)),
       });
     } catch (error) {
       // Dropped, never retried: an unbounded retry buffer is the failure mode
@@ -365,12 +376,34 @@ let settings: Omit<TracerOptions, "serviceVersion"> = {
 let override: Tracer | null = null;
 let instance: Tracer | null = null;
 
+/** OpenTelemetry's `key=value,key=value`, values percent-decoded. Malformed: `{}` and one warn. */
+export const parseResourceAttributes = (
+  value: string,
+  log: Pick<Logger, "warn">,
+): Record<string, string> => {
+  const attributes: Record<string, string> = {};
+  if (!value.trim()) return attributes;
+  try {
+    for (const pair of value.split(",")) {
+      const at = pair.indexOf("=");
+      const key = at < 0 ? "" : pair.slice(0, at).trim();
+      if (!key) throw new Error("not key=value");
+      attributes[key] = decodeURIComponent(pair.slice(at + 1).trim());
+    }
+  } catch {
+    log.warn("OTEL_RESOURCE_ATTRIBUTES is not key=value pairs: ignored");
+    return {};
+  }
+  return attributes;
+};
+
 export const configureTracing = (next: {
   enabled: boolean;
   endpoint: string;
   headers: string;
   serviceName: string;
   sampleRatio: number;
+  resourceAttributes?: string;
 }): void => {
   enabled = next.enabled;
   settings = {
@@ -378,6 +411,12 @@ export const configureTracing = (next: {
     headers: next.headers,
     serviceName: next.serviceName,
     sampleRatio: next.sampleRatio,
+    resourceAttributes: next.enabled
+      ? {
+          "service.instance.id": crypto.randomUUID(),
+          ...parseResourceAttributes(next.resourceAttributes ?? "", logger("tracing")),
+        }
+      : {},
   };
   instance = null;
 };
