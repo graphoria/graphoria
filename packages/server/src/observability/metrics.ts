@@ -218,6 +218,21 @@ export const METRICS = {
     help: "Tokens the LLM provider reported, by direction.",
     labelNames: ["direction", "model", "provider"],
   },
+  graphoria_tracing_spans_dropped_total: {
+    type: "counter",
+    help: "Finished spans never exported, by reason.",
+    labelNames: ["reason"],
+  },
+  graphoria_tracing_export_failures_total: {
+    type: "counter",
+    help: "Span export requests that failed.",
+    labelNames: [],
+  },
+  graphoria_metrics_label_overflow_total: {
+    type: "counter",
+    help: 'Values recorded as operation="other" because the label budget was spent, by metric.',
+    labelNames: ["metric"],
+  },
   graphoria_dependency_up: {
     type: "gauge",
     aggregate: "min",
@@ -365,7 +380,10 @@ export const createRegistry = ({
       knownOperations.set(budget, known);
     }
     if (known.has(operation)) return operation;
-    if (known.size >= maxOperationLabels) return OVERFLOW_LABEL;
+    if (known.size >= maxOperationLabels) {
+      registry.inc("graphoria_metrics_label_overflow_total", { metric });
+      return OVERFLOW_LABEL;
+    }
     known.add(operation);
     return operation;
   };
@@ -550,6 +568,16 @@ export const startAlertSeries = (): void => {
   incMetric("graphoria_rate_limit_fail_open_total", {}, 0);
   for (const reason of TOKEN_REFUSALS)
     incMetric("graphoria_auth_token_rejections_total", { reason }, 0);
+};
+
+export const startTelemetrySeries = ({ tracing }: { tracing: boolean }): void => {
+  for (const [metric, definition] of Object.entries(METRICS))
+    if ((definition.labelNames as readonly string[]).includes("operation"))
+      incMetric("graphoria_metrics_label_overflow_total", { metric }, 0);
+  if (!tracing) return;
+  incMetric("graphoria_tracing_spans_dropped_total", { reason: "queue_full" }, 0);
+  incMetric("graphoria_tracing_spans_dropped_total", { reason: "export_failed" }, 0);
+  incMetric("graphoria_tracing_export_failures_total", {}, 0);
 };
 
 /** Runs the scrape collectors, then snapshots the process registry. */

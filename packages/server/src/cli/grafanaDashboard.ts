@@ -222,6 +222,24 @@ const PANELS: Panel[] = [
     unit: "percentunit",
   },
   {
+    title: "Spans dropped",
+    expr: "sum by (reason) (increase(graphoria_tracing_spans_dropped_total[5m]))",
+    legend: "{{reason}}",
+    unit: "short",
+  },
+  {
+    title: "Span export failures",
+    expr: "sum(increase(graphoria_tracing_export_failures_total[5m]))",
+    legend: "failures",
+    unit: "short",
+  },
+  {
+    title: "Operation names over the cap",
+    expr: "sum by (metric) (increase(graphoria_metrics_label_overflow_total[5m]))",
+    legend: "{{metric}}",
+    unit: "short",
+  },
+  {
     title: "Metrics workers",
     expr: "sum by (state) (graphoria_metrics_workers)",
     legend: "{{state}}",

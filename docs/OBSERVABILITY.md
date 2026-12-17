@@ -299,6 +299,9 @@ and counting it against a caller ceiling would drop samples.
 | `graphoria_dependency_up`                       | gauge     | `kind`, `name`                           | 1 while the readiness check of a database, Redis store or broker passes, 0 otherwise; each process pings once per `METRICS_DEPENDENCY_INTERVAL_MS`, so the state can be one interval old                                            |
 | `graphoria_ai_request_duration_seconds`         | histogram | `model`, `outcome`, `provider`           | Calls to the LLM provider, `success` or `error` (a failure or a timeout); `provider` is `LLM_PROVIDER`, `model` the model in use, both `custom` under `setProvider`; edges run from 0.25 s to 300 s                                 |
 | `graphoria_ai_tokens_total`                     | counter   | `direction`, `model`, `provider`         | Tokens the provider reported, `input` or `output`; an OpenAI-compatible backend that sends no `usage` reports none, and a failed call counts none                                                                                   |
+| `graphoria_tracing_spans_dropped_total`         | counter   | `reason`                                 | Finished spans never exported: `queue_full` (the export queue was full) or `export_failed` (the collector did not take the batch); dropped, never retried. Present only while tracing is on                                         |
+| `graphoria_tracing_export_failures_total`       | counter   |                                          | Span export requests that failed. Present only while tracing is on                                                                                                                                                                  |
+| `graphoria_metrics_label_overflow_total`        | counter   | `metric`                                 | Values recorded as `operation="other"` because the label budget was spent, by metric                                                                                                                                                |
 
 To read every operation, whatever implements it:
 
@@ -409,6 +412,8 @@ name after that is recorded as `operation="other"` — a client sending a fresh 
 request cannot grow the exposition without bound. The cap holds per metric **and role** and counts
 for the lifetime of the process. Names already known keep their own series after the cap is reached,
 and a name from the configuration always has its own series, up to as many names as the cap.
+
+`graphoria_metrics_label_overflow_total` counts every value recorded as `other`, by metric: when it moves, raise the cap or find the client that mints names.
 
 Raise it if you have more than 200 distinct named operations and want each one separately; watch the
 exposition's size when you do.

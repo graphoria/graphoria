@@ -114,6 +114,14 @@ describe("the levels in /metrics", () => {
     expect(text).toContain("graphoria_subscription_poll_errors_total 0");
   });
 
+  it("starts the overflow counter at zero, and no tracing series while tracing is off", () => {
+    const text = renderMetrics();
+    expect(text).toContain(
+      'graphoria_metrics_label_overflow_total{metric="graphoria_graphql_operations_total"} 0',
+    );
+    expect(text).not.toContain("graphoria_tracing_");
+  });
+
   it("stops every collector at shutdown", async () => {
     await shutdown({ stop: async () => {}, pendingRequests: 0 });
     setMetricsRegistry(createRegistry());

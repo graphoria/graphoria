@@ -73,6 +73,7 @@ import {
   renderMetrics,
   setGauge,
   startAlertSeries,
+  startTelemetrySeries,
 } from "./observability/metrics";
 import { configureTracing, flushSpans } from "./observability/tracing";
 import { withHttpMetrics } from "./observability/httpMetrics";
@@ -239,6 +240,7 @@ const bootAnalyzedConfiguration = async (
   });
   setGauge("graphoria_build_info", { version, bun_version: Bun.version }, 1);
   startAlertSeries();
+  startTelemetrySeries({ tracing: env.tracing.enabled });
   configureTracing({
     enabled: env.tracing.enabled,
     endpoint: env.tracing.endpoint,

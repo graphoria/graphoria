@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
 
 import type { Tracer } from "./tracing";
+import { configureMetrics, createRegistry, setMetricsRegistry } from "./metrics";
 
 import {
   activeSpanContext,
@@ -419,6 +420,40 @@ describe("batching", () => {
 
     expect(spans.map((span) => span.name)).toEqual(["c", "d", "e"]);
     expect(warnings).toEqual([{ dropped: 2 }]);
+  });
+
+  it("counts the spans a full queue drops", () => {
+    const registry = createRegistry();
+    configureMetrics({ enabled: true });
+    setMetricsRegistry(registry);
+    const { tracer } = tracerWith({ maxQueue: 2, maxBatch: 100 });
+    for (const name of ["a", "b", "c"]) tracer.startSpan(name).end();
+
+    expect(registry.render()).toContain(
+      'graphoria_tracing_spans_dropped_total{reason="queue_full"} 1',
+    );
+    setMetricsRegistry(null);
+    configureMetrics({ enabled: false });
+  });
+
+  it("counts a failed export and the spans it held", async () => {
+    const registry = createRegistry();
+    configureMetrics({ enabled: true });
+    setMetricsRegistry(registry);
+    const { tracer } = tracerWith({
+      send: async () => {
+        throw new Error("collector down");
+      },
+    });
+    for (const name of ["a", "b"]) tracer.startSpan(name).end();
+    await tracer.flush();
+
+    expect(registry.render()).toContain("graphoria_tracing_export_failures_total 1");
+    expect(registry.render()).toContain(
+      'graphoria_tracing_spans_dropped_total{reason="export_failed"} 2',
+    );
+    setMetricsRegistry(null);
+    configureMetrics({ enabled: false });
   });
 
   it("survives a rejected export and does not re-send the batch", async () => {

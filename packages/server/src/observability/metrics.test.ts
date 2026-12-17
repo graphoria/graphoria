@@ -18,6 +18,7 @@ import {
   setGauge,
   setMetricsRegistry,
   snapshotMetrics,
+  startTelemetrySeries,
 } from "./metrics";
 
 describe("createRegistry", () => {
@@ -526,5 +527,54 @@ describe("histogram buckets", () => {
     expect(merged.map(([le]) => le)).toEqual(edges(a.render(), series).map(([le]) => le));
     expect(merged).toContainEqual(["0.0025", 1]);
     expect(merged).toContainEqual(["60", 2]);
+  });
+});
+
+describe("telemetry series", () => {
+  afterEach(() => {
+    setMetricsRegistry(null);
+    configureMetrics({ enabled: false });
+  });
+
+  it("counts each value recorded as other once the budget is spent", () => {
+    const registry = createRegistry({ maxOperationLabels: 1 });
+    for (const operation of ["A", "B", "C"]) {
+      registry.inc("graphoria_graphql_operations_total", {
+        operation,
+        outcome: "success",
+        role: "reader",
+        type: "query",
+      });
+    }
+
+    expect(registry.render()).toContain(
+      'graphoria_metrics_label_overflow_total{metric="graphoria_graphql_operations_total"} 2',
+    );
+  });
+
+  it("starts the telemetry series at zero", () => {
+    const registry = createRegistry();
+    configureMetrics({ enabled: true });
+    setMetricsRegistry(registry);
+    startTelemetrySeries({ tracing: true });
+    const text = registry.render();
+
+    expect(text).toContain('graphoria_tracing_spans_dropped_total{reason="queue_full"} 0');
+    expect(text).toContain('graphoria_tracing_spans_dropped_total{reason="export_failed"} 0');
+    expect(text).toContain("graphoria_tracing_export_failures_total 0");
+    for (const [name, definition] of Object.entries(METRICS))
+      if ((definition.labelNames as readonly string[]).includes("operation"))
+        expect(text).toContain(`graphoria_metrics_label_overflow_total{metric="${name}"} 0`);
+  });
+
+  it("leaves the tracing series out while tracing is off", () => {
+    const registry = createRegistry();
+    configureMetrics({ enabled: true });
+    setMetricsRegistry(registry);
+    startTelemetrySeries({ tracing: false });
+    const text = registry.render();
+
+    expect(text).not.toContain("graphoria_tracing_");
+    expect(text).toContain("graphoria_metrics_label_overflow_total");
   });
 });
