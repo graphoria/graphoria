@@ -1,11 +1,11 @@
-import { beforeAll, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, mock } from "bun:test";
 import { buildSchema } from "graphql";
 import { z } from "zod";
 
 import type { BunRequest } from "bun";
 
 import { PROCEDURE_HTTP_STATUS, unsafeProcedureError } from "../../databases/core/procedureErrors";
-import { configureMetrics } from "../../observability/metrics";
+import { configureMetrics, createRegistry, setMetricsRegistry } from "../../observability/metrics";
 import { procedureBlockMessage } from "../gql/procedureBlock";
 import { claimsDigestOf } from "../../utils/sessionVariables";
 
@@ -1489,5 +1489,80 @@ describe("an operation's own code while metrics are off", () => {
 
     expect(operationsEnhanced.report.handler).toBe(handler);
     expect(operationsEnhanced.report.hooks.init).toBe(init);
+  });
+});
+
+describe("an operation's cache reads", () => {
+  let registry: ReturnType<typeof createRegistry>;
+
+  beforeEach(() => {
+    registry = createRegistry();
+    setMetricsRegistry(registry);
+    configureMetrics({ enabled: true });
+  });
+
+  afterEach(() => {
+    setMetricsRegistry(null);
+    configureMetrics({ enabled: false });
+  });
+
+  const get = (factory: ReturnType<typeof handleRESTRequestFactory>) =>
+    factory.handler(new URL("http://x/q"), "/q", "GET", fakeReq("GET"));
+
+  it("counts a miss, then a hit, under the operation's key", async () => {
+    const routeKey = "op_cache_metrics_hit";
+    const factory = handleRESTRequestFactory(
+      stubEntities(routeKey, {
+        query: "query { ping }",
+        rest: { path: "/q", method: "GET" },
+        cache: { ttl: 10_000, max: 10 },
+      }),
+      stubGqlWithData({ ping: true }),
+    );
+
+    await get(factory);
+    await get(factory);
+
+    expect(registry.render()).toContain(
+      `graphoria_cache_requests_total{operation="${routeKey}",result="miss"} 1`,
+    );
+    expect(registry.render()).toContain(
+      `graphoria_cache_requests_total{operation="${routeKey}",result="hit"} 1`,
+    );
+  });
+
+  it("counts a request that waits for an identical one as coalesced", async () => {
+    const routeKey = "op_cache_metrics_coalesced";
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const factory = handleRESTRequestFactory(
+      stubEntities(routeKey, {
+        query: "query { ping }",
+        rest: { path: "/q", method: "GET" },
+        cache: { ttl: 10_000, max: 10 },
+      }),
+      {
+        ...stubGqlWithData({ ping: true }),
+        operatorQuery: async () => {
+          await gate;
+          return { data: { ping: true } };
+        },
+      },
+    );
+
+    const both = Promise.all([get(factory), get(factory)]);
+    await Bun.sleep(20);
+    release();
+    await both;
+
+    expect(registry.render()).toContain(
+      `graphoria_cache_requests_total{operation="${routeKey}",result="miss"} 1`,
+    );
+    expect(registry.render()).toContain(
+      `graphoria_cache_requests_total{operation="${routeKey}",result="coalesced"} 1`,
+    );
+    expect(registry.render()).not.toContain('result="hit"');
   });
 });

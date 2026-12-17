@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it, mock, spyOn } from "bun:test";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, mock, spyOn } from "bun:test";
 import { TRPCError } from "@trpc/server";
 import { buildSchema } from "graphql";
 import { z } from "zod";
@@ -6,6 +6,7 @@ import { z } from "zod";
 import type { BunRequest } from "bun";
 import type { CreateTRPCHandlerOptions } from "./runtime";
 
+import { configureMetrics, createRegistry, setMetricsRegistry } from "../observability/metrics";
 import { unsafeProcedureError } from "../databases/core/procedureErrors";
 import { claimsDigestOf } from "../utils/sessionVariables";
 
@@ -1009,5 +1010,69 @@ describe("createTRPCHandler CORS", () => {
 
     expect(response.status).not.toBe(200);
     expect(resolved).toBe(1);
+  });
+});
+
+describe("createTRPCHandler cache reads", () => {
+  const CACHE = { ttl: 10_000, max: 10 };
+  let registry: ReturnType<typeof createRegistry>;
+
+  beforeEach(() => {
+    registry = createRegistry();
+    setMetricsRegistry(registry);
+    configureMetrics({ enabled: true });
+  });
+
+  afterEach(() => {
+    setMetricsRegistry(null);
+    configureMetrics({ enabled: false });
+  });
+
+  it("counts a miss, then a hit, under the operation's key", async () => {
+    const routeKey = "trpc_cache_metrics_hit";
+    const handler = handlerFor({
+      user: roleOf({ [routeKey]: { query: "query { ping }", cache: CACHE } }),
+    });
+
+    await query(handler, routeKey);
+    await query(handler, routeKey);
+
+    expect(registry.render()).toContain(
+      `graphoria_cache_requests_total{operation="${routeKey}",result="miss"} 1`,
+    );
+    expect(registry.render()).toContain(
+      `graphoria_cache_requests_total{operation="${routeKey}",result="hit"} 1`,
+    );
+  });
+
+  it("counts a request that waits for an identical one as coalesced", async () => {
+    const routeKey = "trpc_cache_metrics_coalesced";
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const gql = {
+      ...stubGql(),
+      operatorQuery: async () => {
+        await gate;
+        return { data: { ping: true } };
+      },
+    };
+    const handler = handlerFor({
+      user: roleOf({ [routeKey]: { query: "query { ping }", cache: CACHE } }, gql),
+    });
+
+    const both = Promise.all([query(handler, routeKey), query(handler, routeKey)]);
+    await Bun.sleep(20);
+    release();
+    await both;
+
+    expect(registry.render()).toContain(
+      `graphoria_cache_requests_total{operation="${routeKey}",result="miss"} 1`,
+    );
+    expect(registry.render()).toContain(
+      `graphoria_cache_requests_total{operation="${routeKey}",result="coalesced"} 1`,
+    );
+    expect(registry.render()).not.toContain('result="hit"');
   });
 });

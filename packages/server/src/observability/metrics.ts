@@ -120,6 +120,11 @@ export const METRICS = {
     help: "Tokens refused, by reason.",
     labelNames: ["reason"],
   },
+  graphoria_cache_requests_total: {
+    type: "counter",
+    help: "Reads of an operation's response cache, by result.",
+    labelNames: ["operation", "result"],
+  },
   graphoria_build_info: {
     type: "gauge",
     help: "The Graphoria and Bun versions of this process, always 1.",

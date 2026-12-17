@@ -21,6 +21,7 @@ import {
   UNSAFE_PROCEDURE_MESSAGE,
 } from "../../databases/core/procedureErrors";
 import {
+  incMetric,
   isMetricsEnabled,
   recordRemoteCall,
   reserveOperationLabel,
@@ -535,6 +536,7 @@ export const handleRESTRequestFactory = (
           : { value: (await cache.get(cacheKey)) ?? undefined, etag: undefined };
         if (cachedEntry !== undefined && cachedEntry.value !== undefined) {
           log.debug({ route: route.routeKey }, "rest cache hit");
+          incMetric("graphoria_cache_requests_total", { operation: route.routeKey, result: "hit" });
           // The store keeps the ETag computed at write time; only entries from
           // a store without one (or an older worker) are hashed on the hit.
           const etag = cachedEntry.etag ?? etagFor(cachedEntry.value);
@@ -545,6 +547,10 @@ export const handleRESTRequestFactory = (
 
         const pending = inflight.get(cacheKey);
         if (pending !== undefined) {
+          incMetric("graphoria_cache_requests_total", {
+            operation: route.routeKey,
+            result: "coalesced",
+          });
           try {
             const { value, etag } = await pending;
             return new S200Serialized(value, etag);
@@ -554,6 +560,7 @@ export const handleRESTRequestFactory = (
           }
         }
 
+        incMetric("graphoria_cache_requests_total", { operation: route.routeKey, result: "miss" });
         const promise = (async () => {
           // Execute the GraphQL request, then transform via afterRequest before
           // caching so hits and misses return the same shape.

@@ -180,6 +180,12 @@ const PANELS: Panel[] = [
     unit: "short",
   },
   {
+    title: "Cache hit ratio",
+    expr: 'sum by (operation) (rate(graphoria_cache_requests_total{result="hit"}[$__rate_interval])) / sum by (operation) (rate(graphoria_cache_requests_total[$__rate_interval]))',
+    legend: "{{operation}}",
+    unit: "percentunit",
+  },
+  {
     title: "Metrics workers",
     expr: "sum by (state) (graphoria_metrics_workers)",
     legend: "{{state}}",
