@@ -4,6 +4,7 @@ import {
   retiredPart,
   type MetricsSnapshot,
 } from "../observability/metrics";
+import { METRICS_MESSAGES } from "../observability/workerMetrics";
 
 export type AggregatedWorker = { pid: number; send(message: unknown): void };
 
@@ -75,7 +76,7 @@ export const createMetricsAggregator = ({
       aggregate: METRICS.graphoria_metrics_workers.aggregate,
       series: workers,
     };
-    trySend(round.asker, { type: "graphoria.metrics.merged", id: round.collectId, snapshot });
+    trySend(round.asker, { type: METRICS_MESSAGES.merged, id: round.collectId, snapshot });
   };
 
   const collect = (asker: AggregatedWorker, collectId: unknown) => {
@@ -84,7 +85,7 @@ export const createMetricsAggregator = ({
     open.add(round);
     for (const [pid, worker] of live) {
       const request = ++lastId;
-      if (!trySend(worker, { type: "graphoria.metrics.snapshot", id: request })) continue;
+      if (!trySend(worker, { type: METRICS_MESSAGES.snapshot, id: request })) continue;
       requests.set(request, { pid, round });
       round.waiting.add(pid);
     }
@@ -110,10 +111,10 @@ export const createMetricsAggregator = ({
     /** Takes every message a worker sends; ignores what is not one of its own. */
     receive: (worker: AggregatedWorker, message: unknown) => {
       if (!isRecord(message)) return;
-      if (message.type === "graphoria.metrics.collect" && message.id !== undefined) {
+      if (message.type === METRICS_MESSAGES.collect && message.id !== undefined) {
         collect(worker, message.id);
       } else if (
-        message.type === "graphoria.metrics.snapshotted" &&
+        message.type === METRICS_MESSAGES.snapshotted &&
         typeof message.id === "number" &&
         isSnapshot(message.snapshot)
       ) {

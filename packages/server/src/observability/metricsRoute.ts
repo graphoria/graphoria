@@ -1,13 +1,14 @@
 import type { CapabilityGrant } from "../authentication/capabilities";
 
-import { S401 } from "../utils/responses";
+import { S401, S503 } from "../utils/responses";
 
 export type MetricsRouteOptions = {
   path: string;
   /** The header a scoped credential rides in — the admin-secret header. */
   secretHeader: string;
   authorize: (candidate: string | null) => CapabilityGrant | null;
-  render: () => string;
+  /** `null` when a worker of the CLI got no answer from the CLI in time. */
+  render: () => string | null | Promise<string | null>;
 };
 
 const CONTENT_TYPE = "text/plain; version=0.0.4; charset=utf-8";
@@ -24,10 +25,12 @@ export const createMetricsRoute = ({
   render,
 }: MetricsRouteOptions) => ({
   [path]: {
-    GET: (req: Request) => {
+    GET: async (req: Request) => {
       if (!authorize(req.headers.get(secretHeader))) return new S401({ error: "Unauthorized" });
 
-      return new Response(render(), { headers: { "content-type": CONTENT_TYPE } });
+      const text = await render();
+      if (text === null) return new S503({ error: "Metrics unavailable" });
+      return new Response(text, { headers: { "content-type": CONTENT_TYPE } });
     },
   },
 });

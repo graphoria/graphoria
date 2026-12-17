@@ -59,4 +59,49 @@ describe("createMetricsRoute", () => {
     await route["/metrics"]!.GET(request("any"));
     expect(renders).toBe(1);
   });
+
+  it("serves an exposition rendered asynchronously", async () => {
+    const route = createMetricsRoute({
+      path: "/metrics",
+      secretHeader: "x-admin-secret",
+      authorize: () => ({ superset: false }),
+      render: async () => "metric 1\n",
+    });
+
+    const response = await route["/metrics"]!.GET(request("any"));
+
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe("metric 1\n");
+  });
+
+  it("answers 503 when the numbers are unavailable", async () => {
+    const route = createMetricsRoute({
+      path: "/metrics",
+      secretHeader: "x-admin-secret",
+      authorize: () => ({ superset: false }),
+      render: async () => null,
+    });
+
+    const response = await route["/metrics"]!.GET(request("any"));
+
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ error: "Metrics unavailable" });
+  });
+
+  it("asks for no numbers when it refuses the scrape", async () => {
+    let renders = 0;
+    const route = createMetricsRoute({
+      path: "/metrics",
+      secretHeader: "x-admin-secret",
+      authorize: () => null,
+      render: () => {
+        renders++;
+        return "";
+      },
+    });
+
+    await route["/metrics"]!.GET(request("wrong"));
+
+    expect(renders).toBe(0);
+  });
 });

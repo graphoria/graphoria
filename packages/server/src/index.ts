@@ -70,6 +70,7 @@ import { configureTracing, flushSpans } from "./observability/tracing";
 import { withHttpMetrics } from "./observability/httpMetrics";
 import { withHttpTracing } from "./observability/httpTracing";
 import { createMetricsRoute } from "./observability/metricsRoute";
+import { cliWorkerChannel, createWorkerMetrics } from "./observability/workerMetrics";
 import {
   createShutdown,
   createSignalHandler,
@@ -638,13 +639,14 @@ const createGraphQLServer = async (env: Env) => {
     // Prometheus exposition, opt-in via METRICS_ENABLED. Gated: the series name
     // operations and roles.
     if (env.metrics.enabled) {
+      const channel = cliWorkerChannel();
       Object.assign(
         routes,
         createMetricsRoute({
           path: prefixes.metrics,
           secretHeader: env.admin.header,
           authorize: (candidate) => authorizeCapability(candidate, "metrics"),
-          render: renderMetrics,
+          render: channel ? createWorkerMetrics(channel).render : renderMetrics,
         }),
       );
     }
