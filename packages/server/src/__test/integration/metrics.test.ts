@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 
 import type { StartedServer } from "./harness";
 
+import { BunSQLConnectionOptionsZod } from "../../config/types/db";
 import { fieldName } from "./config";
 import { integrationEnabled, startServer } from "./harness";
 
@@ -66,6 +67,14 @@ describe.skipIf(!integrationEnabled)("metrics endpoint", () => {
     );
     expect(body).toContain(
       'graphoria_http_request_duration_seconds_count{method="POST",route="graphql"}',
+    );
+  });
+
+  it("exports the database's pool size", async () => {
+    const body = await (await scrape({ "x-admin-secret": SCRAPE_SECRET })).text();
+
+    expect(body).toContain(
+      `graphoria_db_pool_max_connections{database="default"} ${BunSQLConnectionOptionsZod.parse({}).max}`,
     );
   });
 

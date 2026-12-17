@@ -271,8 +271,8 @@ and counting it against a caller ceiling would drop samples.
 | `graphoria_remote_request_duration_seconds`     | histogram | `kind`, `name`                           | Time until the answer arrived: a REST API's headers, a remote schema's whole body                                                                                                                                                   |
 | `graphoria_operation_errors_total`              | counter   | `class`, `operation`, `role`             | Operations that failed, by `class`, see below                                                                                                                                                                                       |
 | `graphoria_graphql_rejections_total`            | counter   | `reason`                                 | Operations refused before execution: `syntax`, `validation`, `depth` or `cost`                                                                                                                                                      |
-| `graphoria_graphql_document_cost`               | histogram |                                          | Estimated cost of accepted documents; scored even while `MAX_QUERY_COST` is `0`                                                                                                                                                     |
-| `graphoria_graphql_document_depth`              | histogram |                                          | Depth of the deepest operation of accepted documents                                                                                                                                                                                |
+| `graphoria_graphql_document_cost`               | histogram |                                          | Estimated cost of accepted documents; scored even while `MAX_QUERY_COST` is `0`; edges are 10, 100, and so on up to 10 000 000                                                                                                      |
+| `graphoria_graphql_document_depth`              | histogram |                                          | Depth of the deepest operation of accepted documents; edges are 1 to 8, then 10, 12, 16 and 20                                                                                                                                      |
 | `graphoria_rate_limit_rejections_total`         | counter   | `role`                                   | Requests the rate limiter refused, by the role its ceiling came from                                                                                                                                                                |
 | `graphoria_rate_limit_fail_open_total`          | counter   |                                          | Requests let through because the rate limit store did not answer                                                                                                                                                                    |
 | `graphoria_cache_requests_total`                | counter   | `operation`, `result`                    | Reads of an operation's response cache, by `result`: `hit` (the store answered), `coalesced` (an identical request was already running the operation) or `miss` (this request ran it). REST and tRPC; a chain of stores counts once |
@@ -358,6 +358,28 @@ without a token counts nothing, nor does the console's session cookie or a refre
 logout cannot read. A refused token is still answered as `anonymous`, so the HTTP status does not show
 it: this counter does. Both series start at `0` at boot, so the first `reused` token is an increase
 an alert can see.
+
+### Levels
+
+A level is a gauge: it says how full something is now, not how much happened. Each moves in one of
+these ways:
+
+- **Per request, in a `finally`.** Requests in flight and statements in flight go up where the work starts and back down when it ends, so a throw cannot leave one high.
+- **At scrape time.** Open WebSockets, subscriptions, pollers, memory and the event-loop lag are read when Prometheus asks, so they cost nothing between scrapes.
+- **Once, at boot.** Pool size is set when the server starts.
+- **By the job itself.** A cron job's last success is set when the job is scheduled, then on each successful tick.
+- **On the dependency timer.** `graphoria_dependency_up` comes from the readiness checks, which a background timer runs every `METRICS_DEPENDENCY_INTERVAL_MS`, off the request path.
+
+What each one does not show:
+
+- An in-flight count ends before a streamed body does: a response still being written is no longer counted.
+- SQLite statements never show in flight, because they run on the event loop. Watch the event-loop lag instead.
+- The lag gauges are read and reset at each scrape, so two Prometheus servers split the window between them: each sees only the lag since the other's last scrape.
+- Dependency state is up to one interval old, 15 s by default. While the pings run, a database that scales to zero stays awake. `METRICS_DEPENDENCY_INTERVAL_MS=0` lets it sleep, and drops the dependency series.
+- A cron job's last success starts at boot, so a job that never succeeds still ages. An alert has to leave out paused jobs, jobs whose `startAt` is still ahead, and jobs that stop on `stopAt` or `maxRuns`.
+- Under the CLI, each gauge combines across workers by the rule it declares. `sum`: statements in flight, pool size, requests in flight, open WebSockets, resident memory, active subscriptions, subscription pollers and the worker count. `max`: both event-loop lag gauges, a cron job's last success and build info. `min`: `graphoria_dependency_up`, so one worker that cannot reach a dependency shows it down.
+- Under the CLI the pool gauges are summed, so one saturated worker among idle ones never reaches 1 and a pool-use alert stays quiet.
+- Statements a handler runs on a raw pool, and the auth tables' own lookups, are neither timed nor in flight, so pool use under-reads when handlers use the raw pool.
 
 ### Upgrading from 0.8
 
@@ -448,7 +470,8 @@ deliveries, not per client, by `graphoria_queue_messages_consumed_total`, as bef
 Two other gaps in `graphoria_graphql_rejections_total`: the console's `/api/graphql` and the
 `graphql_execute` tool of the agent and of MCP parse a document before they validate it, so a
 document that does not parse counts no `syntax`. With the MCP depth limit set, the tool's own
-validation, depth and cost refusals are not counted either.
+validation, depth and cost refusals are not counted either, and its accepted queries record no
+depth and no cost.
 
 ### Alerting
 
@@ -468,6 +491,16 @@ Two more are worth a rule each, because each means something upstream of an oper
 increase(graphoria_auth_token_rejections_total{reason=~"reused|store_unavailable"}[10m]) > 0
 increase(graphoria_rate_limit_fail_open_total[10m]) > 0
 ```
+
+The levels have their own rules:
+
+| Query                                                                                                                   | For | Action |
+| ----------------------------------------------------------------------------------------------------------------------- | --- | ------ |
+| `min by (kind, name) (graphoria_dependency_up) == 0`                                                                    | 2 m | page   |
+| `max(graphoria_event_loop_lag_p99_seconds) > 0.1`                                                                       | 5 m | page   |
+| `sum by (database) (graphoria_db_statements_in_flight) / sum by (database) (graphoria_db_pool_max_connections) >= 1`    | 5 m | page   |
+| `time() - max by (job) (graphoria_cron_last_success_timestamp_seconds{job="<job>"}) > <twice the interval, in seconds>` | —   | ticket |
+| `sum(increase(graphoria_tracing_spans_dropped_total[15m])) > 0`                                                         | —   | ticket |
 
 The first failure of an operation has no rate, because its series cannot exist before it: one that
 repeats does.
