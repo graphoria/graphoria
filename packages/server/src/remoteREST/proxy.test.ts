@@ -255,6 +255,34 @@ describe("Remote REST Proxy", () => {
       globalThis.fetch = originalFetch;
     }
   });
+
+  it("answers 502 when the upstream cannot be reached", async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = mock(() =>
+      Promise.reject(
+        Object.assign(new Error("Unable to connect. Is the computer able to access the url?"), {
+          code: "ConnectionRefused",
+        }),
+      ),
+    ) as unknown as typeof globalThis.fetch;
+
+    try {
+      const response = await proxyRemoteRESTRequest(
+        makeRoute("get", "/pets"),
+        baseResolved,
+        new Request("http://localhost:3000/rest/petstore/pets"),
+        {},
+        "",
+      );
+
+      expect(response.status).toBe(502);
+      expect(await response.json()).toEqual({
+        errors: [{ message: "Remote REST API call failed" }],
+      });
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
 });
 
 describe("Remote REST Proxy — tracing", () => {
