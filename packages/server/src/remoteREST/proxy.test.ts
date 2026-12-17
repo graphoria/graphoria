@@ -225,7 +225,7 @@ describe("Remote REST Proxy", () => {
     }
   });
 
-  it("rejects with the AbortController error when the upstream exceeds the configured timeout", async () => {
+  it("answers 504 when the upstream exceeds the configured timeout", async () => {
     const originalFetch = globalThis.fetch;
     globalThis.fetch = mock(
       (_url: string, init: RequestInit) =>
@@ -244,15 +244,10 @@ describe("Remote REST Proxy", () => {
         config: { ...baseResolved.config, timeout: 25 },
       };
 
-      let thrown: unknown;
-      try {
-        await proxyRemoteRESTRequest(route, fastTimeout, clientReq, {}, "");
-      } catch (error) {
-        thrown = error;
-      }
+      const response = await proxyRemoteRESTRequest(route, fastTimeout, clientReq, {}, "");
 
-      expect(thrown).toBeDefined();
-      expect((thrown as { name?: string }).name).toBe("AbortError");
+      expect(response.status).toBe(504);
+      expect(await response.json()).toEqual({ errors: [{ message: "Remote REST API timed out" }] });
       expect(
         (globalThis.fetch as unknown as { mock: { calls: unknown[] } }).mock.calls,
       ).toHaveLength(1);
