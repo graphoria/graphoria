@@ -405,14 +405,20 @@ export const createRegistry = ({
     return series;
   };
 
+  // A sample that is not a finite number crosses the CLI's JSON IPC as `null`, and one
+  // `null` makes Prometheus refuse the whole scrape: such a value, or one that would
+  // overflow its series' total, is dropped.
   const registry: Registry = {
     inc: (metric, labels, value = 1) => {
+      if (!Number.isFinite(value)) return;
       const series = seriesOf(counters, metric);
       const key = keyOf(metric, labels);
-      series.set(key, (series.get(key) ?? 0) + value);
+      const total = (series.get(key) ?? 0) + value;
+      if (Number.isFinite(total)) series.set(key, total);
     },
 
     observe: (metric, labels, value) => {
+      if (!Number.isFinite(value)) return;
       const series = seriesOf(histograms, metric);
       const key = keyOf(metric, labels);
       let entry = series.get(key);
@@ -420,6 +426,7 @@ export const createRegistry = ({
         entry = { counts: new Array(bucketsOf(metric).length).fill(0), sum: 0, count: 0 };
         series.set(key, entry);
       }
+      if (!Number.isFinite(entry.sum + value)) return;
       entry.sum += value;
       entry.count += 1;
       const edges = bucketsOf(metric);
@@ -429,13 +436,16 @@ export const createRegistry = ({
     },
 
     set: (metric, labels, value) => {
+      if (!Number.isFinite(value)) return;
       seriesOf(gauges, metric).set(keyOf(metric, labels), value);
     },
 
     add: (metric, labels, delta) => {
+      if (!Number.isFinite(delta)) return;
       const series = seriesOf(gauges, metric);
       const key = keyOf(metric, labels);
-      series.set(key, (series.get(key) ?? 0) + delta);
+      const total = (series.get(key) ?? 0) + delta;
+      if (Number.isFinite(total)) series.set(key, total);
     },
 
     reserveOperation: (operation) => {

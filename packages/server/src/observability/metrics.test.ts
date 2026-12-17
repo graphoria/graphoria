@@ -578,3 +578,49 @@ describe("telemetry series", () => {
     expect(text).toContain("graphoria_metrics_label_overflow_total");
   });
 });
+
+describe("values that are not finite", () => {
+  const throughTheCli = (registry: ReturnType<typeof createRegistry>) =>
+    renderSnapshot(JSON.parse(JSON.stringify(registry.snapshot())));
+
+  it("drops a value that is not a finite number", () => {
+    const registry = createRegistry();
+
+    registry.inc("graphoria_graphql_rejections_total", { reason: "cost" }, 2);
+    registry.inc("graphoria_graphql_rejections_total", { reason: "cost" }, Number.NaN);
+    // What a backend that sends its token counts as strings hands over.
+    registry.inc(
+      "graphoria_graphql_rejections_total",
+      { reason: "cost" },
+      "3" as unknown as number,
+    );
+    registry.observe("graphoria_graphql_document_cost", {}, 12);
+    registry.observe("graphoria_graphql_document_cost", {}, Number.POSITIVE_INFINITY);
+    registry.set("graphoria_websockets_open", {}, 3);
+    registry.set("graphoria_websockets_open", {}, Number.NaN);
+    registry.add("graphoria_websockets_open", {}, Number.NEGATIVE_INFINITY);
+    const text = throughTheCli(registry);
+
+    expect(text).toContain('graphoria_graphql_rejections_total{reason="cost"} 2\n');
+    expect(text).toContain("graphoria_graphql_document_cost_sum 12\n");
+    expect(text).toContain("graphoria_graphql_document_cost_count 1\n");
+    expect(text).toContain("graphoria_websockets_open 3\n");
+    expect(text).not.toMatch(/ (null|NaN|[+-]?Inf)\n/);
+  });
+
+  it("drops a value that would overflow its series", () => {
+    const registry = createRegistry();
+
+    for (let sent = 0; sent < 2; sent++) {
+      registry.inc("graphoria_graphql_rejections_total", { reason: "cost" }, 1e308);
+      registry.observe("graphoria_graphql_document_cost", {}, 1e308);
+      registry.add("graphoria_websockets_open", {}, 1e308);
+    }
+    const text = throughTheCli(registry);
+
+    expect(text).toContain('graphoria_graphql_rejections_total{reason="cost"} 1e+308\n');
+    expect(text).toContain("graphoria_graphql_document_cost_count 1\n");
+    expect(text).toContain("graphoria_websockets_open 1e+308\n");
+    expect(text).not.toMatch(/ (null|NaN|[+-]?Inf)\n/);
+  });
+});
