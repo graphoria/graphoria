@@ -47,7 +47,7 @@ export default (() => ({
 | `prefix`         | `string?`                 | The subpath under `/rest` where the remote lives. Defaults to `name`.                   |
 | `headers`        | `Record<string, string>?` | Static headers attached to every proxied request.                                       |
 | `forwardHeaders` | `string[]?`               | Names of headers from the incoming client request to forward upstream.                  |
-| `timeout`        | `number?`                 | Per-request timeout in ms. Default `10000`.                                             |
+| `timeout`        | `number?`                 | How long to wait for the upstream's status and headers, in ms. Default `10000`.         |
 
 Exactly one of `specUrl` or `specPath` must be provided. Both JSON and YAML are supported — YAML is parsed via Bun's built-in `Bun.YAML.parse`, so there's no extra dependency.
 
@@ -68,7 +68,7 @@ When a request lands at `/rest/petstore/pets/42`:
 2. Otherwise, the remote-REST router (using `path-to-regexp`) matches the request against the prefixed routes extracted at startup.
 3. The proxy substitutes path parameters into the _original_ path (`/pets/{petId}` → `/pets/42`), merges static `headers` with whatever `forwardHeaders` named, and reissues the request against the remote's base URL.
 4. For `POST`/`PUT`/`PATCH`, the request body is streamed straight through — large uploads do not buffer in memory.
-5. The remote response is returned to the client, with status code, headers, and body preserved.
+5. The remote response goes back to the client with its status code, its `content-type` (`application/json` when it sends none) and its body, streamed as it arrives. Its other headers (`cache-control`, `etag`, `set-cookie`, …) are dropped.
 
 ## Permissions
 
@@ -95,5 +95,4 @@ A role without the remote name in its `remoteREST` list cannot reach those route
 - **No upstream addresses in the merged spec**: clients call the proxy, so an operation's own `servers` and a response link's `server` are dropped when the upstream's operations are merged into `/openapi.json` (and into what the MCP tools describe).
 - **OpenAPI variants**: Graphoria expects OpenAPI 3.0 or 3.1. Swagger 2.0 specs need to be converted first (e.g. with `swagger2openapi`).
 - **Auth forwarding**: the `Authorization` header is forwarded _only_ if you list it in `forwardHeaders`. Most internal upstreams trust the header as long as it matches their JWT issuer, so you typically want this on.
-- **Timeouts**: `timeout` is enforced via `AbortController`. A timed-out upstream call returns `504 Gateway Timeout` to the client.
-- **Streaming responses**: only request bodies are streamed; responses are buffered before being returned. For very large remote responses, consider exposing the upstream directly rather than proxying.
+- **Timeouts and failures**: `timeout` bounds the wait for the upstream's status and headers; the body then streams with no deadline of its own. A call that runs past it answers `504 Gateway Timeout`, and one that fails before the upstream answers (refused connection, unknown host) answers `502 Bad Gateway`, both with an `errors` body. A status the upstream sends, `500` included, goes back as it is.
