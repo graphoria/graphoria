@@ -6,6 +6,8 @@ import { join } from "node:path";
 
 import type { Registry } from "./metrics";
 
+import { version } from "../../package.json";
+
 import { configureMetrics, createRegistry, setMetricsRegistry } from "./metrics";
 
 // `singletons/env` parses process.env at module load.
@@ -216,6 +218,12 @@ const graphql = (body: object | string): Sent => [
 const TWO = "query A { main_books { id } } query B { main_books { id } }";
 
 describe("a failed request in /metrics", () => {
+  it("says which versions run, from the boot on", () => {
+    expect(exposedAtBoot).toContain(
+      `graphoria_build_info{bun_version="${Bun.version}",version="${version}"} 1`,
+    );
+  });
+
   it("starts at zero what an alert watches for a first event", () => {
     expect(exposedAtBoot.match(/^graphoria_(auth|rate_limit).*$/gm)).toEqual([
       "graphoria_rate_limit_fail_open_total 0",

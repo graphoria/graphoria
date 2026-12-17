@@ -10,6 +10,12 @@ const PANELS: Panel[] = [
     unit: "reqps",
   },
   {
+    title: "Versions running",
+    expr: "count by (version, bun_version) (graphoria_build_info)",
+    legend: "{{version}} on Bun {{bun_version}}",
+    unit: "short",
+  },
+  {
     title: "HTTP p95",
     expr: "histogram_quantile(0.95, sum by (le, route) (rate(graphoria_http_request_duration_seconds_bucket[$__rate_interval])))",
     legend: "{{route}}",

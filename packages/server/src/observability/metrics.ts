@@ -1,9 +1,19 @@
-type MetricDefinition = {
-  type: "counter" | "histogram";
-  help: string;
-  /** Declared sorted, so a rendered series lists its labels in a stable order. */
-  labelNames: readonly string[];
-};
+export type GaugeAggregate = "sum" | "max" | "min";
+
+type MetricDefinition =
+  | {
+      type: "counter" | "histogram";
+      help: string;
+      /** Declared sorted, so a rendered series lists its labels in a stable order. */
+      labelNames: readonly string[];
+    }
+  | {
+      type: "gauge";
+      help: string;
+      labelNames: readonly string[];
+      /** How the workers of one server combine this gauge. */
+      aggregate: GaugeAggregate;
+    };
 
 export const METRICS = {
   graphoria_graphql_operations_total: {
@@ -91,6 +101,12 @@ export const METRICS = {
     help: "Tokens refused, by reason.",
     labelNames: ["reason"],
   },
+  graphoria_build_info: {
+    type: "gauge",
+    help: "The Graphoria and Bun versions of this process, always 1.",
+    labelNames: ["bun_version", "version"],
+    aggregate: "max",
+  },
 } as const satisfies Record<string, MetricDefinition>;
 
 export type MetricName = keyof typeof METRICS;
@@ -100,6 +116,8 @@ export type Labels = Record<string, string>;
 export type Registry = {
   inc(metric: MetricName, labels: Labels, value?: number): void;
   observe(metric: MetricName, labels: Labels, seconds: number): void;
+  set(metric: MetricName, labels: Labels, value: number): void;
+  add(metric: MetricName, labels: Labels, delta: number): void;
   /** Gives a configured name its own series, outside every role's budget. */
   reserveOperation(operation: string): void;
   render(): string;
@@ -134,6 +152,7 @@ export const createRegistry = ({
 }: RegistryOptions = {}): Registry => {
   const counters = new Map<MetricName, Map<string, number>>();
   const histograms = new Map<MetricName, Map<string, HistogramSeries>>();
+  const gauges = new Map<MetricName, Map<string, number>>();
   const knownOperations = new Map<string, Set<string>>();
   const reservedOperations = new Set<string>();
 
@@ -204,6 +223,16 @@ export const createRegistry = ({
       }
     },
 
+    set: (metric, labels, value) => {
+      seriesOf(gauges, metric).set(keyOf(metric, labels), value);
+    },
+
+    add: (metric, labels, delta) => {
+      const series = seriesOf(gauges, metric);
+      const key = keyOf(metric, labels);
+      series.set(key, (series.get(key) ?? 0) + delta);
+    },
+
     reserveOperation: (operation) => {
       if (reservedOperations.size < maxOperationLabels) reservedOperations.add(operation);
     },
@@ -233,6 +262,14 @@ export const createRegistry = ({
             `${metric}_sum${renderLabels(metric, key)} ${entry.sum}`,
             `${metric}_count${renderLabels(metric, key)} ${entry.count}`,
           );
+        }
+      }
+
+      for (const [metric, series] of gauges) {
+        if (series.size === 0) continue;
+        renderHeader(lines, metric);
+        for (const [key, value] of series) {
+          lines.push(`${metric}${renderLabels(metric, key)} ${value}`);
         }
       }
 
@@ -289,7 +326,34 @@ export const reserveOperationLabel = (operation: string): void => {
   registry().reserveOperation(operation);
 };
 
-export const renderMetrics = (): string => registry().render();
+export const setGauge = (metric: MetricName, labels: Labels, value: number): void => {
+  if (!enabled) return;
+  registry().set(metric, labels, value);
+};
+
+export const addGauge = (metric: MetricName, labels: Labels, delta: number): void => {
+  if (!enabled) return;
+  registry().add(metric, labels, delta);
+};
+
+const collectors = new Set<() => void>();
+
+/**
+ * `renderMetrics()` runs every collector first. Returns a function that unregisters it. A collector
+ * writes with `setGauge`, so it records nothing while metrics are off.
+ */
+export const onScrape = (collect: () => void): (() => void) => {
+  const entry = () => collect();
+  collectors.add(entry);
+  return () => {
+    collectors.delete(entry);
+  };
+};
+
+export const renderMetrics = (): string => {
+  for (const collect of collectors) collect();
+  return registry().render();
+};
 
 export const recordRemoteCall = (
   labels: { kind: "graphql" | "rest"; name: string },

@@ -9,6 +9,7 @@ import type { Configuration } from "./types/configuration";
 import type { Env } from "./types/env";
 import type { SessionContext } from "./utils/sessionVariables";
 
+import { version } from "../package.json";
 import { createTokenService } from "./authentication";
 import { createConfiguredTokenRepository } from "./authentication/tokenRepository";
 import { MEMORY_STORE } from "./config/types/cache";
@@ -62,6 +63,7 @@ import {
   configureMetrics,
   incMetric,
   renderMetrics,
+  setGauge,
   startAlertSeries,
 } from "./observability/metrics";
 import { configureTracing, flushSpans } from "./observability/tracing";
@@ -225,6 +227,7 @@ const bootAnalyzedConfiguration = async (
     enabled: env.metrics.enabled,
     maxOperationLabels: env.metrics.maxOperationLabels,
   });
+  setGauge("graphoria_build_info", { version, bun_version: Bun.version }, 1);
   startAlertSeries();
   configureTracing({
     enabled: env.tracing.enabled,

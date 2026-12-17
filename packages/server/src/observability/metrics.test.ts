@@ -1,11 +1,14 @@
 import { afterEach, describe, expect, it } from "bun:test";
 
 import {
+  addGauge,
   configureMetrics,
   createRegistry,
   incMetric,
   observeMetric,
+  onScrape,
   renderMetrics,
+  setGauge,
   setMetricsRegistry,
 } from "./metrics";
 
@@ -222,5 +225,52 @@ describe("the process registry", () => {
     setMetricsRegistry(null);
 
     expect(renderMetrics()).not.toContain("graphoria_graphql_rejections_total");
+  });
+});
+
+describe("gauges", () => {
+  const BUILD = { version: "0.8.1", bun_version: "1.4.5" };
+
+  afterEach(() => {
+    setMetricsRegistry(null);
+    configureMetrics({ enabled: false });
+  });
+
+  it("renders a gauge that was set, then moved", () => {
+    const registry = createRegistry();
+    registry.set("graphoria_build_info", BUILD, 1);
+    registry.add("graphoria_build_info", BUILD, 2);
+
+    expect(registry.render()).toContain(
+      '# TYPE graphoria_build_info gauge\ngraphoria_build_info{bun_version="1.4.5",version="0.8.1"} 3\n',
+    );
+  });
+
+  it("runs each scrape collector before it renders, until it is unregistered", () => {
+    setMetricsRegistry(createRegistry());
+    configureMetrics({ enabled: true });
+    setMetricsRegistry(createRegistry());
+    let calls = 0;
+    const unregister = onScrape(() => {
+      calls += 1;
+      setGauge("graphoria_build_info", BUILD, calls);
+    });
+
+    expect(renderMetrics()).toContain('{bun_version="1.4.5",version="0.8.1"} 1\n');
+    expect(renderMetrics()).toContain('{bun_version="1.4.5",version="0.8.1"} 2\n');
+    unregister();
+    expect(renderMetrics()).toContain('{bun_version="1.4.5",version="0.8.1"} 2\n');
+  });
+
+  it("writes no gauge while metrics are off", () => {
+    const registry = createRegistry();
+    setMetricsRegistry(registry);
+    configureMetrics({ enabled: false });
+
+    setGauge("graphoria_build_info", BUILD, 1);
+    addGauge("graphoria_build_info", BUILD, 1);
+    configureMetrics({ enabled: true });
+
+    expect(registry.render()).not.toContain("graphoria_build_info");
   });
 });

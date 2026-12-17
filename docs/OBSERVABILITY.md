@@ -261,6 +261,7 @@ and counting it against a caller ceiling would drop samples.
 | `graphoria_cron_run_duration_seconds`          | histogram | `job`                                    | Time spent in a tick                                                                                 |
 | `graphoria_queue_messages_published_total`     | counter   | `broker`, `publisher`, `outcome`         | Messages handed to a broker. `outcome: "error"`: the publish answered `false`                        |
 | `graphoria_queue_messages_consumed_total`      | counter   | `broker`, `queue`, `consumer`, `outcome` | Messages delivered. `error`: the handler threw; only RabbitMQ nacks the message                      |
+| `graphoria_build_info`                         | gauge     | `version`, `bun_version`                 | Always `1`: the Graphoria and Bun versions this process runs                                         |
 
 To read every operation, whatever implements it:
 
@@ -269,6 +270,8 @@ To read every operation, whatever implements it:
 or
   sum by (operation) (rate(graphoria_handler_operations_total[5m]))
 ```
+
+A gauge is a level read now, not a count. Each gauge says how the workers of one server combine: `sum` for amounts, `max` for worst cases and timestamps, `min` for "every worker agrees". `graphoria_build_info` is `max`.
 
 Histogram buckets are in seconds: `.005 .01 .025 .05 .1 .25 .5 1 2.5 5 10`, plus `+Inf`, `_sum` and
 `_count`.
