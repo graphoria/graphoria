@@ -1,6 +1,7 @@
 import type { RemoteRESTResolved, RemoteRESTRoute } from "./types";
 
 import { formatTraceparent, startSpan } from "../observability/tracing";
+import { S502, S504 } from "../utils/responses";
 
 /**
  * Build headers for the remote request by merging:
@@ -101,7 +102,10 @@ export const proxyRemoteRESTRequest = async (
     });
   } catch (error) {
     span?.recordError(error);
-    throw error;
+    // The upstream failed the call, not the caller: only the timer aborts it.
+    return controller.signal.aborted
+      ? new S504({ errors: [{ message: "Remote REST API timed out" }] })
+      : new S502({ errors: [{ message: "Remote REST API call failed" }] });
   } finally {
     span?.end();
     clearTimeout(timeoutId);
