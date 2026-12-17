@@ -176,8 +176,8 @@ describe("over HTTP", () => {
   });
 
   it("describes the quickstart's health check in /openapi.json", async () => {
-    const openapi = routes[prefixes.openapi] as () => Response;
-    const spec = (await openapi().json()) as { paths: Record<string, unknown> };
+    const openapi = routes[prefixes.openapi] as () => Promise<Response>;
+    const spec = (await (await openapi()).json()) as { paths: Record<string, unknown> };
 
     expect(spec.paths["/health"]).toMatchObject({
       get: {

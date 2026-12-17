@@ -194,8 +194,8 @@ describe("graphoria codegen", () => {
       // happy-dom's Response, which Bun.serve refuses.
       const openapiRoute = handlers.serverHandlers.routes[
         handlers.prefixes.openapi
-      ] as () => Response;
-      const served = await openapiRoute().json();
+      ] as () => Promise<Response>;
+      const served = await (await openapiRoute()).json();
       expect(
         await Bun.file(join(dir, ".graphoria", "openapi", "openapi_superadmin.json")).json(),
       ).toEqual(served);
