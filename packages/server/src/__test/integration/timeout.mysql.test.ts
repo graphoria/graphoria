@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 
 import type { Database } from "../../types/configuration";
 
+import { classifyProcedureError } from "../../databases/core/procedureErrors";
 import { CONNECTIONS, MYSQL_CONNECTION_OPTIONS } from "./config";
 import { integrationEnabled } from "./harness";
 
@@ -114,15 +115,10 @@ describe.skipIf(!integrationEnabled)("integration statement timeout: mysql", () 
 
   it("interrupts a query that outruns the hint", async () => {
     const start = Bun.nanoseconds();
-    let message = "";
+    const error = await executeQuery(probe(), db, [], {}).catch((thrown: Error) => thrown);
 
-    try {
-      await executeQuery(probe(), db, [], {});
-    } catch (error) {
-      message = (error as Error).message;
-    }
-
-    expect(message).toContain("maximum statement execution time exceeded");
+    expect(error.message).toContain("maximum statement execution time exceeded");
+    expect(classifyProcedureError("mysql", error, false).code).toBe("TIMEOUT");
     expect((Bun.nanoseconds() - start) / 1e6).toBeLessThan(10_000);
   });
 

@@ -3,6 +3,8 @@ import { assertName } from "graphql";
 import type { SelectionAnalysis } from "../analyzeQuery/types";
 import type { RemoteSchemaResolved } from "./types";
 
+import { isMetricsEnabled, recordRemoteCall } from "../observability/metrics";
+import { markOperationError } from "../observability/operationErrors";
 import { formatTraceparent, startSpan } from "../observability/tracing";
 
 type CallerValues = Record<string, unknown>;
@@ -177,6 +179,8 @@ export const proxyRemoteField = async (
   });
   if (span) headers["traceparent"] = formatTraceparent(span.context);
 
+  const started = isMetricsEnabled() ? Bun.nanoseconds() : 0;
+  let outcome: "success" | "error" = "success";
   try {
     const response = await fetch(remoteSchema.config.url, {
       method: "POST",
@@ -208,9 +212,18 @@ export const proxyRemoteField = async (
     prefixTypenames(result, field.selections, remoteSchema.prefixMap.toPrefixed);
     return result;
   } catch (error) {
+    outcome = "error";
+    markOperationError(error, "remote");
     span?.recordError(error);
     throw error;
   } finally {
+    if (isMetricsEnabled()) {
+      recordRemoteCall(
+        { kind: "graphql", name: remoteSchema.config.name },
+        (Bun.nanoseconds() - started) / 1e9,
+        outcome,
+      );
+    }
     span?.end();
     clearTimeout(timeoutId);
   }

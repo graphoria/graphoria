@@ -35,7 +35,7 @@ All secrets and runtime knobs are set via environment variables. Bun auto-loads 
 | `METRICS_ENABLED`              | `boolean` | `false`                       | Mount the Prometheus endpoint — see [Metrics](./OBSERVABILITY.md#metrics)                                                                                                                    |
 | `METRICS_ENDPOINT`             | `string`  | `/metrics`                    | Path the exposition is served at, under `PREFIX`                                                                                                                                             |
 | `METRICS_SECRET`               | `string`  | —                             | Scoped credential for scraping, in the admin-secret header. Comma-separated for rotation                                                                                                     |
-| `METRICS_MAX_OPERATION_LABELS` | `number`  | `200`                         | Distinct GraphQL operation names given their own series before the rest fold into `other`                                                                                                    |
+| `METRICS_MAX_OPERATION_LABELS` | `number`  | `200`                         | Distinct GraphQL operation names given their own series per role; the rest fold into `other`. Names from the configuration are exempt                                                        |
 | `GRAPHQL_ENABLED`              | `boolean` | `true`                        | `false` unmounts `/graphql` (subscriptions included) and GraphiQL. Cron, MCP and the agent still run their queries in-process. `@graphoria/react` logs in over GraphQL                       |
 | `REST_ENABLED`                 | `boolean` | `true`                        | `false` unmounts `/rest/*` (operations, remote REST, `/rest/auth/*`), `/openapi.json` and Scalar. tRPC still serves the operations that declare `trpc`; `/rest/ai` follows `AI_REST_ENABLED` |
 | `TRPC_ENABLED`                 | `boolean` | `false`                       | Serve the operations that declare `trpc` as tRPC procedures. Needs `@trpc/server` installed — see [tRPC](./TRPC.md)                                                                          |
@@ -814,6 +814,10 @@ A `transaction: false` call is stopped the same way, and what it had written sta
 A document with one stored procedure field therefore sends two or three statements besides the procedure. Without a transaction, a call with a deadline sends `SET statement_timeout` and `RESET statement_timeout` on PostgreSQL, and `SELECT CONNECTION_ID()` on MySQL.
 
 **A pooled connection per database.** A document holds one connection on each database it calls, from its first call there until its commit or rollback: for up to the sum of its calls' deadlines, plus up to 5 seconds per constraint check, commit or rollback, or for a procedure that does not stop. A document over three databases holds three connections at once, and they are out of their pools for that long, idle or not. A MySQL call that passes its deadline takes a second one for the kill, for 1 second at most. A pool holds 10 connections by default ([ConnectionOptions](#connectionoptions)), so ten slow documents on one database make every other statement there, a read included, wait for a connection.
+
+### Upgrading from 0.8
+
+On SQL Server, a stored procedure given a value that cannot be converted to a date, a time, a money amount or a GUID, or that overflows an integer, now answers `INVALID_INPUT` instead of `INTERNAL_ERROR`. Over REST that is `400` where it was `500`, over tRPC `BAD_REQUEST` where it was `INTERNAL_ERROR`, and its log record is a `warn` instead of an `error`. A client or an alert that matches on the `500`, on `INTERNAL_ERROR` or on the `error` level for these inputs must change.
 
 ### Upgrading from 0.7
 

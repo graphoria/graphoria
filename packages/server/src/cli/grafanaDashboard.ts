@@ -28,6 +28,36 @@ const PANELS: Panel[] = [
     unit: "s",
   },
   {
+    title: "Handler operations/s",
+    expr: "sum by (operation, outcome) (rate(graphoria_handler_operations_total[$__rate_interval]))",
+    legend: "{{operation}} {{outcome}}",
+    unit: "ops",
+  },
+  {
+    title: "Handler p95",
+    expr: "histogram_quantile(0.95, sum by (le, operation) (rate(graphoria_handler_operation_duration_seconds_bucket[$__rate_interval])))",
+    legend: "{{operation}}",
+    unit: "s",
+  },
+  {
+    title: "Remote API calls/s",
+    expr: "sum by (name, outcome) (rate(graphoria_remote_requests_total[$__rate_interval]))",
+    legend: "{{name}} {{outcome}}",
+    unit: "ops",
+  },
+  {
+    title: "Remote API p95",
+    expr: "histogram_quantile(0.95, sum by (le, name) (rate(graphoria_remote_request_duration_seconds_bucket[$__rate_interval])))",
+    legend: "{{name}}",
+    unit: "s",
+  },
+  {
+    title: "Failed operations/s",
+    expr: "sum by (class) (rate(graphoria_operation_errors_total[$__rate_interval]))",
+    legend: "{{class}}",
+    unit: "ops",
+  },
+  {
     title: "GraphQL rejections/s",
     expr: "sum by (reason) (rate(graphoria_graphql_rejections_total[$__rate_interval]))",
     legend: "{{reason}}",
@@ -38,6 +68,18 @@ const PANELS: Panel[] = [
     expr: "sum by (role) (rate(graphoria_rate_limit_rejections_total[$__rate_interval]))",
     legend: "{{role}}",
     unit: "reqps",
+  },
+  {
+    title: "Requests let through without a rate limit/s",
+    expr: "sum(rate(graphoria_rate_limit_fail_open_total[$__rate_interval]))",
+    legend: "unchecked",
+    unit: "reqps",
+  },
+  {
+    title: "Tokens refused/s",
+    expr: "sum by (reason) (rate(graphoria_auth_token_rejections_total[$__rate_interval]))",
+    legend: "{{reason}}",
+    unit: "ops",
   },
   // The scaffold's job ticks once a minute, so the cron panels read 5 minutes:
   // a shorter window often holds no tick.

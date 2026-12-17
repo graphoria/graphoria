@@ -1,8 +1,10 @@
-import { describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, setSystemTime } from "bun:test";
 import { generateKeys } from "paseto-ts/v4";
 
 import type { TokenRepository } from "./tokenRepository";
 
+import { configureMetrics, createRegistry, setMetricsRegistry } from "../observability/metrics";
+import { countingErrors } from "../observability/operationErrors";
 import { EnvZod } from "../types/env";
 import { createPASETOService } from "./paseto";
 
@@ -404,5 +406,140 @@ describe("PASETO Service - close", () => {
     service.close();
 
     expect(repo.closes).toBe(1);
+  });
+});
+
+describe("PASETO Service - a token it cannot create", () => {
+  it("fails with the reason as the cause", async () => {
+    const env = EnvZod.parse({ ...baseEnv, PASETO_LOCAL_KEY: localKey });
+    const thrown = await createPASETOService(env, "local", createFakeRepo())
+      .createTokenPair({ sub: "u", role: "r" }, { expiresIn: "soon" })
+      .then(
+        () => null,
+        (error: Error) => error,
+      );
+
+    expect(thrown?.message).toBe("Token creation failed");
+    expect(thrown?.cause).toBeInstanceOf(Error);
+  });
+});
+
+describe("PASETO Service - v4.local - metrics", () => {
+  afterEach(() => {
+    setSystemTime();
+    setMetricsRegistry(null);
+    configureMetrics({ enabled: false });
+  });
+
+  it("counts a refused token by reason, and a request without one not at all", async () => {
+    const registry = createRegistry();
+    setMetricsRegistry(registry);
+    configureMetrics({ enabled: true });
+    const service = createPASETOService(
+      EnvZod.parse({ ...baseEnv, PASETO_LOCAL_KEY: localKey }),
+      "local",
+      createFakeRepo(),
+    );
+    const { access_token, refresh_token } = await service.createTokenPair(
+      { sub: "u", role: "user" },
+      { expiresIn: "1s" },
+    );
+    setSystemTime(Date.now() + 2000);
+
+    await service.verifyTokenAndGetSession(`Bearer ${access_token}`, null); // expired
+    await service.verifyTokenAndGetSession(`Bearer ${refresh_token}`, null); // another purpose
+    await service.verifyTokenAndGetSession("Bearer garbage", null);
+    await service.refreshAccessToken("garbage").catch(() => {});
+    await service.verifyTokenAndGetSession(null, null);
+
+    const counted = [
+      ...registry
+        .render()
+        .matchAll(/^graphoria_auth_token_rejections_total\{reason="(\w+)"\} (\d+)$/gm),
+    ].map((m) => `${m[1]} ${m[2]}`);
+    expect(counted.sort()).toEqual(["expired 1", "invalid 3"]);
+  });
+
+  it("counts a refused refresh token as the caller's, once each", async () => {
+    const registry = createRegistry();
+    setMetricsRegistry(registry);
+    configureMetrics({ enabled: true });
+    const service = createPASETOService(
+      EnvZod.parse({ ...baseEnv, PASETO_LOCAL_KEY: localKey }),
+      "local",
+      createFakeRepo(),
+    );
+    const expired = await service.createTokenPair({ sub: "u", role: "user" });
+    setSystemTime(Date.now() + 8 * 24 * 3600 * 1000);
+
+    for (const token of [expired.refresh_token, "garbage"]) {
+      await countingErrors({ operation: "Refresh", role: "user" }, () =>
+        service.refreshAccessToken(token),
+      ).catch(() => {});
+    }
+
+    expect(registry.render().match(/^graphoria_operation_errors_total.*$/gm)).toEqual([
+      'graphoria_operation_errors_total{class="client",operation="Refresh",role="user"} 2',
+    ]);
+  });
+});
+
+describe("PASETO Service - v4.public - metrics", () => {
+  afterEach(() => {
+    setSystemTime();
+    setMetricsRegistry(null);
+    configureMetrics({ enabled: false });
+  });
+
+  it("counts a refused token by reason, and a request without one not at all", async () => {
+    const registry = createRegistry();
+    setMetricsRegistry(registry);
+    configureMetrics({ enabled: true });
+    const service = createPASETOService(
+      EnvZod.parse({ ...baseEnv, PASETO_SECRET_KEY: secretKey, PASETO_PUBLIC_KEY: publicKey }),
+      "public",
+      createFakeRepo(),
+    );
+    const { access_token, refresh_token } = await service.createTokenPair(
+      { sub: "u", role: "user" },
+      { expiresIn: "1s" },
+    );
+    setSystemTime(Date.now() + 2000);
+
+    await service.verifyTokenAndGetSession(`Bearer ${access_token}`, null); // expired
+    await service.verifyTokenAndGetSession(`Bearer ${refresh_token}`, null); // another purpose
+    await service.verifyTokenAndGetSession("Bearer garbage", null);
+    await service.refreshAccessToken("garbage").catch(() => {});
+    await service.verifyTokenAndGetSession(null, null);
+
+    const counted = [
+      ...registry
+        .render()
+        .matchAll(/^graphoria_auth_token_rejections_total\{reason="(\w+)"\} (\d+)$/gm),
+    ].map((m) => `${m[1]} ${m[2]}`);
+    expect(counted.sort()).toEqual(["expired 1", "invalid 3"]);
+  });
+
+  it("counts a refused refresh token as the caller's, once each", async () => {
+    const registry = createRegistry();
+    setMetricsRegistry(registry);
+    configureMetrics({ enabled: true });
+    const service = createPASETOService(
+      EnvZod.parse({ ...baseEnv, PASETO_SECRET_KEY: secretKey, PASETO_PUBLIC_KEY: publicKey }),
+      "public",
+      createFakeRepo(),
+    );
+    const expired = await service.createTokenPair({ sub: "u", role: "user" });
+    setSystemTime(Date.now() + 8 * 24 * 3600 * 1000);
+
+    for (const token of [expired.refresh_token, "garbage"]) {
+      await countingErrors({ operation: "Refresh", role: "user" }, () =>
+        service.refreshAccessToken(token),
+      ).catch(() => {});
+    }
+
+    expect(registry.render().match(/^graphoria_operation_errors_total.*$/gm)).toEqual([
+      'graphoria_operation_errors_total{class="client",operation="Refresh",role="user"} 2',
+    ]);
   });
 });

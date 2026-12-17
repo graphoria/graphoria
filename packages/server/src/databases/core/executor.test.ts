@@ -19,6 +19,8 @@ import { attributeOf, installSpanSink, stringAttribute } from "../../__test/span
 import { logger } from "../../logging";
 import { startSpan, withActiveSpan } from "../../observability/tracing";
 import { setSlowQueryLog, setSlowQueryMs } from "../../logging/slowQuery";
+import { configureMetrics, createRegistry, setMetricsRegistry } from "../../observability/metrics";
+import { countingErrors } from "../../observability/operationErrors";
 import {
   callStoredProcedure,
   commitStoredProcedures,
@@ -1053,4 +1055,58 @@ describe("tracing", () => {
 
     expect(await sink.spans()).toHaveLength(0);
   });
+});
+
+describe("a failed statement in /metrics", () => {
+  const failing = (fields: object) =>
+    (async () => {
+      throw Object.assign(new Error("x"), fields);
+    }) as never;
+
+  let registry: ReturnType<typeof createRegistry>;
+
+  beforeEach(() => {
+    registry = createRegistry();
+    setMetricsRegistry(registry);
+    configureMetrics({ enabled: true });
+  });
+
+  afterEach(() => {
+    setMetricsRegistry(null);
+    configureMetrics({ enabled: false });
+  });
+
+  it.each([
+    ["pg", dbPostgreSQL, { name: "PostgresError", errno: "22007" }, "client"],
+    ["mysql", dbMySQL, { name: "MySQLError", errno: 3024 }, "timeout"],
+    ["mssql", dbMSSQL, { name: "RequestError", number: 208 }, "database"],
+    // Only what the document asks can make a generated statement fail with these.
+    ["pg", dbPostgreSQL, { name: "PostgresError", errno: "42883" }, "client"],
+    ["mysql", dbMySQL, { name: "MySQLError", errno: 1690 }, "client"],
+    ["mssql", dbMSSQL, { name: "RequestError", number: 8134 }, "client"],
+  ] as const)(
+    "counts what the %s driver says of it, whichever way it ran",
+    async (engine, db, fields, errorClass) => {
+      for (const [method, run] of [
+        ["execute", executeQuery],
+        ["executeJson", executeQueryJSON],
+      ] as const) {
+        const restore = stub(engine, method, failing(fields));
+        try {
+          await countingErrors<unknown>({ operation: method, role: "user" }, () =>
+            run("SELECT 1", db, variableDefs, {}),
+          ).catch(() => {});
+        } finally {
+          restore();
+        }
+      }
+
+      const body = registry.render();
+      for (const operation of ["execute", "executeJson"]) {
+        expect(body).toContain(
+          `graphoria_operation_errors_total{class="${errorClass}",operation="${operation}",role="user"} 1`,
+        );
+      }
+    },
+  );
 });

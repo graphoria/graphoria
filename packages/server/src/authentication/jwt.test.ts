@@ -1,7 +1,8 @@
-import { describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, setSystemTime } from "bun:test";
 
 import type { TokenRepository } from "./tokenRepository";
 
+import { configureMetrics, createRegistry, setMetricsRegistry } from "../observability/metrics";
 import { EnvZod } from "../types/env";
 import { createJWTService } from "./jwt";
 
@@ -242,5 +243,70 @@ describe("JWT Service - close", () => {
     service.close();
 
     expect(repo.closes).toBe(1);
+  });
+});
+
+describe("JWT Service - a token it cannot create", () => {
+  it("fails with the reason as the cause", async () => {
+    const thrown = await createJWTService(envMock, createFakeRepo())
+      .createTokenPair({ sub: "u", role: "r" }, { expiresIn: "soon" })
+      .then(
+        () => null,
+        (error: Error) => error,
+      );
+
+    expect(thrown?.message).toBe("Token creation failed");
+    expect(thrown?.cause).toBeInstanceOf(Error);
+  });
+});
+
+describe("JWT Service - metrics", () => {
+  afterEach(() => {
+    setSystemTime();
+    setMetricsRegistry(null);
+    configureMetrics({ enabled: false });
+  });
+
+  it("counts a refused token by reason, and a request without one not at all", async () => {
+    const registry = createRegistry();
+    setMetricsRegistry(registry);
+    configureMetrics({ enabled: true });
+    const service = createJWTService(envMock, createFakeRepo());
+    const { access_token, refresh_token } = await service.createTokenPair(
+      { sub: "u", role: "user" },
+      { expiresIn: "1s" },
+    );
+    setSystemTime(Date.now() + 2000);
+
+    await service.verifyTokenAndGetSession(`Bearer ${access_token}`, null); // expired
+    await service.verifyTokenAndGetSession(`Bearer ${refresh_token}`, null); // another purpose
+    await service.verifyTokenAndGetSession("Bearer garbage", null);
+    await service.refreshAccessToken("garbage").catch(() => {});
+    await service.verifyTokenAndGetSession(null, null);
+
+    const counted = [
+      ...registry
+        .render()
+        .matchAll(/^graphoria_auth_token_rejections_total\{reason="(\w+)"\} (\d+)$/gm),
+    ].map((m) => `${m[1]} ${m[2]}`);
+    expect(counted.sort()).toEqual(["expired 1", "invalid 3"]);
+  });
+
+  it("counts a revoked access token as revoked once, and not as invalid", async () => {
+    const registry = createRegistry();
+    setMetricsRegistry(registry);
+    configureMetrics({ enabled: true });
+    const service = createJWTService(envMock);
+    const { access_token } = await service.createTokenPair({ sub: "u", role: "user" });
+    const { jti } = await service.verifyToken(access_token, { audience: "access" });
+    await service.revoke(jti);
+
+    expect((await service.verifyTokenAndGetSession(`Bearer ${access_token}`, null)).sub).toBe(
+      "anonymous",
+    );
+
+    expect(registry.render().match(/^graphoria_auth_token_rejections_total.*$/gm)).toEqual([
+      'graphoria_auth_token_rejections_total{reason="revoked"} 1',
+    ]);
   });
 });

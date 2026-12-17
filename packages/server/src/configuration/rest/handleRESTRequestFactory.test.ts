@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { BunRequest } from "bun";
 
 import { PROCEDURE_HTTP_STATUS, unsafeProcedureError } from "../../databases/core/procedureErrors";
+import { configureMetrics } from "../../observability/metrics";
 import { procedureBlockMessage } from "../gql/procedureBlock";
 import { claimsDigestOf } from "../../utils/sessionVariables";
 
@@ -1472,5 +1473,21 @@ describe("handleRESTRequestFactory memory cache size", () => {
     await factory.handler(new URL("http://x/q"), "/q", "GET", fakeReq("GET"));
 
     expect(counter.calls).toBe(1);
+  });
+});
+
+describe("an operation's own code while metrics are off", () => {
+  it("is the configured function itself", () => {
+    configureMetrics({ enabled: false });
+    const handler = () => ({ ok: true });
+    const init = () => ({ rate: 1 });
+
+    const { operationsEnhanced } = handleRESTRequestFactory(
+      stubEntities("report", { handler, hooks: { init } }),
+      stubGql(),
+    );
+
+    expect(operationsEnhanced.report.handler).toBe(handler);
+    expect(operationsEnhanced.report.hooks.init).toBe(init);
   });
 });

@@ -67,7 +67,17 @@ import { filterResultBySelection } from "../../utils/selection";
 import { handleAuthMeQuery, handleAuthMutation } from "./gqlAuthOperations";
 import { findProcedureBlock } from "./procedureBlock";
 import { logger } from "../../logging";
-import { incMetric, isMetricsEnabled, observeMetric } from "../../observability/metrics";
+import {
+  incMetric,
+  isMetricsEnabled,
+  observeMetric,
+  reserveOperationLabel,
+} from "../../observability/metrics";
+import {
+  countingErrors,
+  markOperationError,
+  recordProcedureFailure,
+} from "../../observability/operationErrors";
 import { startSpan, withActiveSpan } from "../../observability/tracing";
 
 /**
@@ -94,6 +104,7 @@ export const handleGraphQLRequestFactory = (
   entities: SchemaEntities,
   auth: Auth | null = null,
   operations?: () => OperationRoutes,
+  schemaRole = "anonymous",
 ) => {
   const keyOf = (field: SelectionAnalysis) => field.alias || field.name;
 
@@ -456,7 +467,9 @@ export const handleGraphQLRequestFactory = (
   });
 
   // The request's variables, coerced by graphql-js to the types the document
-  // declares, defaults applied.
+  // declares, defaults applied. A value that does not coerce is the caller's
+  // mistake, marked so: graphql-js gives its error a `cause`, which would count
+  // it as internal.
   const variableValuesOf = (
     operation: OperationAnalysis,
     variables: Record<string, unknown>,
@@ -466,7 +479,10 @@ export const handleGraphQLRequestFactory = (
       operation.variableDefinitions ?? [],
       variables,
     );
-    if (coerced.errors) throw coerced.errors[0];
+    if (coerced.errors) {
+      markOperationError(coerced.errors[0], "client");
+      throw coerced.errors[0];
+    }
     return coerced.variableValues;
   };
 
@@ -515,6 +531,15 @@ export const handleGraphQLRequestFactory = (
         ),
     );
 
+  const rejecting = <T>(reason: "syntax" | "validation", run: () => T): T => {
+    try {
+      return run();
+    } catch (error) {
+      incMetric("graphoria_graphql_rejections_total", { reason });
+      throw error;
+    }
+  };
+
   const gql = {
     // Check if the query is a _no_data query (AST-based, not substring)
     isNoDataQuery: (query: string) => {
@@ -543,6 +568,8 @@ export const handleGraphQLRequestFactory = (
         enforceCostLimit?: boolean;
         operator?: boolean;
         variables?: Record<string, unknown>;
+        /** `false` for a document the boot checks: no caller sent it. */
+        countRejection?: boolean;
       },
     ) => {
       const enforceDepthLimit = options?.enforceDepthLimit ?? true;
@@ -557,7 +584,7 @@ export const handleGraphQLRequestFactory = (
       let costRejected = false;
       const entry = getCacheEntry(query);
       // Unparseable queries aren't cached; let parse surface the syntax error
-      const document = entry?.document ?? parse(query);
+      const document = entry?.document ?? rejecting("syntax", () => parse(query));
 
       let validationErrors = slot ? entry?.[slot] : undefined;
       if (!validationErrors) {
@@ -589,7 +616,7 @@ export const handleGraphQLRequestFactory = (
         }
       }
 
-      if (validationErrors.length > 0) {
+      if (validationErrors.length > 0 && options?.countRejection !== false) {
         incMetric("graphoria_graphql_rejections_total", {
           reason: costRejected
             ? "cost"
@@ -643,7 +670,9 @@ export const handleGraphQLRequestFactory = (
         queryAnalysis = entry.analysis;
         analyzeSpan?.setAttribute("graphoria.analysis.cached", true);
       } else {
-        queryAnalysis = isString(query) ? analyzeQuery(query, entities) : query;
+        queryAnalysis = isString(query)
+          ? rejecting("validation", () => analyzeQuery(query, entities))
+          : query;
         if (entry) entry.analysis = queryAnalysis;
         analyzeSpan?.setAttribute("graphoria.analysis.cached", false);
       }
@@ -653,7 +682,9 @@ export const handleGraphQLRequestFactory = (
         return { data: {} };
       }
 
-      const operation = selectOperation(queryAnalysis.operations, options?.operationName);
+      const operation = rejecting("validation", () =>
+        selectOperation(queryAnalysis.operations, options?.operationName),
+      );
       // What follows reads the document's first operation.
       if (operation !== queryAnalysis.operations[0]) {
         queryAnalysis = { ...queryAnalysis, operations: [operation] };
@@ -663,7 +694,8 @@ export const handleGraphQLRequestFactory = (
       // which are caller data.
       const operationName =
         operation.name ?? (operation.fields ?? []).map((field) => field.name).join(",");
-      const role = session?.role ?? "anonymous";
+      const role = session?.role ?? schemaRole;
+      if (options?.readsClaims) reserveOperationLabel(operationName);
       const recordOperation = (outcome: "success" | "error") => {
         if (!isMetricsEnabled()) return;
         const labels = {
@@ -687,10 +719,7 @@ export const handleGraphQLRequestFactory = (
         },
       });
 
-      // The span is entered rather than passed: the statements this operation
-      // runs reach the executor through call chains that carry no span, and the
-      // async context is what joins them to this one.
-      return withActiveSpan(span, async () => {
+      const run = async () => {
         try {
           log.debug(
             {
@@ -791,7 +820,12 @@ export const handleGraphQLRequestFactory = (
                 target: { kind: "ai", via: "graphql" },
                 prompt,
               });
-              const agentAnswer = await getAgent()(prompt, { role: asAgentRole(), session, req });
+              const agentAnswer = await getAgent()(prompt, {
+                role: asAgentRole(),
+                roleName: role,
+                session,
+                req,
+              });
               aiData[alias] = filterResultBySelection(agentAnswer, field.selections ?? []);
             }
 
@@ -994,6 +1028,9 @@ export const handleGraphQLRequestFactory = (
             if (errors.length > 0) {
               outcome = "error";
               span?.setStatus("error", errors[0]!.message);
+              // An entry with an `innerPath` comes from an operation that counted it.
+              const { code, innerPath } = errors[0]!.extensions;
+              if (!innerPath) recordProcedureFailure(code, { operation: operationName, role });
             }
 
             log.debug(
@@ -1016,7 +1053,12 @@ export const handleGraphQLRequestFactory = (
           recordOperation(outcome);
           span?.end();
         }
-      });
+      };
+
+      // The span is entered rather than passed: the statements this operation
+      // runs reach the executor through call chains that carry no span, and the
+      // async context is what joins them to this one.
+      return withActiveSpan(span, () => countingErrors({ operation: operationName, role }, run));
     },
   };
 

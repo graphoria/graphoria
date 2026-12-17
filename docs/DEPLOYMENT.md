@@ -208,6 +208,8 @@ Whichever way you get more than one process, some state stays per process:
 
 - **Rate limits.** The memory store counts per process; `RATE_LIMIT_STORE` naming a Redis store makes one bucket. See
   [the in-memory rate limiter](./SECURITY_MODEL.md#the-in-memory-rate-limiter-does-not-span-workers).
+- **Metrics.** Each process counts its own requests, and behind a shared port a scrape reaches one of
+  them at random. Run one process per container when you scrape `/metrics`.
 - **Console logout** revokes the session in the process that served it only; the cookie stays
   valid elsewhere until it expires. See
   [Console logout binds one worker](./SECURITY_MODEL.md#console-logout-binds-one-worker).

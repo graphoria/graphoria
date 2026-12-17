@@ -29,6 +29,8 @@ const { setAuditLog } = await import("../logging/audit");
 const { columnFieldName } = await import("../databases/transformers/graphqlName");
 const { disconnectDatabases } = await import("./databases");
 const { env } = await import("./env");
+const { configureMetrics, createRegistry, setMetricsRegistry } =
+  await import("../observability/metrics");
 
 /** `setProvider` lives in the package; the singleton exposes the package itself. */
 const packageProvider = async () => (await importAiPackage())!.setProvider;
@@ -38,15 +40,22 @@ const scripted = (turns: ChatResult[]): Provider => {
   return { chat: async () => turns[turn++] ?? { content: "out of script", toolCalls: [] } };
 };
 
-const buildRole = () =>
-  getSchema({
-    tables: StoreMSSQL.tables,
-    storedProcedures: StoreMSSQL.storedProcedures,
-    queues: [],
-    operations: {},
-    remoteSchemas: [],
-    remoteREST: [],
-  });
+/** A role named here gets the `ask` field. */
+const buildRole = (asking?: string) =>
+  getSchema(
+    {
+      tables: StoreMSSQL.tables,
+      storedProcedures: StoreMSSQL.storedProcedures,
+      queues: [],
+      operations: {},
+      remoteSchemas: [],
+      remoteREST: [],
+    },
+    null,
+    null,
+    asking !== undefined,
+    asking,
+  );
 
 describe("AI singleton", () => {
   beforeEach(() => resetAI());
@@ -156,6 +165,61 @@ describe("AI singleton", () => {
     await expect(getAgent()("q", { role: buildRole() })).rejects.toThrow(
       "LLM call timed out after 20 ms",
     );
+  });
+
+  it.each([
+    [
+      "the caller's role",
+      (query: string) =>
+        buildRole("analyst").handlers.gql.handler(query, {}, undefined, {
+          sub: "ada",
+          role: "analyst",
+        }),
+      "analyst",
+    ],
+    [
+      "the role a document without a session runs as",
+      (query: string) => buildRole("superadmin").handlers.gql.sessionlessQuery(query),
+      "superadmin",
+    ],
+  ])(
+    "counts an ask the provider fails once, as remote, under ask and %s",
+    async (_case, run, role) => {
+      const registry = createRegistry();
+      setMetricsRegistry(registry);
+      configureMetrics({ enabled: true });
+      setAuditLog({ emit: () => {} });
+      try {
+        (await packageProvider())({
+          chat: async () => {
+            throw new Error("Ollama API error 500 (Internal Server Error): down");
+          },
+        });
+        await instantiateAI({ enabled: true, endpoint: "/ai", mcp: { enabled: false } });
+
+        await run('query Ask { ask(prompt: "how many?") { answer } }').catch(() => {});
+
+        expect(registry.render().match(/^graphoria_operation_errors_total.*$/gm)).toEqual([
+          `graphoria_operation_errors_total{class="remote",operation="ask",role="${role}"} 1`,
+        ]);
+      } finally {
+        setAuditLog(null);
+        setMetricsRegistry(null);
+        configureMetrics({ enabled: false });
+      }
+    },
+  );
+
+  it("hands out the package's own agent while metrics are off", async () => {
+    configureMetrics({ enabled: false });
+    const agent = async () => ({ answer: "", queries: [] });
+    const real = (await importAiPackage())!;
+
+    await instantiateAI({ enabled: true, endpoint: "/ai", mcp: { enabled: false } }, undefined, {
+      importAi: async () => ({ ...real, createAgent: () => agent }),
+    });
+
+    expect(getAgent()).toBe(agent);
   });
 
   it("hands the prompt to the template verbatim, $ sequences included", async () => {

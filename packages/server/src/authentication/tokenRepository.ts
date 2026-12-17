@@ -3,6 +3,7 @@ import type { Configuration } from "../types/configuration";
 import { parseDurationToMs } from "./duration";
 import { MEMORY_STORE } from "../config/types/cache";
 import { logger } from "../logging";
+import { countTokenRefusal } from "../observability/metrics";
 import { redisStoreOf } from "../singletons/cache/stores";
 import { closeRedisClient, createRedisClient } from "../utils/redis";
 
@@ -44,7 +45,7 @@ export const createTokenRepositoryWithClient = (
       await client.expire(key, parseDurationToMs(expiresIn) / 1000);
     } catch (error) {
       log.error({ err: error }, "failed to save JTI");
-      throw new Error("Token storage unavailable");
+      throw new Error("Token storage unavailable", { cause: error });
     }
   };
 
@@ -73,16 +74,18 @@ export const createTokenRepositoryWithClient = (
       if (isUsed !== "true") await client.expire(key, parseDurationToMs(expiresIn) / 1000);
     } catch (error) {
       log.error({ err: error }, "failed to revoke JTI");
-      throw new Error("Token revocation failed");
+      throw new Error("Token revocation failed", { cause: error });
     }
   };
 
   const isRevoked = async (jti: string): Promise<boolean> => {
     try {
       const [isRevoked] = await client.hmget(`${prefix}${jti}`, ["isRevoked"]);
+      if (isRevoked === "true") countTokenRefusal("revoked");
       return isRevoked === "true";
     } catch (error) {
       log.error({ err: error }, "failed to check revocation, failing closed");
+      countTokenRefusal("store_unavailable");
       return true;
     }
   };
@@ -90,9 +93,12 @@ export const createTokenRepositoryWithClient = (
   const checkRefresh = async (jti: string): Promise<{ isUsed: boolean; isRevoked: boolean }> => {
     try {
       const [isUsed, isRevoked] = await client.hmget(`${prefix}${jti}`, ["isUsed", "isRevoked"]);
+      if (isRevoked === "true") countTokenRefusal("revoked");
+      else if (isUsed === "true") countTokenRefusal("reused");
       return { isUsed: isUsed === "true", isRevoked: isRevoked === "true" };
     } catch (error) {
       log.error({ err: error }, "failed to check JTI state, failing closed");
+      countTokenRefusal("store_unavailable");
       return { isUsed: true, isRevoked: true };
     }
   };
@@ -104,7 +110,7 @@ export const createTokenRepositoryWithClient = (
       await client.expire(key, parseDurationToMs(expiresIn) / 1000);
     } catch (error) {
       log.error({ err: error }, "failed to revoke user refresh tokens");
-      throw new Error("Token revocation failed");
+      throw new Error("Token revocation failed", { cause: error });
     }
   };
 
@@ -116,9 +122,12 @@ export const createTokenRepositoryWithClient = (
       const [revokedBefore] = await client.hmget(`${prefix}user-refresh:${username}`, [
         "revokedBefore",
       ]);
-      return revokedBefore !== null && issuedAt <= Number(revokedBefore);
+      const revoked = revokedBefore !== null && issuedAt <= Number(revokedBefore);
+      if (revoked) countTokenRefusal("revoked");
+      return revoked;
     } catch (error) {
       log.error({ err: error }, "failed to check user refresh revocation, failing closed");
+      countTokenRefusal("store_unavailable");
       return true;
     }
   };

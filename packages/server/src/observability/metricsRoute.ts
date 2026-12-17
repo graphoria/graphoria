@@ -13,8 +13,8 @@ export type MetricsRouteOptions = {
 const CONTENT_TYPE = "text/plain; version=0.0.4; charset=utf-8";
 
 /**
- * A scrape is gated because the exposition names operations, roles and
- * databases. It is deliberately not rate limited: a scrape interval is fixed
+ * A scrape is gated because the exposition names operations and roles.
+ * It is deliberately not rate limited: a scrape interval is fixed
  * and counting it against a caller ceiling would drop samples.
  */
 export const createMetricsRoute = ({

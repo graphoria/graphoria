@@ -217,7 +217,7 @@ A Prometheus exposition of what the server is doing, at `/metrics`. It ships **o
 `404`, not `401`.
 
 A scrape has to carry a credential in the admin-secret header (`x-admin-secret` by default), because
-the series name your operations, your roles and your databases. `METRICS_SECRET` is the scoped
+the series name your operations and your roles. `METRICS_SECRET` is the scoped
 credential for it and opens nothing else; `ADMIN_SECRET` works too, as the superset, and writes a
 `warn` line each time it is used where the scoped one would have done — once per scrape, so hand
 Prometheus `METRICS_SECRET`.
@@ -242,38 +242,95 @@ and counting it against a caller ceiling would drop samples.
 
 ### What is exported
 
-| Metric                                         | Type      | Labels                                   | Means                                                                            |
-| ---------------------------------------------- | --------- | ---------------------------------------- | -------------------------------------------------------------------------------- |
-| `graphoria_http_requests_total`                | counter   | `route`, `method`, `status`              | Requests answered by the API routes. `route` is one of `graphql`, `rest`, `trpc` |
-| `graphoria_http_request_duration_seconds`      | histogram | `route`, `method`                        | Time to answer one of those requests                                             |
-| `graphoria_graphql_operations_total`           | counter   | `operation`, `type`, `role`, `outcome`   | Operations handled. `outcome` is `success` or `error`, see below                 |
-| `graphoria_graphql_operation_duration_seconds` | histogram | `operation`, `type`, `role`              | Time spent handling one, database time included                                  |
-| `graphoria_graphql_rejections_total`           | counter   | `reason`                                 | Operations refused before execution: `depth`, `cost` or `validation`             |
-| `graphoria_rate_limit_rejections_total`        | counter   | `role`                                   | Requests the rate limiter refused, by the role its ceiling came from             |
-| `graphoria_cron_runs_total`                    | counter   | `job`, `outcome`                         | Cron ticks, by `outcome`, see below                                              |
-| `graphoria_cron_run_duration_seconds`          | histogram | `job`                                    | Time spent in a tick                                                             |
-| `graphoria_queue_messages_published_total`     | counter   | `broker`, `publisher`, `outcome`         | Messages handed to a broker. `outcome: "error"`: the publish answered `false`    |
-| `graphoria_queue_messages_consumed_total`      | counter   | `broker`, `queue`, `consumer`, `outcome` | Messages delivered. `error`: the handler threw; only RabbitMQ nacks the message  |
+| Metric                                         | Type      | Labels                                   | Means                                                                                                |
+| ---------------------------------------------- | --------- | ---------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `graphoria_http_requests_total`                | counter   | `route`, `method`, `status`              | Requests answered by the API routes. `route` is one of `graphql`, `rest`, `trpc`                     |
+| `graphoria_http_request_duration_seconds`      | histogram | `route`, `method`                        | Time to answer one of those requests                                                                 |
+| `graphoria_graphql_operations_total`           | counter   | `operation`, `type`, `role`, `outcome`   | Operations handled. `outcome` is `success` or `error`, see below                                     |
+| `graphoria_graphql_operation_duration_seconds` | histogram | `operation`, `type`, `role`              | Time spent handling one, database time included                                                      |
+| `graphoria_handler_operations_total`           | counter   | `operation`, `type`, `role`, `outcome`   | Runs of an operation's `handler`. `outcome` is `success` or `error` (it threw)                       |
+| `graphoria_handler_operation_duration_seconds` | histogram | `operation`, `type`, `role`              | Time spent in the `handler`; its hooks are not included                                              |
+| `graphoria_remote_requests_total`              | counter   | `kind`, `name`, `outcome`                | Calls to a remote schema (`graphql`) or remote REST API (`rest`). `error`: threw or HTTP 500 or more |
+| `graphoria_remote_request_duration_seconds`    | histogram | `kind`, `name`                           | Time until the answer arrived: a REST API's headers, a remote schema's whole body                    |
+| `graphoria_operation_errors_total`             | counter   | `class`, `operation`, `role`             | Operations that failed, by `class`, see below                                                        |
+| `graphoria_graphql_rejections_total`           | counter   | `reason`                                 | Operations refused before execution: `syntax`, `validation`, `depth` or `cost`                       |
+| `graphoria_rate_limit_rejections_total`        | counter   | `role`                                   | Requests the rate limiter refused, by the role its ceiling came from                                 |
+| `graphoria_rate_limit_fail_open_total`         | counter   |                                          | Requests let through because the rate limit store did not answer                                     |
+| `graphoria_auth_token_rejections_total`        | counter   | `reason`                                 | Tokens refused, by `reason`, see below                                                               |
+| `graphoria_cron_runs_total`                    | counter   | `job`, `outcome`                         | Cron ticks, by `outcome`, see below                                                                  |
+| `graphoria_cron_run_duration_seconds`          | histogram | `job`                                    | Time spent in a tick                                                                                 |
+| `graphoria_queue_messages_published_total`     | counter   | `broker`, `publisher`, `outcome`         | Messages handed to a broker. `outcome: "error"`: the publish answered `false`                        |
+| `graphoria_queue_messages_consumed_total`      | counter   | `broker`, `queue`, `consumer`, `outcome` | Messages delivered. `error`: the handler threw; only RabbitMQ nacks the message                      |
+
+To read every operation, whatever implements it:
+
+```promql
+  sum by (operation) (rate(graphoria_graphql_operations_total[5m]))
+or
+  sum by (operation) (rate(graphoria_handler_operations_total[5m]))
+```
 
 Histogram buckets are in seconds: `.005 .01 .025 .05 .1 .25 .5 1 2.5 5 10`, plus `+Inf`, `_sum` and
 `_count`.
 
-`role` is `anonymous` for an unauthenticated caller. `operation` is the operation's name, or its root
-field names joined by a comma when the document is anonymous — never the document itself, which
-would carry inline literals, and never variable values. It is the same rule the slow query log
-follows.
+`role` is the caller's. For a document that runs without a session (a cron `query`, a `gqlQuery`) it
+is the role the document runs as, `superadmin` by default. `anonymous` is an unauthenticated caller
+only.
+
+`operation` is the operation's name, or its root field names joined by a comma when the document is
+anonymous. For a handler or a hook it is the operation's key in the configuration, for a remote REST
+API its configured `name`, and for the agent `ask`. It is never the document itself, which would
+carry inline literals, and never variable values. It is the same rule the slow query log follows.
 
 `outcome` is `error` for an operation that threw or whose response carries `errors`, whatever the
 HTTP status: a mutation whose stored procedure failed answers `200` and counts as `error`. A cron
 tick counts as `error` likewise: it threw, or its `query` answered with `errors`.
+
+`class` says whose problem a failed operation is:
+
+| `class`    | Counts                                                                                                                                                                  | Whose problem                                              |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| `client`   | A missing variable or bad input; a value the database cannot convert; a directive the column does not take; a constraint, or an error a stored procedure raises         | The caller's                                               |
+| `database` | Any other database error: unreachable, a missing table or column, a deadlock                                                                                            | The operator's                                             |
+| `timeout`  | A statement or a stored procedure stopped at its deadline                                                                                                               | The operator's, or a query that is too expensive           |
+| `remote`   | A remote GraphQL schema that fails or refuses; a remote REST API that answers 5xx or not at all, unless the caller hung up during an upload (`client`); the AI provider | The other service's, or its configuration's                |
+| `handler`  | An operation's handler or hook threw                                                                                                                                    | The operator's code, unless it throws to refuse a caller   |
+| `internal` | Everything else                                                                                                                                                         | Graphoria's, or a component it uses (Redis, a login query) |
+
+An operation that fails because one inside it did, such as a handler's `gqlQuery` or a GraphQL field
+backed by an operation, is counted once, under the inner one's name.
+
+`reason` says why a token was refused:
+
+| `reason`            | Counts                                                                                     |
+| ------------------- | ------------------------------------------------------------------------------------------ |
+| `expired`           | A token past its expiry                                                                    |
+| `invalid`           | A token that does not verify: malformed, signed with another key, made for another purpose |
+| `revoked`           | A token revoked by a logout, or with all of its user's tokens                              |
+| `reused`            | A refresh token used a second time, which can mean it was stolen                           |
+| `store_unavailable` | Any token, because the store that holds the revocations did not answer                     |
+
+It covers bearer tokens over HTTP and WebSocket and refresh tokens, JWT and PASETO alike. A request
+without a token counts nothing, nor does the console's session cookie or a refresh token that a
+logout cannot read. A refused token is still answered as `anonymous`, so the HTTP status does not show
+it: this counter does. Both series start at `0` at boot, so the first `reused` token is an increase
+an alert can see.
+
+### Upgrading from 0.8
+
+Documents that run without a session move from `role="anonymous"` to `role="superadmin"`, or
+whichever role they run as. They are a cron job's `query`, and the `gqlQuery` of a cron job, a handler
+or an `init` hook, which run on the superadmin schema. They move in both operation series and in the
+operation span's `graphoria.role`, so a query or an alert that selects them by role has to change.
 
 ### Cardinality
 
 `operation` is the one label a caller controls, and it is capped. The first
 `METRICS_MAX_OPERATION_LABELS` (default `200`) distinct names each get their own series, and every
 name after that is recorded as `operation="other"` — a client sending a fresh operation name per
-request cannot grow the exposition without bound. The cap is per metric and counts for the lifetime
-of the process. Names already known keep their own series after the cap is reached.
+request cannot grow the exposition without bound. The cap holds per metric **and role** and counts
+for the lifetime of the process. Names already known keep their own series after the cap is reached,
+and a name from the configuration always has its own series, up to as many names as the cap.
 
 Raise it if you have more than 200 distinct named operations and want each one separately; watch the
 exposition's size when you do.
@@ -302,6 +359,33 @@ subscription is validated through the same path, so a rejected one is counted in
 handler and are not counted or timed. The websocket upgrade itself answers no request, so it is not
 in `graphoria_http_requests_total` either. The broker messages a queue subscription streams are
 counted as deliveries, not per client, by `graphoria_queue_messages_consumed_total`.
+
+Two other gaps in `graphoria_graphql_rejections_total`: the console's `/api/graphql` and the
+`graphql_execute` tool of the agent and of MCP parse a document before they validate it, so a
+document that does not parse counts no `syntax`. With the MCP depth limit set, the tool's own
+validation, depth and cost refusals are not counted either.
+
+### Alerting
+
+Page on a failure that is the operator's, held for a few minutes, so a blip does not wake anyone:
+
+```promql
+sum(rate(graphoria_operation_errors_total{class=~"database|timeout|internal"}[5m])) > 0
+```
+
+A caller's ordinary mistakes never count there: they are `client`. Alert on a sustained rate of
+`remote`, not on single errors, since another service's bad minute is not yours. Watch `handler`
+apart, because throwing is also how a handler refuses a caller.
+
+Two more are worth a rule each, because each means something upstream of an operation is broken:
+
+```promql
+increase(graphoria_auth_token_rejections_total{reason=~"reused|store_unavailable"}[10m]) > 0
+increase(graphoria_rate_limit_fail_open_total[10m]) > 0
+```
+
+The first failure of an operation has no rate, because its series cannot exist before it: one that
+repeats does.
 
 ## Tracing
 
@@ -376,8 +460,8 @@ the whole error of a failed statement, cron tick or subscription poll.
 
 An inbound `traceparent` is honored: a well-formed one continues that trace and the server's span
 becomes a child of the caller's. A malformed one is ignored and a fresh trace starts — it never
-throws into the request path. `tracestate` is passed along unmodified but is neither parsed nor
-extended.
+throws into the request path. `tracestate` is neither parsed nor extended, and it reaches a remote
+service only when its `forwardHeaders` lists it.
 
 Outbound, a remote schema call and a remote REST proxy each carry a `traceparent` for the client
 span they opened, so a remote service's spans join the same trace.

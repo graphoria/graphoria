@@ -8,6 +8,8 @@ import type { Auth, Operations } from "../../types/configuration";
 import type { HandleGraphQLRequest } from "../gql/handleGraphQLRequestFactory";
 
 import { analyzeQuery } from "../../analyzeQuery";
+import { isMetricsEnabled, reserveOperationLabel } from "../../observability/metrics";
+import { countingHandlerErrors, timingHandler } from "../../observability/operationErrors";
 import { buildCacheStore, registerCache } from "../../singletons/cache";
 
 export type AuthOperation = "login" | "logout" | "refresh" | "me";
@@ -25,11 +27,38 @@ export type OperationsEnhanced = {
   };
 };
 
+// The operation's own code, counted on whichever surface runs it.
+const recordedCode = (
+  { handler, hooks, type }: Operations[string],
+  labels: { operation: string; role: string },
+) => {
+  reserveOperationLabel(labels.operation);
+  return {
+    ...(handler && {
+      handler: timingHandler(countingHandlerErrors(handler, labels), { ...labels, type }),
+    }),
+    ...(hooks && {
+      hooks: {
+        // A hook this list misses still runs, uncounted.
+        ...hooks,
+        ...(hooks.init && { init: countingHandlerErrors(hooks.init, labels) }),
+        ...(hooks.beforeRequest && {
+          beforeRequest: countingHandlerErrors(hooks.beforeRequest, labels),
+        }),
+        ...(hooks.afterRequest && {
+          afterRequest: countingHandlerErrors(hooks.afterRequest, labels),
+        }),
+      },
+    }),
+  };
+};
+
 export const buildApiRoutes = (
   entities: SchemaEntities,
   gql: HandleGraphQLRequest,
   auth: Auth | null = null,
   gqlSuperadminHandler: HandleGraphQLRequest | null = null,
+  role = "",
 ) => {
   const operationsEnhanced: OperationsEnhanced = {};
 
@@ -47,6 +76,7 @@ export const buildApiRoutes = (
         enforceDepthLimit: false,
         enforceCostLimit: false,
         operator: true,
+        countRejection: false,
       });
 
       if (validationErrors.hasErrors) {
@@ -57,6 +87,7 @@ export const buildApiRoutes = (
               enforceDepthLimit: false,
               enforceCostLimit: false,
               operator: true,
+              countRejection: false,
             })
           : validationErrors;
 
@@ -90,6 +121,7 @@ export const buildApiRoutes = (
 
     operationsEnhanced[routeKey] = {
       ...routeConfig,
+      ...(isMetricsEnabled() && recordedCode(routeConfig, { operation: routeKey, role })),
       queryStructure,
       ...(routeConfig.rest && { testPath: match(routeConfig.rest.path) }),
       hasError,

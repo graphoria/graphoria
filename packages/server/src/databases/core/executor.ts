@@ -10,6 +10,7 @@ import { databaseAdapters } from "./function-mapping";
 import { PROCEDURE_ERROR_MESSAGES, ProcedureCallError } from "./procedureErrors";
 import { logger } from "../../logging";
 import { reportQueryDuration } from "../../logging/slowQuery";
+import { markDatabaseError } from "../../observability/operationErrors";
 import { startSpan } from "../../observability/tracing";
 
 /**
@@ -89,6 +90,7 @@ export const executeQuery = async <T>(
     const durationMs = (Bun.nanoseconds() - startTime) / 1e6;
     log.error({ err: error, durationMs }, "query failed");
     report(durationMs, "error");
+    markDatabaseError(error, db.type);
     span?.setAttribute("db.response.status_code", statusCodeOf(error));
     span?.recordError(error);
     span?.end();
@@ -148,6 +150,7 @@ export const executeQueryJSON = async <T>(
     const durationMs = (Bun.nanoseconds() - startTime) / 1e6;
     log.error({ err: error, durationMs }, "query failed (json)");
     report(durationMs, "error");
+    markDatabaseError(error, db.type);
     span?.setAttribute("db.response.status_code", statusCodeOf(error));
     span?.recordError(error);
     span?.end();

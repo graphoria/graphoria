@@ -20,6 +20,12 @@ import {
   ProcedureCallError,
   UNSAFE_PROCEDURE_MESSAGE,
 } from "../../databases/core/procedureErrors";
+import {
+  isMetricsEnabled,
+  recordRemoteCall,
+  reserveOperationLabel,
+} from "../../observability/metrics";
+import { countingErrors, recordRemoteFailure } from "../../observability/operationErrors";
 import { proxyRemoteRESTRequest } from "../../remoteREST/proxy";
 import { actorFromSession, audit } from "../../logging/audit";
 import { getTokenService } from "../../singletons/authentication";
@@ -72,7 +78,7 @@ export const handleRESTRequestFactory = (
   gqlSuperadminHandler: HandleGraphQLRequest | null = null,
   role = "",
 ) => {
-  const { operationsEnhanced } = buildApiRoutes(entities, gql, auth, gqlSuperadminHandler);
+  const { operationsEnhanced } = buildApiRoutes(entities, gql, auth, gqlSuperadminHandler, role);
 
   const routes = Object.values(operationsEnhanced);
   type RestRoute = (typeof routes)[number] & {
@@ -106,6 +112,7 @@ export const handleRESTRequestFactory = (
 
   const remoteRoutes: RemoteRouteEntry[] = [];
   for (const rr of entities.remoteRESTApis) {
+    reserveOperationLabel(rr.config.name);
     for (const route of rr.routes) {
       // Convert OpenAPI path params {id} to path-to-regexp :id
       const expressPath = route.prefixedPath.replace(/\{([^}]+)\}/g, ":$1");
@@ -237,13 +244,35 @@ export const handleRESTRequestFactory = (
         for (const remote of remoteRoutes) {
           const pathFound = remote.testPath(pathname);
           if (pathFound && remote.route.method === method.toLowerCase()) {
-            return proxyRemoteRESTRequest(
-              remote.route,
-              remote.resolved,
-              req,
-              (pathFound.params ?? {}) as Record<string, string>,
-              url.search ? url.search.slice(1) : "",
-            );
+            const pathParams = (pathFound.params ?? {}) as Record<string, string>;
+            const queryString = url.search ? url.search.slice(1) : "";
+            if (!isMetricsEnabled()) {
+              return proxyRemoteRESTRequest(
+                remote.route,
+                remote.resolved,
+                req,
+                pathParams,
+                queryString,
+              );
+            }
+
+            const labels = { operation: remote.resolved.config.name, role };
+            const started = Bun.nanoseconds();
+            let response: Response | undefined;
+            try {
+              response = await countingErrors(labels, () =>
+                proxyRemoteRESTRequest(remote.route, remote.resolved, req, pathParams, queryString),
+              );
+              // A 4xx is between the caller and the API.
+              if (response.status >= 500) recordRemoteFailure(response, labels);
+            } finally {
+              recordRemoteCall(
+                { kind: "rest", name: labels.operation },
+                (Bun.nanoseconds() - started) / 1e9,
+                response && response.status < 500 ? "success" : "error",
+              );
+            }
+            return response;
           }
         }
 

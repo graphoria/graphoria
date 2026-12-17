@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 
 import type { Database } from "../../types/configuration";
 
+import { classifyProcedureError } from "../../databases/core/procedureErrors";
 import { CONNECTIONS } from "./config";
 import { integrationEnabled } from "./harness";
 
@@ -103,6 +104,7 @@ describe.skipIf(!integrationEnabled)("integration statement timeout: mssql", () 
     const { ms, error } = await elapsed(() => executeQuery(PROBE, db, [], {}));
 
     expect(error?.message).toContain("Timeout");
+    expect(classifyProcedureError("mssql", error, false).code).toBe("TIMEOUT");
     expect(ms).toBeLessThan(10_000);
   });
 

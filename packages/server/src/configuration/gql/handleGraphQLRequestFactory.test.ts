@@ -8,6 +8,7 @@ import {
   expect,
   it,
   mock,
+  setSystemTime,
   spyOn,
 } from "bun:test";
 import { buildSchema, introspectionFromSchema } from "graphql";
@@ -1190,6 +1191,27 @@ describe("handleGraphQLRequestFactory.handler — a mutation's stored procedures
     setQueueManager(undefined);
   });
 
+  it("counts a commit that fails once, under the class of its code", async () => {
+    const registry = createRegistry();
+    setMetricsRegistry(registry);
+    configureMetrics({ enabled: true });
+    commit.mockResolvedValue({
+      ok: false,
+      database: "default",
+      error: { code: "CONFLICT", message: "x" },
+    });
+    try {
+      await run("mutation Close { a: run_job b: run_other }", { role: "clerk" });
+    } finally {
+      setMetricsRegistry(null);
+      configureMetrics({ enabled: false });
+    }
+
+    expect(registry.render().match(/^graphoria_operation_errors_total.*$/gm)).toEqual([
+      'graphoria_operation_errors_total{class="database",operation="Close",role="clerk"} 1',
+    ]);
+  });
+
   it("commits once, after the last procedure field", async () => {
     expect(await run("mutation Close { a: run_job b: run_other }", { role: "clerk" })).toEqual({
       data: { a: true, b: true },
@@ -1741,6 +1763,22 @@ describe("handleGraphQLRequestFactory.handler — operation field over a failed 
       ],
     });
     expect(afterRequest).not.toHaveBeenCalled();
+  });
+
+  it("counts that failure once, under the inner document", async () => {
+    const registry = createRegistry();
+    setMetricsRegistry(registry);
+    configureMetrics({ enabled: true });
+    try {
+      await run("mutation Outer { close_job }", "mutation Inner { run_job }");
+    } finally {
+      setMetricsRegistry(null);
+      configureMetrics({ enabled: false });
+    }
+
+    expect(registry.render().match(/^graphoria_operation_errors_total.*$/gm)).toEqual([
+      'graphoria_operation_errors_total{class="client",operation="Inner",role="anonymous"} 1',
+    ]);
   });
 
   it("answers false for an operation whose two-procedure query fails", async () => {
@@ -2994,6 +3032,31 @@ describe("handleGraphQLRequestFactory — metrics", () => {
     expect(registry.render()).toContain('role="anonymous"');
   });
 
+  it("counts an operation with no session under the role its schema belongs to", async () => {
+    const factory = factoryFn(buildEntities(), null, undefined, "superadmin");
+
+    await factory.operatorQuery(analysis("Nightly"), {}, undefined, undefined);
+
+    expect(registry.render()).toContain('operation="Nightly",outcome="success",role="superadmin"');
+  });
+
+  it("keeps an operator document's name after callers used up the names", async () => {
+    registry = createRegistry({ maxOperationLabels: 1 });
+    setMetricsRegistry(registry);
+    const factory = factoryFn(buildEntities());
+
+    await factory.handler(analysis("Junk"), {}, fakeReq, undefined);
+    await factory.operatorQuery(analysis("Configured"), {}, undefined, undefined);
+    await factory.handler(analysis("More"), {}, fakeReq, undefined);
+
+    const operations = registry
+      .render()
+      .split("\n")
+      .filter((line) => line.startsWith("graphoria_graphql_operations_total{"))
+      .map((line) => /operation="([^"]*)"/.exec(line)![1]);
+    expect(operations).toEqual(["Junk", "Configured", "other"]);
+  });
+
   it("times every handled operation", async () => {
     const factory = factoryFn(buildEntities());
 
@@ -3044,9 +3107,123 @@ describe("handleGraphQLRequestFactory — metrics", () => {
       spy.mockRestore();
     }
 
-    expect(registry.render()).toContain(
+    const rendered = registry.render();
+    expect(rendered).toContain(
       'graphoria_graphql_operations_total{operation="Run",outcome="error",role="anonymous",type="mutation"} 1',
     );
+    expect(rendered).toContain(
+      'graphoria_operation_errors_total{class="client",operation="Run",role="anonymous"} 1',
+    );
+  });
+
+  it.each([
+    ["a string", { id: "abc" }, 'Variable "$id" has invalid value'],
+    ["null", { id: null }, 'Variable "$id" has invalid value'],
+    ["no value", {}, "Missing value for variable: $id"],
+  ])(
+    "counts a mutation given %s for an Int! variable as the caller's",
+    async (_given, variables, refusal) => {
+      await expect(
+        factoryFn(buildEntities()).handler(
+          "mutation Run($id: Int!) { run_job(id: $id) }",
+          variables,
+          fakeReq,
+          undefined,
+        ),
+      ).rejects.toThrow(refusal);
+
+      expect(registry.render().match(/^graphoria_operation_errors_total.*$/gm)).toEqual([
+        'graphoria_operation_errors_total{class="client",operation="Run",role="anonymous"} 1',
+      ]);
+    },
+  );
+
+  it("counts a login whose tokens cannot be stored as internal", async () => {
+    const databases = await import("../../databases");
+    const { getTokenService } = await import("../../singletons/authentication");
+    const credentials = spyOn(databases, "checkUserCredentials").mockResolvedValue({
+      valid: true,
+      role: "user",
+      claims: {},
+    });
+    const tokens = spyOn(getTokenService(), "createTokenPair").mockRejectedValue(
+      new Error("Token storage unavailable", { cause: new Error("Connection closed") }),
+    );
+    try {
+      await expect(
+        factoryFn(buildEntities(), { enabled: true } as Auth).handler(
+          'mutation Login { auth_login(username: "ana", password: "pw") { access_token } }',
+          {},
+          fakeReq,
+          undefined,
+        ),
+      ).rejects.toThrow("Token storage unavailable");
+    } finally {
+      tokens.mockRestore();
+      credentials.mockRestore();
+    }
+
+    expect(registry.render().match(/^graphoria_operation_errors_total.*$/gm)).toEqual([
+      'graphoria_operation_errors_total{class="internal",operation="Login",role="anonymous"} 1',
+    ]);
+  });
+
+  describe("a refresh token it refuses", () => {
+    let previous: TokenService;
+    let setTokenService: (service: TokenService) => void;
+    let tokens: TokenService;
+
+    beforeAll(async () => {
+      const { createJWTService } = await import("../../authentication/jwt");
+      const { env } = await import("../../singletons/env");
+      const authentication = await import("../../singletons/authentication");
+      setTokenService = authentication.setTokenService;
+      previous = authentication.getTokenService();
+      tokens = createJWTService({
+        ...env,
+        jwt: { secrets: ["refresh-metrics-test"], expiresIn: "5m", rtExpiresIn: "1s" },
+      });
+      setTokenService(tokens);
+    });
+
+    afterAll(() => {
+      setTokenService(previous);
+    });
+
+    it.each([
+      ["an expired one", "expired"],
+      ["garbage", "invalid"],
+      ["an access token", "invalid"],
+    ])("counts %s as the caller's, once", async (given, reason) => {
+      const pair = await tokens.createTokenPair({ sub: "alice", role: "user" });
+      const refresh_token =
+        given === "garbage"
+          ? "garbage"
+          : given === "an access token"
+            ? (pair.access_token as string)
+            : pair.refresh_token;
+      const req = { cookies: new CookieMap({ refresh_token }) } as unknown as BunRequest;
+      if (given === "an expired one") setSystemTime(Date.now() + 5000);
+      try {
+        await expect(
+          factoryFn(buildEntities(), { enabled: true } as Auth).handler(
+            "mutation Refresh { auth_refresh { access_token } }",
+            {},
+            req,
+            undefined,
+          ),
+        ).rejects.toThrow();
+      } finally {
+        setSystemTime();
+      }
+
+      expect(registry.render().match(/^graphoria_operation_errors_total.*$/gm)).toEqual([
+        'graphoria_operation_errors_total{class="client",operation="Refresh",role="anonymous"} 1',
+      ]);
+      expect(registry.render().match(/^graphoria_auth_token_rejections_total.*$/gm)).toEqual([
+        `graphoria_auth_token_rejections_total{reason="${reason}"} 1`,
+      ]);
+    });
   });
 
   it("records nothing for a request carrying no operation", async () => {
