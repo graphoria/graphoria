@@ -132,6 +132,36 @@ export const METRICS = {
     labelNames: ["state"],
     aggregate: "sum",
   },
+  graphoria_event_loop_lag_p99_seconds: {
+    type: "gauge",
+    aggregate: "max",
+    help: "99th percentile of the event-loop delay since the previous scrape.",
+    labelNames: [],
+  },
+  graphoria_event_loop_lag_max_seconds: {
+    type: "gauge",
+    aggregate: "max",
+    help: "Largest event-loop delay since the previous scrape.",
+    labelNames: [],
+  },
+  graphoria_http_requests_in_flight: {
+    type: "gauge",
+    aggregate: "sum",
+    help: "Requests to the API routes not yet answered.",
+    labelNames: ["route"],
+  },
+  graphoria_websockets_open: {
+    type: "gauge",
+    aggregate: "sum",
+    help: "WebSocket connections open.",
+    labelNames: [],
+  },
+  graphoria_process_resident_memory_bytes: {
+    type: "gauge",
+    aggregate: "sum",
+    help: "Resident set size of the process.",
+    labelNames: [],
+  },
 } as const satisfies Record<string, MetricDefinition>;
 
 export type MetricName = keyof typeof METRICS;

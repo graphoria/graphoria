@@ -126,6 +126,36 @@ const PANELS: Panel[] = [
     unit: "mps",
   },
   {
+    title: "Event-loop lag p99",
+    expr: "max(graphoria_event_loop_lag_p99_seconds)",
+    legend: "p99",
+    unit: "s",
+  },
+  {
+    title: "Event-loop lag max",
+    expr: "max(graphoria_event_loop_lag_max_seconds)",
+    legend: "max",
+    unit: "s",
+  },
+  {
+    title: "HTTP requests in flight",
+    expr: "sum by (route) (graphoria_http_requests_in_flight)",
+    legend: "{{route}}",
+    unit: "short",
+  },
+  {
+    title: "WebSockets open",
+    expr: "sum(graphoria_websockets_open)",
+    legend: "open",
+    unit: "short",
+  },
+  {
+    title: "Resident memory",
+    expr: "sum(graphoria_process_resident_memory_bytes)",
+    legend: "rss",
+    unit: "bytes",
+  },
+  {
     title: "Metrics workers",
     expr: "sum by (state) (graphoria_metrics_workers)",
     legend: "{{state}}",

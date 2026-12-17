@@ -64,12 +64,14 @@ import { createHealthRoutes } from "./observability/health";
 import {
   configureMetrics,
   incMetric,
+  onScrape,
   renderMetrics,
   setGauge,
   startAlertSeries,
 } from "./observability/metrics";
 import { configureTracing, flushSpans } from "./observability/tracing";
 import { withHttpMetrics } from "./observability/httpMetrics";
+import { startRuntimeMetrics } from "./observability/runtimeMetrics";
 import { withHttpTracing } from "./observability/httpTracing";
 import { createMetricsRoute } from "./observability/metricsRoute";
 import { cliWorkerChannel, createWorkerMetrics } from "./observability/workerMetrics";
@@ -840,14 +842,26 @@ const createGraphQLServer = async (env: Env) => {
     }
 
     // Create WebSocket handler
-    const { handler: websocketHandler, closeAll: closeWebsockets } = websocketHandlerFactory(
-      analyzedConfiguration.roles,
-      env.admin.header,
-    );
+    const {
+      handler: websocketHandler,
+      closeAll: closeWebsockets,
+      openCount,
+    } = websocketHandlerFactory(analyzedConfiguration.roles, env.admin.header);
+
+    const levelStops: (() => void)[] = [];
+    if (env.metrics.enabled) {
+      levelStops.push(
+        startRuntimeMetrics(),
+        onScrape(() => setGauge("graphoria_websockets_open", {}, openCount())),
+      );
+    }
 
     return {
       websocketHandler,
       closeWebsockets,
+      stopLevels: () => {
+        for (const stop of levelStops.splice(0)) stop();
+      },
       routes,
       prefixes,
       logger,
@@ -894,7 +908,7 @@ export async function createHandlers(options?: Partial<Env>) {
     ...options,
   };
 
-  const { websocketHandler, closeWebsockets, routes, prefixes, execute } =
+  const { websocketHandler, closeWebsockets, stopLevels, routes, prefixes, execute } =
     await createGraphQLServer(optionsWithDefaults);
 
   const shutdown = createShutdown({
@@ -904,7 +918,10 @@ export async function createHandlers(options?: Partial<Env>) {
       { name: "cron", run: stopCronJobs },
     ],
     // Queues close after the drain: a drained mutation can still publish.
-    teardown: teardownSteps(() => getTokenService().close()),
+    teardown: [
+      { name: "levels", run: stopLevels },
+      ...teardownSteps(() => getTokenService().close()),
+    ],
   });
 
   return {

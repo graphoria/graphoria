@@ -24,6 +24,7 @@ let websocketHandlerFactory: (
 ) => {
   handler: WebSocketHandler<unknown>;
   closeAll: (code: number, reason: string) => void;
+  openCount: () => number;
 };
 let anonymousRole: string;
 let adminSecret: string;
@@ -504,5 +505,18 @@ describe("websocketHandlerFactory closeAll", () => {
     expect(first.socket.close).toHaveBeenCalledWith(1001, "server shutting down");
     expect(second.socket.close).toHaveBeenCalledWith(1001, "server shutting down");
     expect(gone.socket.close).not.toHaveBeenCalled();
+  });
+});
+
+describe("websocketHandlerFactory openCount", () => {
+  it("counts the sockets it holds open", () => {
+    const { handler, openCount } = websocketHandlerFactory({}, HEADER);
+    const { ws } = fakeSocket();
+
+    handler.open!(ws);
+    expect(openCount()).toBe(1);
+
+    handler.close!(ws, 1000, "");
+    expect(openCount()).toBe(0);
   });
 });

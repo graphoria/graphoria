@@ -57,7 +57,7 @@ describe("withHttpMetrics", () => {
     const wrapped = withHttpMetrics("graphql", () => undefined);
 
     expect(await wrapped(request("GET"))).toBeUndefined();
-    expect(registry.render()).toBe("");
+    expect(registry.render()).not.toContain("graphoria_http_requests_total");
   });
 
   it("awaits an async handler before recording its status", async () => {
@@ -67,5 +67,24 @@ describe("withHttpMetrics", () => {
     })(request());
 
     expect(registry.render()).toContain('status="404"');
+  });
+
+  it("holds a request in flight until its handler answers", async () => {
+    const answer = Promise.withResolvers<Response>();
+    const pending = withHttpMetrics("rest", () => answer.promise)(request("GET"));
+    expect(registry.render()).toContain('graphoria_http_requests_in_flight{route="rest"} 1');
+
+    answer.resolve(new Response(null));
+    await pending;
+    expect(registry.render()).toContain('graphoria_http_requests_in_flight{route="rest"} 0');
+  });
+
+  it("releases a request whose handler throws", async () => {
+    const wrapped = withHttpMetrics("rest", () => {
+      throw new Error("boom");
+    });
+
+    await expect(wrapped(request())).rejects.toThrow("boom");
+    expect(registry.render()).toContain('graphoria_http_requests_in_flight{route="rest"} 0');
   });
 });
