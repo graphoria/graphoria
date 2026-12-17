@@ -56,6 +56,7 @@ import { S200, S400, S401, S404, S429 } from "./utils/responses";
 import { writeSchema } from "./utils/writeSchema";
 import { logger, configureLogging } from "./logging";
 import { actorFromSession, audit } from "./logging/audit";
+import { IDLE_TIMEOUT_S, pauseIdleTimeout } from "./idleTimeout";
 import { createHealthRoutes } from "./observability/health";
 import { configureMetrics, renderMetrics } from "./observability/metrics";
 import { configureTracing, flushSpans } from "./observability/tracing";
@@ -881,8 +882,9 @@ export async function createHandlers(options?: Partial<Env>) {
   return {
     serverHandlers: {
       port: optionsWithDefaults.port,
+      idleTimeout: IDLE_TIMEOUT_S,
       websocket: websocketHandler,
-      routes,
+      routes: pauseIdleTimeout(routes),
     },
     options: optionsWithDefaults,
     prefixes,

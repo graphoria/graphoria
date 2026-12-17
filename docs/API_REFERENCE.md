@@ -36,6 +36,7 @@ Creates server handlers without starting a server. Useful for custom server setu
 async function createHandlers(options?: Partial<Env>): Promise<{
   serverHandlers: {
     port: number;
+    idleTimeout: number; // 10, Bun's default
     websocket: WebSocketHandler;
     routes: RoutesMap;
   };
@@ -54,6 +55,8 @@ async function createHandlers(options?: Partial<Env>): Promise<{
 const { serverHandlers, handleSignals } = await createHandlers();
 handleSignals(Bun.serve(serverHandlers));
 ```
+
+Bun closes a connection that sends and receives nothing for `idleTimeout` seconds, and that includes a request its handler has not answered yet. So each route lifts the timer while it works and sets it back to 10 seconds once it answers: a slow operation, remote REST call or agent answer reaches its caller, and an idle connection still closes after 10 seconds. The routes set 10 back whatever `idleTimeout` you pass to `Bun.serve`.
 
 #### Graceful shutdown
 
