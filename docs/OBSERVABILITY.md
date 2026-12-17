@@ -289,8 +289,8 @@ or
 
 A gauge is a level read now, not a count. Each gauge says how the workers of one server combine: `sum` for amounts, `max` for worst cases and timestamps, `min` for "every worker agrees". `graphoria_build_info` is `max`.
 
-Histogram buckets are in seconds: `.005 .01 .025 .05 .1 .25 .5 1 2.5 5 10`, plus `+Inf`, `_sum` and
-`_count`.
+Histogram buckets are in seconds: `.001 .0025 .005 .01 .025 .05 .1 .25 .5 1 2.5 5 10 30 60`, plus `+Inf`, `_sum` and
+`_count`, unless the table gives a histogram its own.
 
 `role` is the caller's. For a document that runs without a session (a cron `query`, a `gqlQuery`) it
 is the role the document runs as, `superadmin` by default. `anonymous` is an unauthenticated caller

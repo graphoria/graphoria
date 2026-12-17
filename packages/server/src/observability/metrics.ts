@@ -4,6 +4,8 @@ type MetricDefinition =
   | {
       type: "counter" | "histogram";
       help: string;
+      /** Histograms only: ascending, without `+Inf`. Defaults to `DEFAULT_BUCKETS`. */
+      buckets?: readonly number[];
       /** Declared sorted, so a rendered series lists its labels in a stable order. */
       labelNames: readonly string[];
     }
@@ -121,7 +123,7 @@ export type Labels = Record<string, string>;
 
 export type Registry = {
   inc(metric: MetricName, labels: Labels, value?: number): void;
-  observe(metric: MetricName, labels: Labels, seconds: number): void;
+  observe(metric: MetricName, labels: Labels, value: number): void;
   set(metric: MetricName, labels: Labels, value: number): void;
   add(metric: MetricName, labels: Labels, delta: number): void;
   /** Gives a configured name its own series, outside every role's budget. */
@@ -146,7 +148,16 @@ export type RegistryOptions = {
   maxOperationLabels?: number;
 };
 
-const BUCKETS = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10] as const;
+export const DEFAULT_BUCKETS = [
+  0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60,
+] as const;
+
+export const bucketsOf = (metric: MetricName): readonly number[] => {
+  const definition: MetricDefinition = METRICS[metric];
+  return definition.type === "histogram" && definition.buckets
+    ? definition.buckets
+    : DEFAULT_BUCKETS;
+};
 
 const SEPARATOR = "\u0000";
 
@@ -196,9 +207,10 @@ export const renderSnapshot = (snapshot: MetricsSnapshot): string => {
     if (!known(metric)) continue;
     renderHeader(lines, metric);
     for (const [key, entry] of Object.entries(series)) {
-      for (let index = 0; index < BUCKETS.length; index++) {
+      const edges = bucketsOf(metric);
+      for (let index = 0; index < edges.length; index++) {
         lines.push(
-          `${metric}_bucket${renderLabels(metric, key, `le="${BUCKETS[index]}"`)} ${entry.counts[index]}`,
+          `${metric}_bucket${renderLabels(metric, key, `le="${edges[index]}"`)} ${entry.counts[index]}`,
         );
       }
       lines.push(
@@ -273,18 +285,19 @@ export const createRegistry = ({
       series.set(key, (series.get(key) ?? 0) + value);
     },
 
-    observe: (metric, labels, seconds) => {
+    observe: (metric, labels, value) => {
       const series = seriesOf(histograms, metric);
       const key = keyOf(metric, labels);
       let entry = series.get(key);
       if (!entry) {
-        entry = { counts: new Array(BUCKETS.length).fill(0), sum: 0, count: 0 };
+        entry = { counts: new Array(bucketsOf(metric).length).fill(0), sum: 0, count: 0 };
         series.set(key, entry);
       }
-      entry.sum += seconds;
+      entry.sum += value;
       entry.count += 1;
-      for (let index = 0; index < BUCKETS.length; index++) {
-        if (seconds <= BUCKETS[index]!) entry.counts[index]! += 1;
+      const edges = bucketsOf(metric);
+      for (let index = 0; index < edges.length; index++) {
+        if (value <= edges[index]!) entry.counts[index]! += 1;
       }
     },
 
@@ -367,9 +380,9 @@ export const incMetric = (metric: MetricName, labels: Labels, value = 1): void =
   registry().inc(metric, labels, value);
 };
 
-export const observeMetric = (metric: MetricName, labels: Labels, seconds: number): void => {
+export const observeMetric = (metric: MetricName, labels: Labels, value: number): void => {
   if (!enabled) return;
-  registry().observe(metric, labels, seconds);
+  registry().observe(metric, labels, value);
 };
 
 export const reserveOperationLabel = (operation: string): void => {

@@ -2,9 +2,12 @@ import { afterEach, describe, expect, it } from "bun:test";
 
 import {
   addGauge,
+  bucketsOf,
   configureMetrics,
   createRegistry,
   incMetric,
+  METRICS,
+  type MetricName,
   mergeSnapshots,
   type MetricsSnapshot,
   observeMetric,
@@ -444,5 +447,61 @@ describe("snapshots", () => {
       configureMetrics({ enabled: false });
       setMetricsRegistry(null);
     }
+  });
+});
+
+describe("histogram buckets", () => {
+  const edges = (text: string, series: string) =>
+    [...text.matchAll(new RegExp(`^${series}_bucket\\{[^}]*le="([^"]+)"\\} (\\d+)$`, "gm"))].map(
+      ([, le, count]) => [le, Number(count)],
+    );
+
+  it("renders the default edges, from 1 ms to 60 s", () => {
+    const registry = createRegistry();
+    registry.observe(
+      "graphoria_http_request_duration_seconds",
+      { method: "GET", route: "rest" },
+      45,
+    );
+
+    expect(edges(registry.render(), "graphoria_http_request_duration_seconds")).toEqual([
+      ["0.001", 0],
+      ["0.0025", 0],
+      ["0.005", 0],
+      ["0.01", 0],
+      ["0.025", 0],
+      ["0.05", 0],
+      ["0.1", 0],
+      ["0.25", 0],
+      ["0.5", 0],
+      ["1", 0],
+      ["2.5", 0],
+      ["5", 0],
+      ["10", 0],
+      ["30", 0],
+      ["60", 1],
+      ["+Inf", 1],
+    ]);
+  });
+
+  it("gives every histogram ascending, distinct edges", () => {
+    for (const name of Object.keys(METRICS) as MetricName[]) {
+      if (METRICS[name].type !== "histogram") continue;
+      const declared = [...bucketsOf(name)];
+      expect(declared.length).toBeGreaterThan(0);
+      expect(declared).toEqual([...new Set(declared)].sort((a, b) => a - b));
+    }
+  });
+
+  it("renders a merged snapshot with the registry's edges", () => {
+    const [a, b] = [createRegistry(), createRegistry()];
+    a.observe("graphoria_http_request_duration_seconds", { method: "GET", route: "rest" }, 0.002);
+    b.observe("graphoria_http_request_duration_seconds", { method: "GET", route: "rest" }, 45);
+
+    const series = "graphoria_http_request_duration_seconds";
+    const merged = edges(renderSnapshot(mergeSnapshots([a.snapshot(), b.snapshot()])), series);
+    expect(merged.map(([le]) => le)).toEqual(edges(a.render(), series).map(([le]) => le));
+    expect(merged).toContainEqual(["0.0025", 1]);
+    expect(merged).toContainEqual(["60", 2]);
   });
 });
