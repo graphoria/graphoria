@@ -568,6 +568,111 @@ describe("startCronJobs — metrics", () => {
       'graphoria_cron_runs_total{job="errors_job",outcome="error"} 1',
     );
   });
+
+  const valueOf = (series: string, job: string) => {
+    const match = registry.render().match(new RegExp(`^${series}\\{job="${job}"\\} (\\S+)$`, "m"));
+    return match ? Number(match[1]) : undefined;
+  };
+
+  it("starts a job's last success at its scheduling time", async () => {
+    const before = Date.now() / 1000;
+    await start([
+      {
+        name: "sched_time",
+        pattern: "0 0 1 1 *",
+        catchErrors: true,
+        paused: false,
+      } as CronJob,
+    ]);
+    const after = Date.now() / 1000;
+
+    const value = valueOf("graphoria_cron_last_success_timestamp_seconds", "sched_time")!;
+    expect(value).toBeGreaterThanOrEqual(before);
+    expect(value).toBeLessThanOrEqual(after);
+  });
+
+  it("moves the last success on a successful tick, not on a failed one", async () => {
+    await start(
+      [
+        {
+          name: "last_ok",
+          pattern: "* * * * * *",
+          maxRuns: 1,
+          catchErrors: true,
+          paused: false,
+        } as CronJob,
+        erroredJob("last_failing", () => {}),
+      ],
+      (async (query: string) =>
+        query.includes("run_job") ? ERRORED_ANSWER : { data: {} }) as unknown as GqlQueryFn<true>,
+    );
+    const okStart = valueOf("graphoria_cron_last_success_timestamp_seconds", "last_ok")!;
+    const failingStart = valueOf("graphoria_cron_last_success_timestamp_seconds", "last_failing")!;
+
+    await waitFor(
+      () =>
+        registry.render().includes('graphoria_cron_runs_total{job="last_ok",outcome="success"}') &&
+        registry.render().includes('graphoria_cron_runs_total{job="last_failing",outcome="error"}'),
+    );
+
+    expect(valueOf("graphoria_cron_last_success_timestamp_seconds", "last_ok")!).toBeGreaterThan(
+      okStart,
+    );
+    expect(valueOf("graphoria_cron_last_success_timestamp_seconds", "last_failing")).toBe(
+      failingStart,
+    );
+  });
+
+  it("counts the ticks a protected job skips while its previous tick runs", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const skipped = () => valueOf("graphoria_cron_ticks_skipped_total", "skip_job") ?? 0;
+
+    await start([
+      {
+        name: "skip_job",
+        pattern: "* * * * * *",
+        protect: true,
+        catchErrors: true,
+        paused: false,
+        onTick: async () => {
+          await gate;
+        },
+      } as CronJob,
+    ]);
+
+    try {
+      await waitFor(() => skipped() >= 1, 3_000);
+      expect(skipped()).toBeGreaterThanOrEqual(1);
+    } finally {
+      release();
+      manager?.stopAll();
+    }
+  });
+
+  it("starts a protected job's skipped ticks at 0, and leaves an unprotected job's out", async () => {
+    await start([
+      {
+        name: "protected_idle",
+        pattern: "0 0 1 1 *",
+        protect: true,
+        catchErrors: true,
+        paused: false,
+      } as CronJob,
+      {
+        name: "unprotected_idle",
+        pattern: "0 0 1 1 *",
+        catchErrors: true,
+        paused: false,
+      } as CronJob,
+    ]);
+
+    const rendered = registry.render();
+    expect(rendered).toContain('graphoria_cron_ticks_skipped_total{job="protected_idle"} 0');
+    expect(rendered).not.toContain('graphoria_cron_ticks_skipped_total{job="unprotected_idle"}');
+  });
 });
 
 describe("startCronJobs — tracing", () => {

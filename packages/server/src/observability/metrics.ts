@@ -70,6 +70,17 @@ export const METRICS = {
     help: "Time spent in a cron tick, in seconds.",
     labelNames: ["job"],
   },
+  graphoria_cron_last_success_timestamp_seconds: {
+    type: "gauge",
+    aggregate: "max",
+    help: "When the job last ended a tick successfully, in Unix seconds; until then, when it was scheduled.",
+    labelNames: ["job"],
+  },
+  graphoria_cron_ticks_skipped_total: {
+    type: "counter",
+    help: "Ticks not run because the previous tick still ran (protect).",
+    labelNames: ["job"],
+  },
   graphoria_queue_messages_published_total: {
     type: "counter",
     help: "Messages handed to a broker, by publisher and outcome.",

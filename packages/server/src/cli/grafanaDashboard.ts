@@ -114,6 +114,18 @@ const PANELS: Panel[] = [
     unit: "s",
   },
   {
+    title: "Time since cron success",
+    expr: "time() - max by (job) (graphoria_cron_last_success_timestamp_seconds)",
+    legend: "{{job}}",
+    unit: "s",
+  },
+  {
+    title: "Cron ticks skipped",
+    expr: "sum by (job) (increase(graphoria_cron_ticks_skipped_total[5m]))",
+    legend: "{{job}}",
+    unit: "short",
+  },
+  {
     title: "Queue messages published/s",
     expr: "sum by (publisher, outcome) (rate(graphoria_queue_messages_published_total[$__rate_interval]))",
     legend: "{{publisher}} {{outcome}}",
