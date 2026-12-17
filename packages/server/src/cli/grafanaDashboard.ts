@@ -96,6 +96,18 @@ const PANELS: Panel[] = [
     unit: "short",
   },
   {
+    title: "DB statement p95",
+    expr: "histogram_quantile(0.95, sum by (le, database) (rate(graphoria_db_statement_duration_seconds_bucket[$__rate_interval])))",
+    legend: "{{database}}",
+    unit: "s",
+  },
+  {
+    title: "DB pool use",
+    expr: "sum by (database) (graphoria_db_statements_in_flight) / sum by (database) (graphoria_db_pool_max_connections)",
+    legend: "{{database}}",
+    unit: "percentunit",
+  },
+  {
     title: "Cron p95",
     expr: "histogram_quantile(0.95, sum by (le, job) (rate(graphoria_cron_run_duration_seconds_bucket[5m])))",
     legend: "{{job}}",

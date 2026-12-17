@@ -1,6 +1,7 @@
 import type { VariableDefinition } from "../../analyzeQuery/types";
 import type { QuerySource } from "../../logging/slowQuery";
 import type { Database } from "../../types/configuration";
+import type { StatementKind } from "../../observability/dbMetrics";
 import type { ProcedureResolver } from "../../types/db";
 
 import type { ProcedureCallResult, ProcedureErrorCode } from "./procedureErrors";
@@ -10,6 +11,7 @@ import { databaseAdapters } from "./function-mapping";
 import { PROCEDURE_ERROR_MESSAGES, ProcedureCallError } from "./procedureErrors";
 import { logger } from "../../logging";
 import { reportQueryDuration } from "../../logging/slowQuery";
+import { timeStatement } from "../../observability/dbMetrics";
 import { markDatabaseError } from "../../observability/operationErrors";
 import { startSpan } from "../../observability/tracing";
 
@@ -79,14 +81,17 @@ export const executeQuery = async <T>(
     },
   });
 
+  const endStatement = timeStatement(db.name, "query");
   try {
     const result = await adapter.execute<T>(query, db, variablesDefinition, variables, timeoutMs);
+    endStatement("success");
     const durationMs = (Bun.nanoseconds() - startTime) / 1e6;
     log.debug({ durationMs, queryLength: query.length }, "query executed");
     report(durationMs, "success");
     span?.end();
     return result;
   } catch (error) {
+    endStatement("error");
     const durationMs = (Bun.nanoseconds() - startTime) / 1e6;
     log.error({ err: error, durationMs }, "query failed");
     report(durationMs, "error");
@@ -133,6 +138,7 @@ export const executeQueryJSON = async <T>(
     },
   });
 
+  const endStatement = timeStatement(db.name, "query");
   try {
     const result = await adapter.executeJson<T>(
       query,
@@ -141,12 +147,14 @@ export const executeQueryJSON = async <T>(
       variables,
       timeoutMs,
     );
+    endStatement("success");
     const durationMs = (Bun.nanoseconds() - startTime) / 1e6;
     log.debug({ durationMs, queryLength: query.length }, "query executed (json)");
     report(durationMs, "success");
     span?.end();
     return result;
   } catch (error) {
+    endStatement("error");
     const durationMs = (Bun.nanoseconds() - startTime) / 1e6;
     log.error({ err: error, durationMs }, "query failed (json)");
     report(durationMs, "error");
@@ -207,14 +215,17 @@ export const callStoredProcedure = async (
     },
   });
 
+  const endStatement = timeStatement(sp.db!.name, "procedure");
   try {
     await adapter.callStoredProcedure(sp, variables, unit);
+    endStatement("success");
     const durationMs = (Bun.nanoseconds() - startTime) / 1e6;
     log.debug({ durationMs }, "stored procedure executed");
     report(durationMs, "success");
     span?.end();
     return { ok: true };
   } catch (error) {
+    endStatement("error");
     const durationMs = (Bun.nanoseconds() - startTime) / 1e6;
     const failure =
       error instanceof ProcedureCallError
@@ -252,6 +263,7 @@ const observeSteps =
   (step, on) => {
     const { span: name, sql } = UNIT_STEPS[step];
     const startTime = Bun.nanoseconds();
+    const endStatement = timeStatement(on.database, step.toLowerCase() as StatementKind);
     const span = startSpan(name, {
       kind: "client",
       attributes: {
@@ -263,6 +275,7 @@ const observeSteps =
 
     return (end) => {
       const durationMs = (Bun.nanoseconds() - startTime) / 1e6;
+      endStatement(end.ok ? "success" : "error");
 
       reportQueryDuration({
         durationMs,

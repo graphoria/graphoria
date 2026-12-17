@@ -58,6 +58,8 @@ import { writeSchema } from "./utils/writeSchema";
 import { logger, configureLogging } from "./logging";
 import { actorFromSession, audit } from "./logging/audit";
 import { IDLE_TIMEOUT_S, pauseIdleTimeout } from "./idleTimeout";
+import { databaseAdapters } from "./databases/core/function-mapping";
+import { recordPoolSizes } from "./observability/dbMetrics";
 import { createHealthRoutes } from "./observability/health";
 import {
   configureMetrics,
@@ -640,6 +642,9 @@ const createGraphQLServer = async (env: Env) => {
     // Prometheus exposition, opt-in via METRICS_ENABLED. Gated: the series name
     // operations and roles.
     if (env.metrics.enabled) {
+      recordPoolSizes(analyzedConfiguration.databases, (db) =>
+        databaseAdapters[db.type].poolSize(db),
+      );
       const channel = cliWorkerChannel();
       Object.assign(
         routes,

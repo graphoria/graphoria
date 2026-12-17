@@ -272,6 +272,9 @@ and counting it against a caller ceiling would drop samples.
 | `graphoria_rate_limit_rejections_total`        | counter   | `role`                                   | Requests the rate limiter refused, by the role its ceiling came from                                                                                                                                                 |
 | `graphoria_rate_limit_fail_open_total`         | counter   |                                          | Requests let through because the rate limit store did not answer                                                                                                                                                     |
 | `graphoria_auth_token_rejections_total`        | counter   | `reason`                                 | Tokens refused, by `reason`, see below                                                                                                                                                                               |
+| `graphoria_db_statement_duration_seconds`      | histogram | `database`, `kind`, `outcome`            | Database statements, from the executor's call to the driver's answer. `kind`: `query`, `procedure`, `check`, `commit` or `rollback`                                                                                  |
+| `graphoria_db_statements_in_flight`            | gauge     | `database`                               | Statements started and not yet settled, those waiting for a connection included                                                                                                                                      |
+| `graphoria_db_pool_max_connections`            | gauge     | `database`                               | The size of the database's connection pool; SQLite has none and reports no series                                                                                                                                    |
 | `graphoria_cron_runs_total`                    | counter   | `job`, `outcome`                         | Cron ticks, by `outcome`, see below                                                                                                                                                                                  |
 | `graphoria_cron_run_duration_seconds`          | histogram | `job`                                    | Time spent in a tick                                                                                                                                                                                                 |
 | `graphoria_queue_messages_published_total`     | counter   | `broker`, `publisher`, `outcome`         | Messages handed to a broker. `outcome: "error"`: the publish answered `false`                                                                                                                                        |
@@ -405,8 +408,10 @@ that makes recording expensive without turning red on a busy CI runner.
 
 ### Not exported
 
-Deliberately, for now: per-statement database timings and pool utilization (the slow query log
-covers the first, and three of the four engines expose no pool statistics), cache hit ratio, and
+Pool use is not a series of its own: it is `graphoria_db_statements_in_flight /
+graphoria_db_pool_max_connections`, since the engines expose no pool statistics. SQLite has no pool.
+
+Deliberately, for now: cache hit ratio, and
 queue depth and consumer lag — the last needs RabbitMQ's management API and a Kafka admin client,
 which is new I/O on a timer rather than a counter in the request path.
 

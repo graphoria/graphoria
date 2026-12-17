@@ -43,6 +43,23 @@ export const METRICS = {
     help: "Time spent answering an HTTP request, in seconds.",
     labelNames: ["method", "route"],
   },
+  graphoria_db_statement_duration_seconds: {
+    type: "histogram",
+    help: "Time spent on a database statement, from the executor's call to the driver's answer, in seconds.",
+    labelNames: ["database", "kind", "outcome"],
+  },
+  graphoria_db_statements_in_flight: {
+    type: "gauge",
+    aggregate: "sum",
+    help: "Statements started and not yet settled, those waiting for a connection included.",
+    labelNames: ["database"],
+  },
+  graphoria_db_pool_max_connections: {
+    type: "gauge",
+    aggregate: "sum",
+    help: "The size of the database's connection pool.",
+    labelNames: ["database"],
+  },
   graphoria_cron_runs_total: {
     type: "counter",
     help: "Cron ticks that ran to completion or threw, by job.",
