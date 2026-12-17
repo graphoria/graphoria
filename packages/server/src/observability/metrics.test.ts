@@ -5,11 +5,16 @@ import {
   configureMetrics,
   createRegistry,
   incMetric,
+  mergeSnapshots,
+  type MetricsSnapshot,
   observeMetric,
   onScrape,
   renderMetrics,
+  renderSnapshot,
+  retiredPart,
   setGauge,
   setMetricsRegistry,
+  snapshotMetrics,
 } from "./metrics";
 
 describe("createRegistry", () => {
@@ -272,5 +277,172 @@ describe("gauges", () => {
     configureMetrics({ enabled: true });
 
     expect(registry.render()).not.toContain("graphoria_build_info");
+  });
+});
+
+describe("snapshots", () => {
+  const empty: MetricsSnapshot = { counters: {}, histograms: {}, gauges: {} };
+
+  it("adds counters, histogram buckets, sums and counts per series", () => {
+    const a: MetricsSnapshot = {
+      counters: { c: { k: 6 } },
+      histograms: { h: { k: { counts: [1, 2], sum: 0.25, count: 2 } } },
+      gauges: {},
+    };
+    const b: MetricsSnapshot = {
+      counters: { c: { k: 14 } },
+      histograms: { h: { k: { counts: [0, 1], sum: 0.5, count: 1 } } },
+      gauges: {},
+    };
+
+    expect(mergeSnapshots([a, b])).toEqual({
+      counters: { c: { k: 20 } },
+      histograms: { h: { k: { counts: [1, 3], sum: 0.75, count: 3 } } },
+      gauges: {},
+    });
+  });
+
+  it("combines each gauge by the rule it carries", () => {
+    const part = (value: number): MetricsSnapshot => ({
+      counters: {},
+      histograms: {},
+      gauges: {
+        inFlight: { aggregate: "sum", series: { k: value } },
+        lag: { aggregate: "max", series: { k: value } },
+        up: { aggregate: "min", series: { k: value } },
+      },
+    });
+
+    expect(mergeSnapshots([part(2), part(3)]).gauges).toEqual({
+      inFlight: { aggregate: "sum", series: { k: 5 } },
+      lag: { aggregate: "max", series: { k: 3 } },
+      up: { aggregate: "min", series: { k: 2 } },
+    });
+  });
+
+  it("keeps a series that only one part has", () => {
+    const a: MetricsSnapshot = {
+      counters: { c: { x: 1 } },
+      histograms: { h: { x: { counts: [1], sum: 0.5, count: 1 } } },
+      gauges: { g: { aggregate: "max", series: { x: 4 } } },
+    };
+    const b: MetricsSnapshot = {
+      counters: { c: { y: 2 }, d: { z: 3 } },
+      histograms: {},
+      gauges: { g: { aggregate: "max", series: { y: 7 } } },
+    };
+
+    expect(mergeSnapshots([a, b])).toEqual({
+      counters: { c: { x: 1, y: 2 }, d: { z: 3 } },
+      histograms: { h: { x: { counts: [1], sum: 0.5, count: 1 } } },
+      gauges: { g: { aggregate: "max", series: { x: 4, y: 7 } } },
+    });
+  });
+
+  it("merges nothing into an empty snapshot", () => {
+    expect(mergeSnapshots([])).toEqual(empty);
+  });
+
+  it("leaves its arguments alone", () => {
+    const a: MetricsSnapshot = {
+      counters: { c: { k: 1 } },
+      histograms: { h: { k: { counts: [1], sum: 0.5, count: 1 } } },
+      gauges: { g: { aggregate: "sum", series: { k: 1 } } },
+    };
+    const before = structuredClone(a);
+
+    const merged = mergeSnapshots([a, a]);
+    merged.histograms.h!.k!.counts[0] = 99;
+
+    expect(a).toEqual(before);
+  });
+
+  it("keeps a series named __proto__ as an own key", () => {
+    const part = JSON.parse(
+      '{"counters":{"c":{"__proto__":2}},"histograms":{},"gauges":{"__proto__":{"aggregate":"sum","series":{"__proto__":1}}}}',
+    ) as MetricsSnapshot;
+
+    const merged = mergeSnapshots([part, part]);
+
+    expect(Object.hasOwn(merged.counters.c!, "__proto__")).toBe(true);
+    expect(merged.counters.c!["__proto__"]).toBe(4);
+    expect(Object.hasOwn(merged.gauges, "__proto__")).toBe(true);
+  });
+
+  it("keeps counters and histograms of a retired process, and no gauge", () => {
+    const part: MetricsSnapshot = {
+      counters: { c: { k: 1 } },
+      histograms: { h: { k: { counts: [1], sum: 0.5, count: 1 } } },
+      gauges: { g: { aggregate: "sum", series: { k: 1 } } },
+    };
+
+    expect(retiredPart(part)).toEqual({ ...part, gauges: {} });
+    expect(Object.keys(part.gauges)).toEqual(["g"]);
+  });
+
+  it("is a copy: recording afterwards does not change it", () => {
+    const registry = createRegistry();
+    registry.observe("graphoria_http_request_duration_seconds", { method: "GET", route: "/" }, 0.1);
+    const taken = registry.snapshot();
+    const before = structuredClone(taken);
+
+    registry.observe("graphoria_http_request_duration_seconds", { method: "GET", route: "/" }, 0.1);
+    registry.inc("graphoria_graphql_rejections_total", { reason: "depth" });
+
+    expect(taken).toEqual(before);
+  });
+
+  it("keeps a label value named __proto__ in a snapshot", () => {
+    const registry = createRegistry();
+    registry.inc("graphoria_graphql_rejections_total", { reason: "__proto__" });
+
+    const taken = registry.snapshot();
+
+    expect(Object.hasOwn(taken.counters.graphoria_graphql_rejections_total!, "__proto__")).toBe(
+      true,
+    );
+  });
+
+  it("renders a snapshot exactly as the registry renders itself", () => {
+    const registry = createRegistry();
+    registry.inc("graphoria_graphql_rejections_total", { reason: 'a"b\\c\nd' });
+    registry.inc("graphoria_graphql_rejections_total", { reason: "depth" }, 3);
+    registry.observe(
+      "graphoria_http_request_duration_seconds",
+      { method: "GET", route: "/" },
+      0.07,
+    );
+    registry.observe("graphoria_http_request_duration_seconds", { method: "GET", route: "/" }, 3);
+    registry.set("graphoria_build_info", { version: "1.2.3", bun_version: "1.4.5" }, 1);
+
+    expect(renderSnapshot(JSON.parse(JSON.stringify(registry.snapshot())))).toBe(registry.render());
+    expect(registry.render()).toContain("graphoria_build_info");
+  });
+
+  it("skips a name it does not know, and a name that only the prototype has", () => {
+    const part: MetricsSnapshot = {
+      counters: { nope: { k: 1 }, toString: { k: 1 } },
+      histograms: {},
+      gauges: {},
+    };
+
+    expect(renderSnapshot(part)).toBe("");
+  });
+
+  it("runs the collectors before it snapshots the process registry", () => {
+    const registry = createRegistry();
+    setMetricsRegistry(registry);
+    configureMetrics({ enabled: true });
+    const off = onScrape(() =>
+      setGauge("graphoria_build_info", { version: "9", bun_version: "9" }, 1),
+    );
+
+    try {
+      expect(Object.keys(snapshotMetrics().gauges)).toContain("graphoria_build_info");
+    } finally {
+      off();
+      configureMetrics({ enabled: false });
+      setMetricsRegistry(null);
+    }
   });
 });
