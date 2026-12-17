@@ -6,8 +6,13 @@ import type { DatabasePoller, QueryEventEmitter } from "../types";
 
 import { executeQuery, executeQueryJSON, generateSQL } from "../../databases";
 import { logger } from "../../logging";
+import { incMetric } from "../../observability/metrics";
 import { withSpan } from "../../observability/tracing";
 import { env } from "../../singletons/env";
+
+let runningPollers = 0;
+
+export const runningPollerCount = (): number => runningPollers;
 
 export interface DatabasePollerConfig {
   analysis: AnalysisResult;
@@ -102,26 +107,31 @@ export const createDatabasePoller = async (
   // Get initial hash and send initial data
   let previousHash = "";
 
-  await pollSpan(async () => {
-    previousHash = await getResultHash(
-      hashStatement.query,
-      db,
-      hashStatement.variablesDefinition,
-      variables,
-      source,
-    );
-
-    eventEmitter.sendDataUpdate(subscriptionKey, {
-      data: await executeQueryJSON(
-        dataStatement.query,
+  try {
+    await pollSpan(async () => {
+      previousHash = await getResultHash(
+        hashStatement.query,
         db,
-        dataStatement.variablesDefinition,
+        hashStatement.variablesDefinition,
         variables,
-        undefined,
         source,
-      ),
+      );
+
+      eventEmitter.sendDataUpdate(subscriptionKey, {
+        data: await executeQueryJSON(
+          dataStatement.query,
+          db,
+          dataStatement.variablesDefinition,
+          variables,
+          undefined,
+          source,
+        ),
+      });
     });
-  });
+  } catch (error) {
+    incMetric("graphoria_subscription_poll_errors_total", {});
+    throw error;
+  }
 
   // Poll function that checks for changes
   const log = logger("polling").child({ subscription: subscriptionKey });
@@ -156,6 +166,7 @@ export const createDatabasePoller = async (
           });
         }
       } catch (error) {
+        incMetric("graphoria_subscription_poll_errors_total", {});
         log.error({ err: error }, "polling failed");
       }
     });
@@ -163,10 +174,16 @@ export const createDatabasePoller = async (
   // Poller control
   let stopped = false;
   let scheduledTimeout: Timer;
+  let counted = false;
 
   const poller: DatabasePoller = {
     start() {
       if (stopped) return;
+
+      if (!counted) {
+        counted = true;
+        runningPollers++;
+      }
 
       // The next poll is scheduled only once this one settles: overlapping polls
       // pile up on a slow database and race on `previousHash`.
@@ -178,6 +195,10 @@ export const createDatabasePoller = async (
     },
     stop() {
       stopped = true;
+      if (counted) {
+        counted = false;
+        runningPollers--;
+      }
       clearTimeout(scheduledTimeout);
     },
   };

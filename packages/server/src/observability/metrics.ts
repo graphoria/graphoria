@@ -162,6 +162,23 @@ export const METRICS = {
     help: "Resident set size of the process.",
     labelNames: [],
   },
+  graphoria_subscriptions_active: {
+    type: "gauge",
+    aggregate: "sum",
+    help: "Subscriptions clients hold open.",
+    labelNames: [],
+  },
+  graphoria_subscription_pollers: {
+    type: "gauge",
+    aggregate: "sum",
+    help: "Database pollers running for subscriptions.",
+    labelNames: [],
+  },
+  graphoria_subscription_poll_errors_total: {
+    type: "counter",
+    help: "Subscription polls that threw.",
+    labelNames: [],
+  },
   graphoria_dependency_up: {
     type: "gauge",
     aggregate: "min",

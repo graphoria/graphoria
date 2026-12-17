@@ -107,6 +107,13 @@ describe("the levels in /metrics", () => {
     );
   });
 
+  it("reports no subscription yet", () => {
+    const text = renderMetrics();
+    expect(text).toContain("graphoria_subscriptions_active 0");
+    expect(text).toContain("graphoria_subscription_pollers 0");
+    expect(text).toContain("graphoria_subscription_poll_errors_total 0");
+  });
+
   it("stops every collector at shutdown", async () => {
     await shutdown({ stop: async () => {}, pendingRequests: 0 });
     setMetricsRegistry(createRegistry());

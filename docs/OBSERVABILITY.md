@@ -287,6 +287,9 @@ and counting it against a caller ceiling would drop samples.
 | `graphoria_event_loop_lag_max_seconds`         | gauge     |                                          | Largest event-loop delay since the previous scrape                                                                                                                                                                   |
 | `graphoria_http_requests_in_flight`            | gauge     | `route`                                  | Requests to the API routes not yet answered. The count drops when the handler returns its `Response`, before a streamed body ends                                                                                    |
 | `graphoria_websockets_open`                    | gauge     |                                          | WebSocket connections open                                                                                                                                                                                           |
+| `graphoria_subscriptions_active`               | gauge     |                                          | Subscriptions clients hold open, one per client and subscription                                                                                                                                                     |
+| `graphoria_subscription_pollers`               | gauge     |                                          | Database pollers running for subscriptions, one per distinct subscription however many clients share it                                                                                                              |
+| `graphoria_subscription_poll_errors_total`     | counter   |                                          | Subscription polls that threw, the first and the later ones                                                                                                                                                          |
 | `graphoria_process_resident_memory_bytes`      | gauge     |                                          | Resident set size of the process                                                                                                                                                                                     |
 | `graphoria_dependency_up`                      | gauge     | `kind`, `name`                           | 1 while the readiness check of a database, Redis store or broker passes, 0 otherwise; each process pings once per `METRICS_DEPENDENCY_INTERVAL_MS`, so the state can be one interval old                             |
 
@@ -423,12 +426,13 @@ Deliberately, for now: cache hit ratio, and
 queue depth and consumer lag — the last needs RabbitMQ's management API and a Kafka admin client,
 which is new I/O on a timer rather than a counter in the request path.
 
-Not covered by the series above, which is a gap rather than a decision: **subscriptions**. A
-subscription is validated through the same path, so a rejected one is counted in
-`graphoria_graphql_rejections_total`, but the rows a poller pushes do not go through the GraphQL
-handler and are not counted or timed. The websocket upgrade itself answers no request, so it is not
-in `graphoria_http_requests_total` either. The broker messages a queue subscription streams are
-counted as deliveries, not per client, by `graphoria_queue_messages_consumed_total`.
+**Subscriptions** are counted by `graphoria_subscriptions_active`, `graphoria_subscription_pollers`
+and `graphoria_subscription_poll_errors_total`, and the statements of each poll by
+`graphoria_db_statement_duration_seconds`. A subscription is validated through the same path as a
+query, so a rejected one is counted in `graphoria_graphql_rejections_total`. The rows a poller
+pushes are still not counted or timed, and the websocket upgrade answers no request, so it is not in
+`graphoria_http_requests_total`. The broker messages a queue subscription streams are counted as
+deliveries, not per client, by `graphoria_queue_messages_consumed_total`, as before.
 
 Two other gaps in `graphoria_graphql_rejections_total`: the console's `/api/graphql` and the
 `graphql_execute` tool of the agent and of MCP parse a document before they validate it, so a

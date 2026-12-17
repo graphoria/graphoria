@@ -15,6 +15,8 @@ import { audit } from "../../logging/audit";
 
 export const queryEventEmitter = createQueryEventEmitter();
 
+export const openSubscriptionCount = (): number => queryEventEmitter.subscriptionCount();
+
 // Create the strategy registry once at module load
 const strategyRegistry = createSubscriptionStrategyRegistry();
 

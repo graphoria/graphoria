@@ -15,7 +15,10 @@ import { createConfiguredTokenRepository } from "./authentication/tokenRepositor
 import { MEMORY_STORE } from "./config/types/cache";
 import { analyzeConfiguration, assertDistinctRoles, loadConfiguration } from "./configuration";
 import { buildExecute } from "./configuration/gql/buildExecute";
-import { websocketHandlerFactory } from "./configuration/gql/handleGraphQLSubscriptionFactory";
+import {
+  openSubscriptionCount,
+  websocketHandlerFactory,
+} from "./configuration/gql/handleGraphQLSubscriptionFactory";
 import {
   warnDroppedGraphQLMutations,
   warnUnservedOperations,
@@ -58,6 +61,7 @@ import { writeSchema } from "./utils/writeSchema";
 import { logger, configureLogging } from "./logging";
 import { actorFromSession, audit } from "./logging/audit";
 import { IDLE_TIMEOUT_S, pauseIdleTimeout } from "./idleTimeout";
+import { runningPollerCount } from "./subscriptions/utils/polling";
 import { databaseAdapters } from "./databases/core/function-mapping";
 import { recordPoolSizes } from "./observability/dbMetrics";
 import { startDependencyChecks } from "./observability/dependencyMetrics";
@@ -860,7 +864,12 @@ const createGraphQLServer = async (env: Env) => {
           intervalMs: env.metrics.dependencyIntervalMs,
         }),
         onScrape(() => setGauge("graphoria_websockets_open", {}, openCount())),
+        onScrape(() => {
+          setGauge("graphoria_subscriptions_active", {}, openSubscriptionCount());
+          setGauge("graphoria_subscription_pollers", {}, runningPollerCount());
+        }),
       );
+      incMetric("graphoria_subscription_poll_errors_total", {}, 0);
     }
 
     return {

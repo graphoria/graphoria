@@ -193,7 +193,14 @@ export const createQueryEventEmitter = () => {
     }
   };
 
+  const subscriptionCount = (): number => {
+    let count = 0;
+    for (const entry of connections.values()) count += entry.clients.size;
+    return count;
+  };
+
   return {
+    subscriptionCount,
     addConnection,
     removeConnection,
     sendDataByQueryNameToSingleClient,

@@ -156,6 +156,24 @@ const PANELS: Panel[] = [
     unit: "bytes",
   },
   {
+    title: "Subscriptions active",
+    expr: "sum(graphoria_subscriptions_active)",
+    legend: "active",
+    unit: "short",
+  },
+  {
+    title: "Subscription pollers",
+    expr: "sum(graphoria_subscription_pollers)",
+    legend: "pollers",
+    unit: "short",
+  },
+  {
+    title: "Subscription poll errors/s",
+    expr: "sum(rate(graphoria_subscription_poll_errors_total[$__rate_interval]))",
+    legend: "errors",
+    unit: "ops",
+  },
+  {
     title: "Dependencies up",
     expr: "min by (kind, name) (graphoria_dependency_up)",
     legend: "{{kind}} {{name}}",

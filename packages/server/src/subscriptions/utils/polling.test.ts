@@ -13,7 +13,9 @@ process.env.JWT_SECRET ??= "test-jwt-secret";
 
 const { installSpanSink, stringAttribute } = await import("../../__test/spanSink");
 const { databaseAdapters } = await import("../../databases/core/function-mapping");
-const { createDatabasePoller } = await import("./polling");
+const { createDatabasePoller, runningPollerCount } = await import("./polling");
+const { configureMetrics, createRegistry, renderMetrics, setMetricsRegistry } =
+  await import("../../observability/metrics");
 
 const analysis: AnalysisResult = {
   operations: [
@@ -262,5 +264,58 @@ describe("createDatabasePoller — scheduling", () => {
     await Bun.sleep(30);
 
     expect(polls).toBe(1);
+  });
+
+  it("counts a poller from its first start to its stop", async () => {
+    const created = await poller();
+    const n = runningPollerCount();
+
+    created.start();
+    expect(runningPollerCount()).toBe(n + 1);
+    created.start();
+    await Bun.sleep(20);
+    expect(runningPollerCount()).toBe(n + 1);
+
+    created.stop();
+    expect(runningPollerCount()).toBe(n);
+    created.start();
+    expect(runningPollerCount()).toBe(n);
+  });
+
+  describe("failed polls", () => {
+    beforeEach(() => {
+      setMetricsRegistry(createRegistry());
+      configureMetrics({ enabled: true });
+    });
+
+    afterEach(() => {
+      setMetricsRegistry(null);
+      configureMetrics({ enabled: false });
+    });
+
+    it("counts a later poll that throws, and keeps polling", async () => {
+      const created = await poller();
+      let polls = 0;
+      hashQuery = async () => {
+        polls++;
+        throw new Error("down");
+      };
+
+      created.start();
+      await Bun.sleep(60);
+      created.stop();
+
+      expect(polls).toBeGreaterThan(1);
+      expect(renderMetrics()).toMatch(/^graphoria_subscription_poll_errors_total [1-9]/m);
+    });
+
+    it("counts a first poll that throws, and still rejects", async () => {
+      hashQuery = async () => {
+        throw new Error("down");
+      };
+
+      await expect(poller()).rejects.toThrow("down");
+      expect(renderMetrics()).toContain("graphoria_subscription_poll_errors_total 1");
+    });
   });
 });
