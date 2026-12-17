@@ -208,8 +208,11 @@ Whichever way you get more than one process, some state stays per process:
 
 - **Rate limits.** The memory store counts per process; `RATE_LIMIT_STORE` naming a Redis store makes one bucket. See
   [the in-memory rate limiter](./SECURITY_MODEL.md#the-in-memory-rate-limiter-does-not-span-workers).
-- **Metrics.** Each process counts its own requests, and behind a shared port a scrape reaches one of
-  them at random. Run one process per container when you scrape `/metrics`.
+- **Metrics.** Under the `graphoria` CLI, one scrape of `/metrics` reads every worker added up; a
+  worker that crashes loses what it counted after the last scrape. Processes that share a port some
+  other way (pm2 in cluster mode, your own `reusePort` script) still read one process a scrape, at
+  random: give each its own container or port. See
+  [Several processes and pods](./OBSERVABILITY.md#several-processes-and-pods).
 - **Console logout** revokes the session in the process that served it only; the cookie stays
   valid elsewhere until it expires. See
   [Console logout binds one worker](./SECURITY_MODEL.md#console-logout-binds-one-worker).
@@ -601,3 +604,59 @@ Measured with Envoy Gateway 1.9: without the `ClientTrafficPolicy` a client-sent
 websocket upgrade; and an idle subscription socket stayed open for the 7 minutes measured, past
 Envoy's 15-second route timeout and its 5-minute stream idle timeout, with no timeout setting on
 the route.
+
+### Scraping the pods
+
+Add `METRICS_SECRET` to the `graphoria` Secret (`openssl rand -hex 32`), and to the container's `env`
+the switch and the pod name for traces:
+
+```yaml
+env:
+  - { name: METRICS_ENABLED, value: "true" }
+  - name: POD_NAME
+    valueFrom: { fieldRef: { fieldPath: metadata.name } }
+  - { name: OTEL_RESOURCE_ATTRIBUTES, value: "k8s.pod.name=$(POD_NAME)" }
+```
+
+Then one `PodMonitor` with Prometheus Operator. It sends `METRICS_SECRET` as a bearer
+token, the only way a `PodMonitor` can, and `honorLabels` keeps the `job` label of the cron series.
+The pod name in `OTEL_RESOURCE_ATTRIBUTES` puts `k8s.pod.name` on every span, next to
+`service.instance.id`.
+
+```yaml
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: graphoria
+spec:
+  selector:
+    matchLabels: { app: graphoria }
+  podMetricsEndpoints:
+    - port: http
+      path: /metrics
+      honorLabels: true
+      authorization:
+        credentials: { name: graphoria, key: METRICS_SECRET }
+```
+
+Without the Operator, a Prometheus job finds the pods itself. It keeps the `graphoria` pods and their
+`http` port, and reads the secret from a file you mount from the same Secret:
+
+```yaml
+scrape_configs:
+  - job_name: graphoria
+    honor_labels: true
+    kubernetes_sd_configs: [{ role: pod }]
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_label_app]
+        regex: graphoria
+        action: keep
+      - source_labels: [__meta_kubernetes_pod_container_port_name]
+        regex: http
+        action: keep
+    authorization:
+      credentials_file: /etc/prometheus/secrets/graphoria/METRICS_SECRET
+```
+
+Each pod is its own target; [Several processes and pods](./OBSERVABILITY.md#several-processes-and-pods)
+says how to add them up in a query.
