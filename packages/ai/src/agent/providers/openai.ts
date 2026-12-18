@@ -1,4 +1,5 @@
 import OpenAI from "openai";
+import type { CompletionUsage } from "openai/resources/completions";
 
 import type { ChatResult, Message, Provider, ToolDefinition } from "@graphoria/server";
 
@@ -13,6 +14,12 @@ export interface OpenAICompatConfig {
   temperature?: number;
   /** Sent only when set: models and endpoints without reasoning reject the field. */
   reasoningEffort?: OpenAI.ReasoningEffort;
+}
+
+/** A compatible backend may leave `usage` out: it then reports no tokens. */
+export function openAIUsage(usage: CompletionUsage | undefined): ChatResult["usage"] {
+  if (!usage) return undefined;
+  return { inputTokens: usage.prompt_tokens ?? 0, outputTokens: usage.completion_tokens ?? 0 };
 }
 
 function parseArgs(raw: string): Record<string, unknown> {
@@ -109,6 +116,7 @@ export function makeOpenAICompatible(cfg: OpenAICompatConfig): Provider {
         content: msg?.content ?? "",
         toolCalls,
         finishReason: res.choices[0]?.finish_reason ?? undefined,
+        usage: openAIUsage(res.usage),
       };
     },
   };

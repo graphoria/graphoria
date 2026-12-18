@@ -214,7 +214,9 @@ them: the boot fails on the others.
 
 A Prometheus exposition of what the server is doing, at `/metrics`. It ships **off**: set
 `METRICS_ENABLED=true` to mount the route, and it is not mounted at all while off — a scrape gets
-`404`, not `401`.
+`404`, not `401`. `METRICS_DEPENDENCY_INTERVAL_MS` (default `15000`) is how often each process checks
+its databases, Redis stores and brokers for `graphoria_dependency_up`, in ms, counted from the end
+of the previous check; `0` turns the checks off, and the series with them.
 
 A scrape has to carry a credential, in the admin-secret header (`x-admin-secret` by default) or as
 `Authorization: Bearer <secret>`, because
@@ -257,27 +259,49 @@ and counting it against a caller ceiling would drop samples.
 
 ### What is exported
 
-| Metric                                         | Type      | Labels                                   | Means                                                                                                                                                                                                                |
-| ---------------------------------------------- | --------- | ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `graphoria_http_requests_total`                | counter   | `route`, `method`, `status`              | Requests answered by the API routes. `route` is one of `graphql`, `rest`, `trpc`                                                                                                                                     |
-| `graphoria_http_request_duration_seconds`      | histogram | `route`, `method`                        | Time to answer one of those requests                                                                                                                                                                                 |
-| `graphoria_graphql_operations_total`           | counter   | `operation`, `type`, `role`, `outcome`   | Operations handled. `outcome` is `success` or `error`, see below                                                                                                                                                     |
-| `graphoria_graphql_operation_duration_seconds` | histogram | `operation`, `type`, `role`              | Time spent handling one, database time included                                                                                                                                                                      |
-| `graphoria_handler_operations_total`           | counter   | `operation`, `type`, `role`, `outcome`   | Runs of an operation's `handler`. `outcome` is `success` or `error` (it threw)                                                                                                                                       |
-| `graphoria_handler_operation_duration_seconds` | histogram | `operation`, `type`, `role`              | Time spent in the `handler`; its hooks are not included                                                                                                                                                              |
-| `graphoria_remote_requests_total`              | counter   | `kind`, `name`, `outcome`                | Calls to a remote schema (`graphql`) or remote REST API (`rest`). `error`: threw or HTTP 500 or more                                                                                                                 |
-| `graphoria_remote_request_duration_seconds`    | histogram | `kind`, `name`                           | Time until the answer arrived: a REST API's headers, a remote schema's whole body                                                                                                                                    |
-| `graphoria_operation_errors_total`             | counter   | `class`, `operation`, `role`             | Operations that failed, by `class`, see below                                                                                                                                                                        |
-| `graphoria_graphql_rejections_total`           | counter   | `reason`                                 | Operations refused before execution: `syntax`, `validation`, `depth` or `cost`                                                                                                                                       |
-| `graphoria_rate_limit_rejections_total`        | counter   | `role`                                   | Requests the rate limiter refused, by the role its ceiling came from                                                                                                                                                 |
-| `graphoria_rate_limit_fail_open_total`         | counter   |                                          | Requests let through because the rate limit store did not answer                                                                                                                                                     |
-| `graphoria_auth_token_rejections_total`        | counter   | `reason`                                 | Tokens refused, by `reason`, see below                                                                                                                                                                               |
-| `graphoria_cron_runs_total`                    | counter   | `job`, `outcome`                         | Cron ticks, by `outcome`, see below                                                                                                                                                                                  |
-| `graphoria_cron_run_duration_seconds`          | histogram | `job`                                    | Time spent in a tick                                                                                                                                                                                                 |
-| `graphoria_queue_messages_published_total`     | counter   | `broker`, `publisher`, `outcome`         | Messages handed to a broker. `outcome: "error"`: the publish answered `false`                                                                                                                                        |
-| `graphoria_queue_messages_consumed_total`      | counter   | `broker`, `queue`, `consumer`, `outcome` | Messages delivered. `error`: the handler threw; only RabbitMQ nacks the message                                                                                                                                      |
-| `graphoria_build_info`                         | gauge     | `version`, `bun_version`                 | Always `1`: the Graphoria and Bun versions this process runs                                                                                                                                                         |
-| `graphoria_metrics_workers`                    | gauge     | `state`                                  | Workers in this scrape: `answered` in time, `stale` (previous numbers used) or `missing` (none yet). Present only when the CLI runs the server (`--workers`, `--cluster`, or the single worker it runs without them) |
+| Metric                                          | Type      | Labels                                   | Means                                                                                                                                                                                                                               |
+| ----------------------------------------------- | --------- | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `graphoria_http_requests_total`                 | counter   | `route`, `method`, `status`              | Requests answered by the API routes. `route` is one of `graphql`, `rest`, `trpc`                                                                                                                                                    |
+| `graphoria_http_request_duration_seconds`       | histogram | `route`, `method`                        | Time to answer one of those requests                                                                                                                                                                                                |
+| `graphoria_graphql_operations_total`            | counter   | `operation`, `type`, `role`, `outcome`   | Operations handled. `outcome` is `success` or `error`, see below                                                                                                                                                                    |
+| `graphoria_graphql_operation_duration_seconds`  | histogram | `operation`, `type`, `role`              | Time spent handling one, database time included                                                                                                                                                                                     |
+| `graphoria_handler_operations_total`            | counter   | `operation`, `type`, `role`, `outcome`   | Runs of an operation's `handler`. `outcome` is `success` or `error` (it threw)                                                                                                                                                      |
+| `graphoria_handler_operation_duration_seconds`  | histogram | `operation`, `type`, `role`              | Time spent in the `handler`; its hooks are not included                                                                                                                                                                             |
+| `graphoria_remote_requests_total`               | counter   | `kind`, `name`, `outcome`                | Calls to a remote schema (`graphql`) or remote REST API (`rest`). `error`: threw or HTTP 500 or more                                                                                                                                |
+| `graphoria_remote_request_duration_seconds`     | histogram | `kind`, `name`                           | Time until the answer arrived: a REST API's headers, a remote schema's whole body                                                                                                                                                   |
+| `graphoria_operation_errors_total`              | counter   | `class`, `operation`, `role`             | Operations that failed, by `class`, see below                                                                                                                                                                                       |
+| `graphoria_graphql_rejections_total`            | counter   | `reason`                                 | Operations refused before execution: `syntax`, `validation`, `depth` or `cost`                                                                                                                                                      |
+| `graphoria_graphql_document_cost`               | histogram |                                          | Estimated cost of accepted documents; scored even while `MAX_QUERY_COST` is `0`; edges are 10, 100, and so on up to 10 000 000                                                                                                      |
+| `graphoria_graphql_document_depth`              | histogram |                                          | Depth of the deepest operation of accepted documents; edges are 1 to 8, then 10, 12, 16 and 20                                                                                                                                      |
+| `graphoria_rate_limit_rejections_total`         | counter   | `role`                                   | Requests the rate limiter refused, by the role its ceiling came from                                                                                                                                                                |
+| `graphoria_rate_limit_fail_open_total`          | counter   |                                          | Requests let through because the rate limit store did not answer                                                                                                                                                                    |
+| `graphoria_cache_requests_total`                | counter   | `operation`, `result`                    | Reads of an operation's response cache, by `result`: `hit` (the store answered), `coalesced` (an identical request was already running the operation) or `miss` (this request ran it). REST and tRPC; a chain of stores counts once |
+| `graphoria_auth_token_rejections_total`         | counter   | `reason`                                 | Tokens refused, by `reason`, see below                                                                                                                                                                                              |
+| `graphoria_db_statement_duration_seconds`       | histogram | `database`, `kind`, `outcome`            | Database statements, from the executor's call to the driver's answer. `kind`: `query`, `procedure`, `check`, `commit` or `rollback`                                                                                                 |
+| `graphoria_db_statements_in_flight`             | gauge     | `database`                               | Statements started and not yet settled, those waiting for a connection included                                                                                                                                                     |
+| `graphoria_db_pool_max_connections`             | gauge     | `database`                               | The size of the database's connection pool; SQLite has none and reports no series                                                                                                                                                   |
+| `graphoria_cron_runs_total`                     | counter   | `job`, `outcome`                         | Cron ticks, by `outcome`, see below                                                                                                                                                                                                 |
+| `graphoria_cron_run_duration_seconds`           | histogram | `job`                                    | Time spent in a tick                                                                                                                                                                                                                |
+| `graphoria_cron_last_success_timestamp_seconds` | gauge     | `job`                                    | When the job last ended a tick successfully, in Unix seconds; until the first success, when it was scheduled. Every process runs every job, so read it with `max by (job)`                                                          |
+| `graphoria_cron_ticks_skipped_total`            | counter   | `job`                                    | Ticks not run because the previous tick still ran (`protect`). Present, from 0, for a job with `protect` only                                                                                                                       |
+| `graphoria_queue_messages_published_total`      | counter   | `broker`, `publisher`, `outcome`         | Messages handed to a broker. `outcome: "error"`: the publish answered `false`                                                                                                                                                       |
+| `graphoria_queue_messages_consumed_total`       | counter   | `broker`, `queue`, `consumer`, `outcome` | Messages delivered. `error`: the handler threw; only RabbitMQ nacks the message                                                                                                                                                     |
+| `graphoria_build_info`                          | gauge     | `version`, `bun_version`                 | Always `1`: the Graphoria and Bun versions this process runs                                                                                                                                                                        |
+| `graphoria_metrics_workers`                     | gauge     | `state`                                  | Workers in this scrape: `answered` in time, `stale` (previous numbers used) or `missing` (none yet). Present only when the CLI runs the server (`--workers`, `--cluster`, or the single worker it runs without them)                |
+| `graphoria_event_loop_lag_p99_seconds`          | gauge     |                                          | 99th percentile of the event-loop delay since the previous scrape                                                                                                                                                                   |
+| `graphoria_event_loop_lag_max_seconds`          | gauge     |                                          | Largest event-loop delay since the previous scrape                                                                                                                                                                                  |
+| `graphoria_http_requests_in_flight`             | gauge     | `route`                                  | Requests to the API routes not yet answered. The count drops when the handler returns its `Response`, before a streamed body ends                                                                                                   |
+| `graphoria_websockets_open`                     | gauge     |                                          | WebSocket connections open                                                                                                                                                                                                          |
+| `graphoria_subscriptions_active`                | gauge     |                                          | Subscriptions clients hold open, one per client and subscription                                                                                                                                                                    |
+| `graphoria_subscription_pollers`                | gauge     |                                          | Database pollers running for subscriptions, one per distinct subscription however many clients share it                                                                                                                             |
+| `graphoria_subscription_poll_errors_total`      | counter   |                                          | Subscription polls that threw, the first and the later ones                                                                                                                                                                         |
+| `graphoria_process_resident_memory_bytes`       | gauge     |                                          | Resident set size of the process                                                                                                                                                                                                    |
+| `graphoria_dependency_up`                       | gauge     | `kind`, `name`                           | 1 while the readiness check of a database, Redis store or broker passes, 0 otherwise; each process pings once per `METRICS_DEPENDENCY_INTERVAL_MS`, so the state can be one interval old                                            |
+| `graphoria_ai_request_duration_seconds`         | histogram | `model`, `outcome`, `provider`           | Calls to the LLM provider, `success` or `error` (a failure or a timeout); `provider` is `LLM_PROVIDER`, `model` the model in use, both `custom` under `setProvider`; edges run from 0.25 s to 300 s                                 |
+| `graphoria_ai_tokens_total`                     | counter   | `direction`, `model`, `provider`         | Tokens the provider reported, `input` or `output`; an OpenAI-compatible backend that sends no `usage` reports none, and a failed call counts none                                                                                   |
+| `graphoria_tracing_spans_dropped_total`         | counter   | `reason`                                 | Finished spans never exported: `queue_full` (the export queue was full) or `export_failed` (the collector did not take the batch); dropped, never retried. Present only while tracing is on                                         |
+| `graphoria_tracing_export_failures_total`       | counter   |                                          | Span export requests that failed. Present only while tracing is on                                                                                                                                                                  |
+| `graphoria_metrics_label_overflow_total`        | counter   | `metric`                                 | Values recorded as `operation="other"` because the label budget was spent, by metric                                                                                                                                                |
 
 To read every operation, whatever implements it:
 
@@ -289,8 +313,8 @@ or
 
 A gauge is a level read now, not a count. Each gauge says how the workers of one server combine: `sum` for amounts, `max` for worst cases and timestamps, `min` for "every worker agrees". `graphoria_build_info` is `max`.
 
-Histogram buckets are in seconds: `.005 .01 .025 .05 .1 .25 .5 1 2.5 5 10`, plus `+Inf`, `_sum` and
-`_count`.
+Histogram buckets are in seconds: `.001 .0025 .005 .01 .025 .05 .1 .25 .5 1 2.5 5 10 30 60`, plus `+Inf`, `_sum` and
+`_count`, unless the table gives a histogram its own.
 
 `role` is the caller's. For a document that runs without a session (a cron `query`, a `gqlQuery`) it
 is the role the document runs as, `superadmin` by default. `anonymous` is an unauthenticated caller
@@ -334,6 +358,28 @@ without a token counts nothing, nor does the console's session cookie or a refre
 logout cannot read. A refused token is still answered as `anonymous`, so the HTTP status does not show
 it: this counter does. Both series start at `0` at boot, so the first `reused` token is an increase
 an alert can see.
+
+### Levels
+
+A level is a gauge: it says how full something is now, not how much happened. Each moves in one of
+these ways:
+
+- **Per request, in a `finally`.** Requests in flight and statements in flight go up where the work starts and back down when it ends, so a throw cannot leave one high.
+- **At scrape time.** Open WebSockets, subscriptions, pollers, memory and the event-loop lag are read when Prometheus asks, so they cost nothing between scrapes.
+- **Once, at boot.** Pool size is set when the server starts.
+- **By the job itself.** A cron job's last success is set when the job is scheduled, then on each successful tick.
+- **On the dependency timer.** `graphoria_dependency_up` comes from the readiness checks, which a background timer runs every `METRICS_DEPENDENCY_INTERVAL_MS`, off the request path.
+
+What each one does not show:
+
+- An in-flight count ends before a streamed body does: a response still being written is no longer counted.
+- SQLite statements never show in flight, because they run on the event loop. Watch the event-loop lag instead.
+- The lag gauges are read and reset at each scrape, so two Prometheus servers split the window between them: each sees only the lag since the other's last scrape.
+- Dependency state is up to one interval old, 15 s by default. While the pings run, a database that scales to zero stays awake. `METRICS_DEPENDENCY_INTERVAL_MS=0` lets it sleep, and drops the dependency series.
+- A cron job's last success starts at boot, so a job that never succeeds still ages. An alert has to leave out paused jobs, jobs whose `startAt` is still ahead, and jobs that stop on `stopAt` or `maxRuns`.
+- Under the CLI, each gauge combines across workers by the rule it declares. `sum`: statements in flight, pool size, requests in flight, open WebSockets, resident memory, active subscriptions, subscription pollers and the worker count. `max`: both event-loop lag gauges, a cron job's last success and build info. `min`: `graphoria_dependency_up`, so one worker that cannot reach a dependency shows it down.
+- Under the CLI the pool gauges are summed, so one saturated worker among idle ones never reaches 1 and a pool-use alert stays quiet.
+- Statements a handler runs on a raw pool, and the auth tables' own lookups, are neither timed nor in flight, so pool use under-reads when handlers use the raw pool.
 
 ### Upgrading from 0.8
 
@@ -389,6 +435,8 @@ request cannot grow the exposition without bound. The cap holds per metric **and
 for the lifetime of the process. Names already known keep their own series after the cap is reached,
 and a name from the configuration always has its own series, up to as many names as the cap.
 
+`graphoria_metrics_label_overflow_total` counts every value recorded as `other`, by metric: when it moves, raise the cap or find the client that mints names.
+
 Raise it if you have more than 200 distinct named operations and want each one separately; watch the
 exposition's size when you do.
 
@@ -405,17 +453,19 @@ that makes recording expensive without turning red on a busy CI runner.
 
 ### Not exported
 
-Deliberately, for now: per-statement database timings and pool utilization (the slow query log
-covers the first, and three of the four engines expose no pool statistics), cache hit ratio, and
-queue depth and consumer lag — the last needs RabbitMQ's management API and a Kafka admin client,
+Pool use is not a series of its own: it is `graphoria_db_statements_in_flight /
+graphoria_db_pool_max_connections`, since the engines expose no pool statistics. SQLite has no pool.
+
+Deliberately, for now: queue depth and consumer lag — the last needs RabbitMQ's management API and a Kafka admin client,
 which is new I/O on a timer rather than a counter in the request path.
 
-Not covered by the series above, which is a gap rather than a decision: **subscriptions**. A
-subscription is validated through the same path, so a rejected one is counted in
-`graphoria_graphql_rejections_total`, but the rows a poller pushes do not go through the GraphQL
-handler and are not counted or timed. The websocket upgrade itself answers no request, so it is not
-in `graphoria_http_requests_total` either. The broker messages a queue subscription streams are
-counted as deliveries, not per client, by `graphoria_queue_messages_consumed_total`.
+**Subscriptions** are counted by `graphoria_subscriptions_active`, `graphoria_subscription_pollers`
+and `graphoria_subscription_poll_errors_total`, and the statements of each poll by
+`graphoria_db_statement_duration_seconds`. A subscription is validated through the same path as a
+query, so a rejected one is counted in `graphoria_graphql_rejections_total`. The rows a poller
+pushes are still not counted or timed, and the websocket upgrade answers no request, so it is not in
+`graphoria_http_requests_total`. The broker messages a queue subscription streams are counted as
+deliveries, not per client, by `graphoria_queue_messages_consumed_total`, as before.
 
 Two other gaps in `graphoria_graphql_rejections_total`: the console's `/api/graphql` and the
 `graphql_execute` tool of the agent and of MCP parse a document before they validate it, so a
@@ -440,6 +490,16 @@ Two more are worth a rule each, because each means something upstream of an oper
 increase(graphoria_auth_token_rejections_total{reason=~"reused|store_unavailable"}[10m]) > 0
 increase(graphoria_rate_limit_fail_open_total[10m]) > 0
 ```
+
+The levels have their own rules:
+
+| Query                                                                                                                   | For | Action |
+| ----------------------------------------------------------------------------------------------------------------------- | --- | ------ |
+| `min by (kind, name) (graphoria_dependency_up) == 0`                                                                    | 2 m | page   |
+| `max(graphoria_event_loop_lag_p99_seconds) > 0.1`                                                                       | 5 m | page   |
+| `sum by (database) (graphoria_db_statements_in_flight) / sum by (database) (graphoria_db_pool_max_connections) >= 1`    | 5 m | page   |
+| `time() - max by (job) (graphoria_cron_last_success_timestamp_seconds{job="<job>"}) > <twice the interval, in seconds>` | —   | ticket |
+| `sum(increase(graphoria_tracing_spans_dropped_total[15m])) > 0`                                                         | —   | ticket |
 
 The first failure of an operation has no rate, because its series cannot exist before it: one that
 repeats does.

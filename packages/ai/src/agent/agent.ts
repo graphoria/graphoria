@@ -3,7 +3,9 @@ import { z } from "zod";
 import type { AiToolDeps, ChatResult, Message, Provider, ToolDefinition } from "@graphoria/server";
 import type { Tool } from "../tools/agent";
 
-import { getProvider } from "./providers";
+import { getProvider, providerLabels } from "./providers";
+
+export type AgentDeps = Pick<AiToolDeps, "logger" | "incMetric" | "observeMetric">;
 
 const MAX_ITERATIONS = 10;
 
@@ -85,6 +87,46 @@ function toToolDefinition(tool: Tool): ToolDefinition {
 
 /** One provider call, abandoned once `timeoutMs` passes. `0` waits as long as the provider takes. */
 async function chatWithin(
+  deps: AgentDeps,
+  provider: Provider,
+  messages: Message[],
+  tools: ToolDefinition[],
+  timeoutMs: number,
+): Promise<ChatResult> {
+  const labels = providerLabels();
+  const start = performance.now();
+  const observe = (outcome: "success" | "error") =>
+    deps.observeMetric(
+      "graphoria_ai_request_duration_seconds",
+      { ...labels, outcome },
+      (performance.now() - start) / 1000,
+    );
+
+  let result: ChatResult;
+  try {
+    result = await call(provider, messages, tools, timeoutMs);
+  } catch (err) {
+    observe("error");
+    throw err;
+  }
+  observe("success");
+
+  if (result.usage) {
+    deps.incMetric(
+      "graphoria_ai_tokens_total",
+      { ...labels, direction: "input" },
+      result.usage.inputTokens,
+    );
+    deps.incMetric(
+      "graphoria_ai_tokens_total",
+      { ...labels, direction: "output" },
+      result.usage.outputTokens,
+    );
+  }
+  return result;
+}
+
+async function call(
   provider: Provider,
   messages: Message[],
   tools: ToolDefinition[],
@@ -118,7 +160,7 @@ async function chatWithin(
  *   );
  */
 export async function ask(
-  logger: AiToolDeps["logger"],
+  deps: AgentDeps,
   prompt: string,
   tools: Tool[],
   systemPrompt: string,
@@ -132,7 +174,7 @@ export async function ask(
 
   const provider = await getProvider();
   const toolDefs: ToolDefinition[] = tools.map(toToolDefinition);
-  const log = logger("ai-agent");
+  const log = deps.logger("ai-agent");
   let emptyAnswers = 0;
   // A weak model re-issues the same call instead of reading the result it just
   // got. Repeating it costs a query and a turn, so answer from the cached one.
@@ -142,6 +184,7 @@ export async function ask(
     log.debug({ iteration: i + 1 }, "agent iteration");
 
     const { content, toolCalls, finishReason } = await chatWithin(
+      deps,
       provider,
       messages,
       toolDefs,

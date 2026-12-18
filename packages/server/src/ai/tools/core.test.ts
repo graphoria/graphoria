@@ -1,7 +1,7 @@
 process.env.ADMIN_SECRET ??= "test-admin";
 process.env.JWT_SECRET ??= "test-jwt";
 
-import { afterAll, describe, expect, it } from "bun:test";
+import { afterAll, afterEach, describe, expect, it } from "bun:test";
 import { buildSchema, introspectionFromSchema } from "graphql";
 
 import type { BunRequest } from "bun";
@@ -19,6 +19,8 @@ const { handleGraphQLRequestFactory } =
 const { transformRemoteREST } = await import("../../remoteREST/transform");
 const { describeEntityCore, executeGraphqlCore, makeValidateQuery } =
   await import("../../../../ai/src/tools/core");
+const { configureMetrics, createRegistry, setMetricsRegistry } =
+  await import("../../observability/metrics");
 
 const sdl = `
   type Query {
@@ -124,6 +126,62 @@ describe("makeValidateQuery — cost limit", () => {
     );
 
     expect(outcome.kind).toBe("validation");
+  });
+});
+
+describe("makeValidateQuery — depth and cost in /metrics", () => {
+  const withoutLimit: AiToolDeps = makeAiToolDeps({ ...env, maxQueryCost: 0 });
+
+  const recording = () => {
+    const registry = createRegistry();
+    configureMetrics({ enabled: true });
+    setMetricsRegistry(registry);
+    return registry;
+  };
+
+  afterEach(() => {
+    setMetricsRegistry(null);
+    configureMetrics({ enabled: false });
+  });
+
+  it("records the depth and cost of a query its own depth override accepts", () => {
+    const registry = recording();
+
+    expect(makeValidateQuery(deps, role, 20)(PAGINATED, { n: 1 }).hasErrors).toBe(false);
+
+    expect(registry.render()).toContain("graphoria_graphql_document_depth_count 1\n");
+    expect(registry.render()).toContain("graphoria_graphql_document_cost_count 1\n");
+  });
+
+  it("estimates the cost with MAX_QUERY_COST at 0", () => {
+    const registry = recording();
+
+    makeValidateQuery(withoutLimit, role, 20)(PAGINATED, { n: 1 });
+
+    expect(registry.render()).toContain("graphoria_graphql_document_cost_count 1\n");
+  });
+
+  it("records nothing for a query it refuses", () => {
+    const registry = recording();
+
+    expect(makeValidateQuery(deps, role, 20)(PAGINATED, { n: 1000 }).hasErrors).toBe(true);
+
+    expect(registry.render()).not.toContain("graphoria_graphql_document_");
+  });
+
+  it("walks the query for no cost while metrics are off and MAX_QUERY_COST is 0", () => {
+    let walks = 0;
+    const counting: AiToolDeps = {
+      ...withoutLimit,
+      scoreQueryCost: (...args) => {
+        walks += 1;
+        return withoutLimit.scoreQueryCost(...args);
+      },
+    };
+
+    expect(makeValidateQuery(counting, role, 20)(PAGINATED, { n: 1 }).hasErrors).toBe(false);
+
+    expect(walks).toBe(0);
   });
 });
 

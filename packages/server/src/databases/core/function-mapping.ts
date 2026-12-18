@@ -22,6 +22,7 @@ import {
   callStoredProcedure as callStoredProcedureMSSQL,
   executeQueryJSON as executeQueryJsonMSSQL,
   executeQuery as executeQueryMSSQL,
+  poolOptions as poolOptionsMSSQL,
 } from "../engines/mssql/connection";
 import { format as formatMSSQL } from "../engines/mssql/format";
 import { getDatabaseStructure as getStructureMSSQL } from "../engines/mssql/getStructure";
@@ -43,6 +44,7 @@ import {
   callStoredProcedure as callStoredProcedureMySQL,
   executeQueryJSON as executeQueryJsonMySQL,
   executeQuery as executeQueryMySQL,
+  poolOptions as poolOptionsMySQL,
 } from "../engines/mysql/connection";
 import { format as formatMySQL } from "../engines/mysql/format";
 import { getDatabaseStructure as getStructureMySQL } from "../engines/mysql/getStructure";
@@ -64,6 +66,7 @@ import {
   callStoredProcedure as callStoredProcedurePostgreSQL,
   executeQueryJSON as executeQueryJsonPostgreSQL,
   executeQuery as executeQueryPostgreSQL,
+  poolOptions as poolOptionsPostgreSQL,
 } from "../engines/postgresql/connection";
 import { format as formatPostgreSQL } from "../engines/postgresql/format";
 import { getDatabaseStructure as getStructurePostgreSQL } from "../engines/postgresql/getStructure";
@@ -139,6 +142,7 @@ export type AuthUserSummary = { username: string; role: string; isActive: boolea
 export type AuthUserPage = { users: AuthUserSummary[]; total: number };
 
 export type DatabaseFunctions = {
+  poolSize: (db: Database) => number | undefined;
   query: (
     entities: MergedEntities,
     operation: OperationAnalysis,
@@ -197,6 +201,7 @@ export type DatabaseFunctions = {
 
 export const databaseAdapters: Record<DatabaseType, DatabaseFunctions> = {
   mssql: {
+    poolSize: (db) => poolOptionsMSSQL(db).pool.max,
     query: queryMssql,
     callStoredProcedure: callStoredProcedureMSSQL,
     executeJson: executeQueryJsonMSSQL,
@@ -218,6 +223,7 @@ export const databaseAdapters: Record<DatabaseType, DatabaseFunctions> = {
     verifyAuthTablesExist: verifyAuthTablesExistMSSQL,
   },
   pg: {
+    poolSize: (db) => poolOptionsPostgreSQL(db).max,
     query: queryPostgreSQL,
     callStoredProcedure: callStoredProcedurePostgreSQL,
     executeJson: executeQueryJsonPostgreSQL,
@@ -239,6 +245,7 @@ export const databaseAdapters: Record<DatabaseType, DatabaseFunctions> = {
     verifyAuthTablesExist: verifyAuthTablesExistPostgreSQL,
   },
   mysql: {
+    poolSize: (db) => poolOptionsMySQL(db).max,
     query: queryMySQL,
     callStoredProcedure: callStoredProcedureMySQL,
     executeJson: executeQueryJsonMySQL,
@@ -260,6 +267,7 @@ export const databaseAdapters: Record<DatabaseType, DatabaseFunctions> = {
     verifyAuthTablesExist: verifyAuthTablesExistMySQL,
   },
   sqlite: {
+    poolSize: () => undefined,
     query: querySQLite,
     callStoredProcedure: callStoredProcedureSQLite,
     executeJson: executeQueryJsonSQLite,

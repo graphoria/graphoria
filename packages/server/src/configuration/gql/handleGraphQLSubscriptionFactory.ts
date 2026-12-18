@@ -15,6 +15,8 @@ import { audit } from "../../logging/audit";
 
 export const queryEventEmitter = createQueryEventEmitter();
 
+export const openSubscriptionCount = (): number => queryEventEmitter.subscriptionCount();
+
 // Create the strategy registry once at module load
 const strategyRegistry = createSubscriptionStrategyRegistry();
 
@@ -285,6 +287,7 @@ export const websocketHandlerFactory = (
   handler: WebSocketHandler<unknown>;
   /** Closes every socket still open, e.g. `1001` on shutdown. */
   closeAll: (code: number, reason: string) => void;
+  openCount: () => number;
 } => {
   const openSockets = new Set<ServerWebSocket<unknown>>();
   const subscriptionMapping: Map<ServerWebSocket<unknown>, SessionContext> = new Map();
@@ -331,5 +334,5 @@ export const websocketHandlerFactory = (
     for (const ws of openSockets) ws.close(code, reason);
   };
 
-  return { handler, closeAll };
+  return { handler, closeAll, openCount: () => openSockets.size };
 };

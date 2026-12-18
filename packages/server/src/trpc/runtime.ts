@@ -15,6 +15,7 @@ import {
   UNSAFE_PROCEDURE_MESSAGE,
 } from "../databases/core/procedureErrors";
 import { logger } from "../logging";
+import { incMetric } from "../observability/metrics";
 import { S200, setCorsHeaders } from "../utils/responses";
 import { claimsDigestOf } from "../utils/sessionVariables";
 
@@ -154,10 +155,21 @@ const buildRouter = (
 
       // Stored after afterRequest, so a hit does not run the hook again.
       const hit = await cache.get(key);
-      if (hit !== undefined) return JSON.parse(hit);
+      if (hit !== undefined) {
+        incMetric("graphoria_cache_requests_total", { operation: route.routeKey, result: "hit" });
+        return JSON.parse(hit);
+      }
 
       const pending = inflight.get(key);
-      if (pending) return pending;
+      if (pending) {
+        incMetric("graphoria_cache_requests_total", {
+          operation: route.routeKey,
+          result: "coalesced",
+        });
+        return pending;
+      }
+
+      incMetric("graphoria_cache_requests_total", { operation: route.routeKey, result: "miss" });
 
       const miss = (async () => {
         const payload = await execute(variables, ctx);

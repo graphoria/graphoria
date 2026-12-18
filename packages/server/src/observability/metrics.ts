@@ -4,6 +4,8 @@ type MetricDefinition =
   | {
       type: "counter" | "histogram";
       help: string;
+      /** Histograms only: ascending, without `+Inf`. Defaults to `DEFAULT_BUCKETS`. */
+      buckets?: readonly number[];
       /** Declared sorted, so a rendered series lists its labels in a stable order. */
       labelNames: readonly string[];
     }
@@ -41,6 +43,23 @@ export const METRICS = {
     help: "Time spent answering an HTTP request, in seconds.",
     labelNames: ["method", "route"],
   },
+  graphoria_db_statement_duration_seconds: {
+    type: "histogram",
+    help: "Time spent on a database statement, from the executor's call to the driver's answer, in seconds.",
+    labelNames: ["database", "kind", "outcome"],
+  },
+  graphoria_db_statements_in_flight: {
+    type: "gauge",
+    aggregate: "sum",
+    help: "Statements started and not yet settled, those waiting for a connection included.",
+    labelNames: ["database"],
+  },
+  graphoria_db_pool_max_connections: {
+    type: "gauge",
+    aggregate: "sum",
+    help: "The size of the database's connection pool.",
+    labelNames: ["database"],
+  },
   graphoria_cron_runs_total: {
     type: "counter",
     help: "Cron ticks that ran to completion or threw, by job.",
@@ -49,6 +68,17 @@ export const METRICS = {
   graphoria_cron_run_duration_seconds: {
     type: "histogram",
     help: "Time spent in a cron tick, in seconds.",
+    labelNames: ["job"],
+  },
+  graphoria_cron_last_success_timestamp_seconds: {
+    type: "gauge",
+    aggregate: "max",
+    help: "When the job last ended a tick successfully, in Unix seconds; until then, when it was scheduled.",
+    labelNames: ["job"],
+  },
+  graphoria_cron_ticks_skipped_total: {
+    type: "counter",
+    help: "Ticks not run because the previous tick still ran (protect).",
     labelNames: ["job"],
   },
   graphoria_queue_messages_published_total: {
@@ -70,6 +100,18 @@ export const METRICS = {
     type: "counter",
     help: "GraphQL operations rejected before execution.",
     labelNames: ["reason"],
+  },
+  graphoria_graphql_document_cost: {
+    type: "histogram",
+    help: "Estimated cost of accepted documents.",
+    labelNames: [],
+    buckets: [10, 100, 1000, 10000, 100000, 1000000, 10000000],
+  },
+  graphoria_graphql_document_depth: {
+    type: "histogram",
+    help: "Depth of the deepest operation of accepted documents.",
+    labelNames: [],
+    buckets: [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 16, 20],
   },
   graphoria_handler_operations_total: {
     type: "counter",
@@ -101,6 +143,11 @@ export const METRICS = {
     help: "Tokens refused, by reason.",
     labelNames: ["reason"],
   },
+  graphoria_cache_requests_total: {
+    type: "counter",
+    help: "Reads of an operation's response cache, by result.",
+    labelNames: ["operation", "result"],
+  },
   graphoria_build_info: {
     type: "gauge",
     help: "The Graphoria and Bun versions of this process, always 1.",
@@ -113,6 +160,85 @@ export const METRICS = {
     labelNames: ["state"],
     aggregate: "sum",
   },
+  graphoria_event_loop_lag_p99_seconds: {
+    type: "gauge",
+    aggregate: "max",
+    help: "99th percentile of the event-loop delay since the previous scrape.",
+    labelNames: [],
+  },
+  graphoria_event_loop_lag_max_seconds: {
+    type: "gauge",
+    aggregate: "max",
+    help: "Largest event-loop delay since the previous scrape.",
+    labelNames: [],
+  },
+  graphoria_http_requests_in_flight: {
+    type: "gauge",
+    aggregate: "sum",
+    help: "Requests to the API routes not yet answered.",
+    labelNames: ["route"],
+  },
+  graphoria_websockets_open: {
+    type: "gauge",
+    aggregate: "sum",
+    help: "WebSocket connections open.",
+    labelNames: [],
+  },
+  graphoria_process_resident_memory_bytes: {
+    type: "gauge",
+    aggregate: "sum",
+    help: "Resident set size of the process.",
+    labelNames: [],
+  },
+  graphoria_subscriptions_active: {
+    type: "gauge",
+    aggregate: "sum",
+    help: "Subscriptions clients hold open.",
+    labelNames: [],
+  },
+  graphoria_subscription_pollers: {
+    type: "gauge",
+    aggregate: "sum",
+    help: "Database pollers running for subscriptions.",
+    labelNames: [],
+  },
+  graphoria_subscription_poll_errors_total: {
+    type: "counter",
+    help: "Subscription polls that threw.",
+    labelNames: [],
+  },
+  graphoria_ai_request_duration_seconds: {
+    type: "histogram",
+    help: "Calls to the LLM provider, by outcome.",
+    labelNames: ["model", "outcome", "provider"],
+    buckets: [0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300],
+  },
+  graphoria_ai_tokens_total: {
+    type: "counter",
+    help: "Tokens the LLM provider reported, by direction.",
+    labelNames: ["direction", "model", "provider"],
+  },
+  graphoria_tracing_spans_dropped_total: {
+    type: "counter",
+    help: "Finished spans never exported, by reason.",
+    labelNames: ["reason"],
+  },
+  graphoria_tracing_export_failures_total: {
+    type: "counter",
+    help: "Span export requests that failed.",
+    labelNames: [],
+  },
+  graphoria_metrics_label_overflow_total: {
+    type: "counter",
+    help: 'Values recorded as operation="other" because the label budget was spent, by metric.',
+    labelNames: ["metric"],
+  },
+  graphoria_dependency_up: {
+    type: "gauge",
+    aggregate: "min",
+    help: "1 while the readiness check of a database, Redis store or broker passes, 0 otherwise.",
+    labelNames: ["kind", "name"],
+  },
 } as const satisfies Record<string, MetricDefinition>;
 
 export type MetricName = keyof typeof METRICS;
@@ -121,7 +247,7 @@ export type Labels = Record<string, string>;
 
 export type Registry = {
   inc(metric: MetricName, labels: Labels, value?: number): void;
-  observe(metric: MetricName, labels: Labels, seconds: number): void;
+  observe(metric: MetricName, labels: Labels, value: number): void;
   set(metric: MetricName, labels: Labels, value: number): void;
   add(metric: MetricName, labels: Labels, delta: number): void;
   /** Gives a configured name its own series, outside every role's budget. */
@@ -146,7 +272,16 @@ export type RegistryOptions = {
   maxOperationLabels?: number;
 };
 
-const BUCKETS = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10] as const;
+export const DEFAULT_BUCKETS = [
+  0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60,
+] as const;
+
+export const bucketsOf = (metric: MetricName): readonly number[] => {
+  const definition: MetricDefinition = METRICS[metric];
+  return definition.type === "histogram" && definition.buckets
+    ? definition.buckets
+    : DEFAULT_BUCKETS;
+};
 
 const SEPARATOR = "\u0000";
 
@@ -196,9 +331,10 @@ export const renderSnapshot = (snapshot: MetricsSnapshot): string => {
     if (!known(metric)) continue;
     renderHeader(lines, metric);
     for (const [key, entry] of Object.entries(series)) {
-      for (let index = 0; index < BUCKETS.length; index++) {
+      const edges = bucketsOf(metric);
+      for (let index = 0; index < edges.length; index++) {
         lines.push(
-          `${metric}_bucket${renderLabels(metric, key, `le="${BUCKETS[index]}"`)} ${entry.counts[index]}`,
+          `${metric}_bucket${renderLabels(metric, key, `le="${edges[index]}"`)} ${entry.counts[index]}`,
         );
       }
       lines.push(
@@ -244,7 +380,10 @@ export const createRegistry = ({
       knownOperations.set(budget, known);
     }
     if (known.has(operation)) return operation;
-    if (known.size >= maxOperationLabels) return OVERFLOW_LABEL;
+    if (known.size >= maxOperationLabels) {
+      registry.inc("graphoria_metrics_label_overflow_total", { metric });
+      return OVERFLOW_LABEL;
+    }
     known.add(operation);
     return operation;
   };
@@ -266,36 +405,47 @@ export const createRegistry = ({
     return series;
   };
 
+  // A sample that is not a finite number crosses the CLI's JSON IPC as `null`, and one
+  // `null` makes Prometheus refuse the whole scrape: such a value, or one that would
+  // overflow its series' total, is dropped.
   const registry: Registry = {
     inc: (metric, labels, value = 1) => {
+      if (!Number.isFinite(value)) return;
       const series = seriesOf(counters, metric);
       const key = keyOf(metric, labels);
-      series.set(key, (series.get(key) ?? 0) + value);
+      const total = (series.get(key) ?? 0) + value;
+      if (Number.isFinite(total)) series.set(key, total);
     },
 
-    observe: (metric, labels, seconds) => {
+    observe: (metric, labels, value) => {
+      if (!Number.isFinite(value)) return;
       const series = seriesOf(histograms, metric);
       const key = keyOf(metric, labels);
       let entry = series.get(key);
       if (!entry) {
-        entry = { counts: new Array(BUCKETS.length).fill(0), sum: 0, count: 0 };
+        entry = { counts: new Array(bucketsOf(metric).length).fill(0), sum: 0, count: 0 };
         series.set(key, entry);
       }
-      entry.sum += seconds;
+      if (!Number.isFinite(entry.sum + value)) return;
+      entry.sum += value;
       entry.count += 1;
-      for (let index = 0; index < BUCKETS.length; index++) {
-        if (seconds <= BUCKETS[index]!) entry.counts[index]! += 1;
+      const edges = bucketsOf(metric);
+      for (let index = 0; index < edges.length; index++) {
+        if (value <= edges[index]!) entry.counts[index]! += 1;
       }
     },
 
     set: (metric, labels, value) => {
+      if (!Number.isFinite(value)) return;
       seriesOf(gauges, metric).set(keyOf(metric, labels), value);
     },
 
     add: (metric, labels, delta) => {
+      if (!Number.isFinite(delta)) return;
       const series = seriesOf(gauges, metric);
       const key = keyOf(metric, labels);
-      series.set(key, (series.get(key) ?? 0) + delta);
+      const total = (series.get(key) ?? 0) + delta;
+      if (Number.isFinite(total)) series.set(key, total);
     },
 
     reserveOperation: (operation) => {
@@ -367,9 +517,9 @@ export const incMetric = (metric: MetricName, labels: Labels, value = 1): void =
   registry().inc(metric, labels, value);
 };
 
-export const observeMetric = (metric: MetricName, labels: Labels, seconds: number): void => {
+export const observeMetric = (metric: MetricName, labels: Labels, value: number): void => {
   if (!enabled) return;
-  registry().observe(metric, labels, seconds);
+  registry().observe(metric, labels, value);
 };
 
 export const reserveOperationLabel = (operation: string): void => {
@@ -428,6 +578,16 @@ export const startAlertSeries = (): void => {
   incMetric("graphoria_rate_limit_fail_open_total", {}, 0);
   for (const reason of TOKEN_REFUSALS)
     incMetric("graphoria_auth_token_rejections_total", { reason }, 0);
+};
+
+export const startTelemetrySeries = ({ tracing }: { tracing: boolean }): void => {
+  for (const [metric, definition] of Object.entries(METRICS))
+    if ((definition.labelNames as readonly string[]).includes("operation"))
+      incMetric("graphoria_metrics_label_overflow_total", { metric }, 0);
+  if (!tracing) return;
+  incMetric("graphoria_tracing_spans_dropped_total", { reason: "queue_full" }, 0);
+  incMetric("graphoria_tracing_spans_dropped_total", { reason: "export_failed" }, 0);
+  incMetric("graphoria_tracing_export_failures_total", {}, 0);
 };
 
 /** Runs the scrape collectors, then snapshots the process registry. */

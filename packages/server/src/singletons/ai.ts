@@ -3,7 +3,7 @@ import type { AuditActor } from "../logging/audit";
 import type { Env } from "../types/env";
 import type { AIConfig } from "../types/zod/ai";
 
-import { checkQueryCost } from "../analyzeQuery/costLimit";
+import { scoreQueryCost } from "../analyzeQuery/costLimit";
 import { depthLimitRule } from "../analyzeQuery/depthLimit";
 import { introspectionLimitRule } from "../analyzeQuery/introspectionLimit";
 import { scopedCredentialRole } from "../authentication/capabilities";
@@ -11,7 +11,8 @@ import { categorizeSqlType, isNumericType } from "../databases/sqlTypeUtils";
 import { columnFieldName } from "../databases/transformers/graphqlName";
 import { logger } from "../logging";
 import { audit } from "../logging/audit";
-import { isMetricsEnabled } from "../observability/metrics";
+import { recordDocument } from "../observability/documentMetrics";
+import { incMetric, isMetricsEnabled, observeMetric } from "../observability/metrics";
 import { countingErrors } from "../observability/operationErrors";
 import { S429 } from "../utils/responses";
 import { env } from "./env";
@@ -38,7 +39,11 @@ export const importAiPackage = async (): Promise<AiPackage | undefined> => {
 /** The runtime the package's tools need, assembled from the server's own pieces. */
 export const makeAiToolDeps = (env: Env): AiToolDeps => ({
   logger,
-  checkQueryCost,
+  incMetric,
+  observeMetric,
+  isMetricsEnabled,
+  scoreQueryCost,
+  recordDocument,
   depthLimitRule,
   introspectionLimitRule,
   categorizeSqlType,

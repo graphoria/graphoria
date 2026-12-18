@@ -1110,3 +1110,164 @@ describe("a failed statement in /metrics", () => {
     },
   );
 });
+
+describe("statement timing in /metrics", () => {
+  const restorers: Array<() => void> = [];
+  let registry: ReturnType<typeof createRegistry>;
+  const inFlight = (name: string, n: number) =>
+    `graphoria_db_statements_in_flight{database="${name}"} ${n}`;
+  const counted = (name: string, kind: string, outcome: string) =>
+    `graphoria_db_statement_duration_seconds_count{database="${name}",kind="${kind}",outcome="${outcome}"} 1`;
+
+  beforeEach(() => {
+    restorers.length = 0;
+    registry = createRegistry();
+    setMetricsRegistry(registry);
+    configureMetrics({ enabled: true });
+  });
+
+  afterEach(() => {
+    setMetricsRegistry(null);
+    configureMetrics({ enabled: false });
+    while (restorers.length) restorers.pop()?.();
+  });
+
+  it("holds a statement in flight until the driver answers", async () => {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    restorers.push(
+      stub("pg", "execute", (async () => {
+        await gate;
+        return [];
+      }) as never),
+    );
+
+    const running = executeQuery("select 1", dbPostgreSQL, variableDefs, {});
+    expect(registry.render()).toContain(inFlight(dbPostgreSQL.name, 1));
+
+    release();
+    await running;
+
+    expect(registry.render()).toContain(inFlight(dbPostgreSQL.name, 0));
+    expect(registry.render()).toContain(counted(dbPostgreSQL.name, "query", "success"));
+  });
+
+  it("times a statement that fails as an error, and leaves nothing in flight", async () => {
+    restorers.push(
+      stub("pg", "execute", (async () => {
+        throw new Error("boom");
+      }) as never),
+    );
+
+    await expect(executeQuery("select 1", dbPostgreSQL, variableDefs, {})).rejects.toThrow("boom");
+
+    expect(registry.render()).toContain(inFlight(dbPostgreSQL.name, 0));
+    expect(registry.render()).toContain(counted(dbPostgreSQL.name, "query", "error"));
+  });
+
+  describe("with a slow-query sink that throws", () => {
+    beforeEach(() => {
+      setSlowQueryLog({
+        emit: () => {
+          throw new Error("sink down");
+        },
+      });
+      setSlowQueryMs(1);
+    });
+
+    afterEach(() => {
+      setSlowQueryLog(null);
+      setSlowQueryMs(0);
+    });
+
+    it("leaves nothing in flight after a failed statement", async () => {
+      restorers.push(
+        stub("pg", "execute", (async () => {
+          await Bun.sleep(5);
+          throw new Error("boom");
+        }) as never),
+      );
+
+      await expect(executeQuery("select 1", dbPostgreSQL, variableDefs, {})).rejects.toThrow(
+        "sink down",
+      );
+
+      expect(registry.render()).toContain(inFlight(dbPostgreSQL.name, 0));
+      expect(registry.render()).toContain(counted(dbPostgreSQL.name, "query", "error"));
+    });
+
+    it("times a successful statement as a success and leaves nothing in flight", async () => {
+      restorers.push(
+        stub("pg", "execute", (async () => {
+          await Bun.sleep(5);
+          return [];
+        }) as never),
+      );
+
+      await expect(executeQuery("select 1", dbPostgreSQL, variableDefs, {})).rejects.toThrow(
+        "sink down",
+      );
+
+      expect(registry.render()).toContain(inFlight(dbPostgreSQL.name, 0));
+      expect(registry.render()).toContain(counted(dbPostgreSQL.name, "query", "success"));
+    });
+  });
+
+  it("times executeQueryJSON under kind query", async () => {
+    restorers.push(stub("pg", "executeJson", (async () => []) as never));
+
+    await executeQueryJSON("select 1", dbPostgreSQL, variableDefs, {});
+
+    expect(registry.render()).toContain(inFlight(dbPostgreSQL.name, 0));
+    expect(registry.render()).toContain(counted(dbPostgreSQL.name, "query", "success"));
+  });
+
+  it("times a stored procedure call under kind procedure, as an error when it fails", async () => {
+    const sp = { db: dbPostgreSQL, name: "sp_x", schema: "dbo" } as unknown as ProcedureResolver;
+    restorers.push(stub("pg", "callStoredProcedure", (async () => {}) as never));
+    await callStoredProcedure(sp, {}, unit);
+    expect(registry.render()).toContain(counted(dbPostgreSQL.name, "procedure", "success"));
+
+    restorers.push(
+      stub("pg", "callStoredProcedure", (async () => {
+        throw new Error("boom");
+      }) as never),
+    );
+    await callStoredProcedure(sp, {}, unit).catch(() => {});
+
+    expect(registry.render()).toContain(inFlight(dbPostgreSQL.name, 0));
+    expect(registry.render()).toContain(counted(dbPostgreSQL.name, "procedure", "error"));
+  });
+
+  it("times each COMMIT and ROLLBACK of a unit under its own kind", async () => {
+    const A: UnitDatabase = { database: "a", dbType: "pg", procedure: "app.first" };
+    const B: UnitDatabase = { database: "b", dbType: "mysql", procedure: "app.second" };
+    const steps = (step: UnitStep, end: StepEnd) => async (observe?: StepObserver) => {
+      for (const on of [A, B]) observe?.(step, on)(end);
+    };
+    const source: QuerySource = {
+      operation: { type: "mutation", name: "PlaceOrder", fields: ["first", "second"] },
+      role: "user",
+    };
+    const unitOf: ProcedureUnit = {
+      call: async () => {},
+      commit: async (observe) => {
+        await steps("COMMIT", { ok: true })(observe);
+        return { status: "committed", outcomes: [] };
+      },
+      rollback: steps("ROLLBACK", { ok: false }),
+    };
+
+    await commitStoredProcedures(unitOf, source);
+    await rollbackStoredProcedures(unitOf, source);
+
+    const body = registry.render();
+    for (const name of ["a", "b"]) {
+      expect(body).toContain(counted(name, "commit", "success"));
+      expect(body).toContain(counted(name, "rollback", "error"));
+      expect(body).toContain(inFlight(name, 0));
+    }
+  });
+});

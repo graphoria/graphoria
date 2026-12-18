@@ -69,7 +69,7 @@ export const createAgent: AiPackage["createAgent"] = (deps, settings) => {
   return async (prompt: string, { role, session, req }: AgentCaller) => {
     const queries: string[] = [];
     const answer = await ask(
-      deps.logger,
+      deps,
       prompt,
       buildAgentTools(deps, role, { session, req }, (query) => queries.push(query)),
       settings.systemPrompt,

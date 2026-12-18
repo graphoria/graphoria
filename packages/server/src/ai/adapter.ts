@@ -6,12 +6,14 @@ import type { GetSchemaReturn, SchemaEntities } from "../configuration/getSchema
 import type { ConsumeResult } from "../utils/rateLimit";
 import type { SessionContext } from "../utils/sessionVariables";
 
-import { checkQueryCost } from "../analyzeQuery/costLimit";
+import { scoreQueryCost } from "../analyzeQuery/costLimit";
 import { depthLimitRule } from "../analyzeQuery/depthLimit";
 import { introspectionLimitRule } from "../analyzeQuery/introspectionLimit";
 import { categorizeSqlType, isNumericType } from "../databases/sqlTypeUtils";
 import { columnFieldName } from "../databases/transformers/graphqlName";
 import { logger } from "../logging";
+import { recordDocument } from "../observability/documentMetrics";
+import { incMetric, isMetricsEnabled, observeMetric } from "../observability/metrics";
 
 export type { GetSchemaReturn } from "../configuration/getSchemas";
 
@@ -52,7 +54,11 @@ export type Agent = (prompt: string, caller: AgentCaller) => Promise<AgentAnswer
 
 export type AiToolDeps = {
   logger: typeof logger;
-  checkQueryCost: typeof checkQueryCost;
+  incMetric: typeof incMetric;
+  observeMetric: typeof observeMetric;
+  isMetricsEnabled: typeof isMetricsEnabled;
+  scoreQueryCost: typeof scoreQueryCost;
+  recordDocument: typeof recordDocument;
   depthLimitRule: typeof depthLimitRule;
   introspectionLimitRule: typeof introspectionLimitRule;
   categorizeSqlType: typeof categorizeSqlType;
@@ -90,6 +96,7 @@ export type ChatResult = {
   toolCalls: ToolCall[];
   /** The provider's stop reason, when it reports one: `length` explains an empty reply. */
   finishReason?: string;
+  usage?: { inputTokens: number; outputTokens: number };
 };
 
 export type Provider = {

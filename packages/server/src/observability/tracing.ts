@@ -4,6 +4,7 @@ import type { Logger } from "pino";
 
 import { version } from "../../package.json";
 import { logger } from "../logging";
+import { incMetric } from "./metrics";
 
 export type SpanKind = "internal" | "server" | "client" | "producer" | "consumer";
 
@@ -252,6 +253,8 @@ export const createTracer = ({
         body: JSON.stringify(renderPayload(batch, serviceName, serviceVersion, resourceAttributes)),
       });
     } catch (error) {
+      incMetric("graphoria_tracing_export_failures_total", {});
+      incMetric("graphoria_tracing_spans_dropped_total", { reason: "export_failed" }, batch.length);
       // Dropped, never retried: an unbounded retry buffer is the failure mode
       // that turns an observability feature into the outage.
       log.warn({ err: error, spans: batch.length }, "span export failed");
@@ -278,7 +281,9 @@ export const createTracer = ({
   const enqueue = (span: FinishedSpan) => {
     queue.push(span);
     if (queue.length > maxQueue) {
-      dropped += queue.length - maxQueue;
+      const over = queue.length - maxQueue;
+      dropped += over;
+      incMetric("graphoria_tracing_spans_dropped_total", { reason: "queue_full" }, over);
       queue = queue.slice(queue.length - maxQueue);
     }
     if (queue.length >= maxBatch) void flush();

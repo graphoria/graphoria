@@ -33,7 +33,7 @@ import type { QuerySource } from "../../logging/slowQuery";
 import type { CallerContext } from "../rest/handleRESTRequestFactory";
 
 import { analyzeQuery } from "../../analyzeQuery";
-import { checkQueryCost } from "../../analyzeQuery/costLimit";
+import { scoreQueryCost } from "../../analyzeQuery/costLimit";
 import { depthLimitRule, isDepthLimitError } from "../../analyzeQuery/depthLimit";
 import { CONTROL_FLOW_DIRECTIVES } from "../../analyzeQuery/directiveUtils";
 import { introspectionLimitRule } from "../../analyzeQuery/introspectionLimit";
@@ -67,6 +67,7 @@ import { filterResultBySelection } from "../../utils/selection";
 import { handleAuthMeQuery, handleAuthMutation } from "./gqlAuthOperations";
 import { findProcedureBlock } from "./procedureBlock";
 import { logger } from "../../logging";
+import { recordDocument } from "../../observability/documentMetrics";
 import {
   incMetric,
   isMetricsEnabled,
@@ -601,8 +602,13 @@ export const handleGraphQLRequestFactory = (
       // for different callers. Only for a query that already typechecks — an
       // estimate drawn from a document that does not resolve against the schema
       // would bury the error that actually explains the rejection.
-      if (enforceCostLimit && env.maxQueryCost > 0 && validationErrors.length === 0) {
-        const costError = checkQueryCost(
+      let cost: number | undefined;
+      if (
+        enforceCostLimit &&
+        validationErrors.length === 0 &&
+        (env.maxQueryCost > 0 || isMetricsEnabled())
+      ) {
+        const scored = scoreQueryCost(
           document,
           entities.schema,
           options?.variables ?? {},
@@ -610,9 +616,11 @@ export const handleGraphQLRequestFactory = (
           env.maxQueryCost,
         );
 
-        if (costError) {
-          validationErrors = [costError];
+        if (scored.error) {
+          validationErrors = [scored.error];
           costRejected = true;
+        } else {
+          cost = scored.cost;
         }
       }
 
@@ -624,6 +632,10 @@ export const handleGraphQLRequestFactory = (
               ? "depth"
               : "validation",
         });
+      }
+
+      if (validationErrors.length === 0) {
+        recordDocument(document, { depth: enforceDepthLimit, cost });
       }
 
       return {

@@ -178,7 +178,7 @@ describe("buildAgentTools — query_data", () => {
 
   const askWith = (tools: Tool[], args: Record<string, unknown>) => {
     setProvider(callingQueryData(args));
-    return ask(deps.logger, "question", tools, "system", (prompt) => prompt);
+    return ask(deps, "question", tools, "system", (prompt) => prompt);
   };
 
   it("selects every column the role reads when it names none", async () => {

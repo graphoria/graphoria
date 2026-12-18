@@ -29,7 +29,7 @@ const { setAuditLog } = await import("../logging/audit");
 const { columnFieldName } = await import("../databases/transformers/graphqlName");
 const { disconnectDatabases } = await import("./databases");
 const { env } = await import("./env");
-const { configureMetrics, createRegistry, setMetricsRegistry } =
+const { configureMetrics, createRegistry, setMetricsRegistry, incMetric, observeMetric } =
   await import("../observability/metrics");
 
 /** `setProvider` lives in the package; the singleton exposes the package itself. */
@@ -292,6 +292,14 @@ describe("AI singleton", () => {
     await instantiateAI({ enabled: true, endpoint: "/ai", mcp: { enabled: false } });
     await expect(getAgent()("hi", { role: buildRole() })).rejects.toThrow("stop");
     expect(sent).toEqual([defaults.promptTemplate.replaceAll("{prompt}", () => "hi")]);
+  });
+});
+
+describe("AI tool deps", () => {
+  it("hands the package the server's metric recorders", () => {
+    const deps = aiModule.makeAiToolDeps(env);
+    expect(deps.incMetric).toBe(incMetric);
+    expect(deps.observeMetric).toBe(observeMetric);
   });
 });
 

@@ -2,9 +2,12 @@ import { afterEach, describe, expect, it } from "bun:test";
 
 import {
   addGauge,
+  bucketsOf,
   configureMetrics,
   createRegistry,
   incMetric,
+  METRICS,
+  type MetricName,
   mergeSnapshots,
   type MetricsSnapshot,
   observeMetric,
@@ -15,6 +18,7 @@ import {
   setGauge,
   setMetricsRegistry,
   snapshotMetrics,
+  startTelemetrySeries,
 } from "./metrics";
 
 describe("createRegistry", () => {
@@ -444,5 +448,179 @@ describe("snapshots", () => {
       configureMetrics({ enabled: false });
       setMetricsRegistry(null);
     }
+  });
+});
+
+describe("histogram buckets", () => {
+  const edges = (text: string, series: string) =>
+    [...text.matchAll(new RegExp(`^${series}_bucket\\{[^}]*le="([^"]+)"\\} (\\d+)$`, "gm"))].map(
+      ([, le, count]) => [le, Number(count)],
+    );
+
+  it("renders the edges a histogram declares", () => {
+    const registry = createRegistry();
+    registry.observe(
+      "graphoria_ai_request_duration_seconds",
+      { model: "m", outcome: "success", provider: "p" },
+      200,
+    );
+
+    expect(edges(registry.render(), "graphoria_ai_request_duration_seconds")).toEqual([
+      ["0.25", 0],
+      ["0.5", 0],
+      ["1", 0],
+      ["2.5", 0],
+      ["5", 0],
+      ["10", 0],
+      ["30", 0],
+      ["60", 0],
+      ["120", 0],
+      ["300", 1],
+      ["+Inf", 1],
+    ]);
+  });
+
+  it("renders the default edges, from 1 ms to 60 s", () => {
+    const registry = createRegistry();
+    registry.observe(
+      "graphoria_http_request_duration_seconds",
+      { method: "GET", route: "rest" },
+      45,
+    );
+
+    expect(edges(registry.render(), "graphoria_http_request_duration_seconds")).toEqual([
+      ["0.001", 0],
+      ["0.0025", 0],
+      ["0.005", 0],
+      ["0.01", 0],
+      ["0.025", 0],
+      ["0.05", 0],
+      ["0.1", 0],
+      ["0.25", 0],
+      ["0.5", 0],
+      ["1", 0],
+      ["2.5", 0],
+      ["5", 0],
+      ["10", 0],
+      ["30", 0],
+      ["60", 1],
+      ["+Inf", 1],
+    ]);
+  });
+
+  it("gives every histogram ascending, distinct edges", () => {
+    for (const name of Object.keys(METRICS) as MetricName[]) {
+      if (METRICS[name].type !== "histogram") continue;
+      const declared = [...bucketsOf(name)];
+      expect(declared.length).toBeGreaterThan(0);
+      expect(declared).toEqual([...new Set(declared)].sort((a, b) => a - b));
+    }
+  });
+
+  it("renders a merged snapshot with the registry's edges", () => {
+    const [a, b] = [createRegistry(), createRegistry()];
+    a.observe("graphoria_http_request_duration_seconds", { method: "GET", route: "rest" }, 0.002);
+    b.observe("graphoria_http_request_duration_seconds", { method: "GET", route: "rest" }, 45);
+
+    const series = "graphoria_http_request_duration_seconds";
+    const merged = edges(renderSnapshot(mergeSnapshots([a.snapshot(), b.snapshot()])), series);
+    expect(merged.map(([le]) => le)).toEqual(edges(a.render(), series).map(([le]) => le));
+    expect(merged).toContainEqual(["0.0025", 1]);
+    expect(merged).toContainEqual(["60", 2]);
+  });
+});
+
+describe("telemetry series", () => {
+  afterEach(() => {
+    setMetricsRegistry(null);
+    configureMetrics({ enabled: false });
+  });
+
+  it("counts each value recorded as other once the budget is spent", () => {
+    const registry = createRegistry({ maxOperationLabels: 1 });
+    for (const operation of ["A", "B", "C"]) {
+      registry.inc("graphoria_graphql_operations_total", {
+        operation,
+        outcome: "success",
+        role: "reader",
+        type: "query",
+      });
+    }
+
+    expect(registry.render()).toContain(
+      'graphoria_metrics_label_overflow_total{metric="graphoria_graphql_operations_total"} 2',
+    );
+  });
+
+  it("starts the telemetry series at zero", () => {
+    const registry = createRegistry();
+    configureMetrics({ enabled: true });
+    setMetricsRegistry(registry);
+    startTelemetrySeries({ tracing: true });
+    const text = registry.render();
+
+    expect(text).toContain('graphoria_tracing_spans_dropped_total{reason="queue_full"} 0');
+    expect(text).toContain('graphoria_tracing_spans_dropped_total{reason="export_failed"} 0');
+    expect(text).toContain("graphoria_tracing_export_failures_total 0");
+    for (const [name, definition] of Object.entries(METRICS))
+      if ((definition.labelNames as readonly string[]).includes("operation"))
+        expect(text).toContain(`graphoria_metrics_label_overflow_total{metric="${name}"} 0`);
+  });
+
+  it("leaves the tracing series out while tracing is off", () => {
+    const registry = createRegistry();
+    configureMetrics({ enabled: true });
+    setMetricsRegistry(registry);
+    startTelemetrySeries({ tracing: false });
+    const text = registry.render();
+
+    expect(text).not.toContain("graphoria_tracing_");
+    expect(text).toContain("graphoria_metrics_label_overflow_total");
+  });
+});
+
+describe("values that are not finite", () => {
+  const throughTheCli = (registry: ReturnType<typeof createRegistry>) =>
+    renderSnapshot(JSON.parse(JSON.stringify(registry.snapshot())));
+
+  it("drops a value that is not a finite number", () => {
+    const registry = createRegistry();
+
+    registry.inc("graphoria_graphql_rejections_total", { reason: "cost" }, 2);
+    registry.inc("graphoria_graphql_rejections_total", { reason: "cost" }, Number.NaN);
+    // What a backend that sends its token counts as strings hands over.
+    registry.inc(
+      "graphoria_graphql_rejections_total",
+      { reason: "cost" },
+      "3" as unknown as number,
+    );
+    registry.observe("graphoria_graphql_document_cost", {}, 12);
+    registry.observe("graphoria_graphql_document_cost", {}, Number.POSITIVE_INFINITY);
+    registry.set("graphoria_websockets_open", {}, 3);
+    registry.set("graphoria_websockets_open", {}, Number.NaN);
+    registry.add("graphoria_websockets_open", {}, Number.NEGATIVE_INFINITY);
+    const text = throughTheCli(registry);
+
+    expect(text).toContain('graphoria_graphql_rejections_total{reason="cost"} 2\n');
+    expect(text).toContain("graphoria_graphql_document_cost_sum 12\n");
+    expect(text).toContain("graphoria_graphql_document_cost_count 1\n");
+    expect(text).toContain("graphoria_websockets_open 3\n");
+    expect(text).not.toMatch(/ (null|NaN|[+-]?Inf)\n/);
+  });
+
+  it("drops a value that would overflow its series", () => {
+    const registry = createRegistry();
+
+    for (let sent = 0; sent < 2; sent++) {
+      registry.inc("graphoria_graphql_rejections_total", { reason: "cost" }, 1e308);
+      registry.observe("graphoria_graphql_document_cost", {}, 1e308);
+      registry.add("graphoria_websockets_open", {}, 1e308);
+    }
+    const text = throughTheCli(registry);
+
+    expect(text).toContain('graphoria_graphql_rejections_total{reason="cost"} 1e+308\n');
+    expect(text).toContain("graphoria_graphql_document_cost_count 1\n");
+    expect(text).toContain("graphoria_websockets_open 1e+308\n");
+    expect(text).not.toMatch(/ (null|NaN|[+-]?Inf)\n/);
   });
 });

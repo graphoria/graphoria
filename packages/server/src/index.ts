@@ -15,7 +15,10 @@ import { createConfiguredTokenRepository } from "./authentication/tokenRepositor
 import { MEMORY_STORE } from "./config/types/cache";
 import { analyzeConfiguration, assertDistinctRoles, loadConfiguration } from "./configuration";
 import { buildExecute } from "./configuration/gql/buildExecute";
-import { websocketHandlerFactory } from "./configuration/gql/handleGraphQLSubscriptionFactory";
+import {
+  openSubscriptionCount,
+  websocketHandlerFactory,
+} from "./configuration/gql/handleGraphQLSubscriptionFactory";
 import {
   warnDroppedGraphQLMutations,
   warnUnservedOperations,
@@ -58,16 +61,23 @@ import { writeSchema } from "./utils/writeSchema";
 import { logger, configureLogging } from "./logging";
 import { actorFromSession, audit } from "./logging/audit";
 import { IDLE_TIMEOUT_S, pauseIdleTimeout } from "./idleTimeout";
-import { createHealthRoutes } from "./observability/health";
+import { runningPollerCount } from "./subscriptions/utils/polling";
+import { databaseAdapters } from "./databases/core/function-mapping";
+import { recordPoolSizes } from "./observability/dbMetrics";
+import { startDependencyChecks } from "./observability/dependencyMetrics";
+import { createHealthRoutes, type HealthCheck } from "./observability/health";
 import {
   configureMetrics,
   incMetric,
+  onScrape,
   renderMetrics,
   setGauge,
   startAlertSeries,
+  startTelemetrySeries,
 } from "./observability/metrics";
 import { configureTracing, flushSpans } from "./observability/tracing";
 import { withHttpMetrics } from "./observability/httpMetrics";
+import { startRuntimeMetrics } from "./observability/runtimeMetrics";
 import { withHttpTracing } from "./observability/httpTracing";
 import { createMetricsRoute } from "./observability/metricsRoute";
 import { cliWorkerChannel, createWorkerMetrics } from "./observability/workerMetrics";
@@ -230,6 +240,7 @@ const bootAnalyzedConfiguration = async (
   });
   setGauge("graphoria_build_info", { version, bun_version: Bun.version }, 1);
   startAlertSeries();
+  startTelemetrySeries({ tracing: env.tracing.enabled });
   configureTracing({
     enabled: env.tracing.enabled,
     endpoint: env.tracing.endpoint,
@@ -599,47 +610,51 @@ const createGraphQLServer = async (env: Env) => {
         logger("graphoria").warn({ store: name }, "cache store is declared but nothing reads it");
       }
     }
+    const readinessChecks = (): HealthCheck[] => [
+      ...analyzedConfiguration.databases.map((database) => ({
+        kind: "database",
+        name: database.name,
+        probe: async () => {
+          const connection = databasesConnections[database.name];
+          if (!connection) return false;
+          await pingConnection(connection, database.type);
+          return true;
+        },
+      })),
+      ...redisStores.map((name) => ({
+        kind: "redis",
+        name,
+        // The token store answers on the connections it holds, rather than on a
+        // cache pool opened only to probe it.
+        probe:
+          name === env.authStore
+            ? () => tokenRepository.ping()
+            : async () =>
+                (await getCacheRedisClient(
+                  projectConfiguration.caches.stores[name]!.url,
+                ).ping()) === "PONG",
+      })),
+      ...(queueManager?.connections() ?? []).map(({ type, name, connected }) => ({
+        kind: type,
+        name,
+        probe: () => connected,
+      })),
+    ];
     Object.assign(
       routes,
       createHealthRoutes({
         basePath: prefixes.health,
         timeoutMs: HEALTH_CHECK_TIMEOUT_MS,
-        checks: () => [
-          ...analyzedConfiguration.databases.map((database) => ({
-            kind: "database",
-            name: database.name,
-            probe: async () => {
-              const connection = databasesConnections[database.name];
-              if (!connection) return false;
-              await pingConnection(connection, database.type);
-              return true;
-            },
-          })),
-          ...redisStores.map((name) => ({
-            kind: "redis",
-            name,
-            // The token store answers on the connections it holds, rather than on a
-            // cache pool opened only to probe it.
-            probe:
-              name === env.authStore
-                ? () => tokenRepository.ping()
-                : async () =>
-                    (await getCacheRedisClient(
-                      projectConfiguration.caches.stores[name]!.url,
-                    ).ping()) === "PONG",
-          })),
-          ...(queueManager?.connections() ?? []).map(({ type, name, connected }) => ({
-            kind: type,
-            name,
-            probe: () => connected,
-          })),
-        ],
+        checks: readinessChecks,
       }),
     );
 
     // Prometheus exposition, opt-in via METRICS_ENABLED. Gated: the series name
     // operations and roles.
     if (env.metrics.enabled) {
+      recordPoolSizes(analyzedConfiguration.databases, (db) =>
+        databaseAdapters[db.type].poolSize(db),
+      );
       const channel = cliWorkerChannel();
       Object.assign(
         routes,
@@ -835,14 +850,36 @@ const createGraphQLServer = async (env: Env) => {
     }
 
     // Create WebSocket handler
-    const { handler: websocketHandler, closeAll: closeWebsockets } = websocketHandlerFactory(
-      analyzedConfiguration.roles,
-      env.admin.header,
-    );
+    const {
+      handler: websocketHandler,
+      closeAll: closeWebsockets,
+      openCount,
+    } = websocketHandlerFactory(analyzedConfiguration.roles, env.admin.header);
+
+    const levelStops: (() => void)[] = [];
+    if (env.metrics.enabled) {
+      levelStops.push(
+        startRuntimeMetrics(),
+        startDependencyChecks({
+          checks: readinessChecks,
+          timeoutMs: HEALTH_CHECK_TIMEOUT_MS,
+          intervalMs: env.metrics.dependencyIntervalMs,
+        }),
+        onScrape(() => setGauge("graphoria_websockets_open", {}, openCount())),
+        onScrape(() => {
+          setGauge("graphoria_subscriptions_active", {}, openSubscriptionCount());
+          setGauge("graphoria_subscription_pollers", {}, runningPollerCount());
+        }),
+      );
+      incMetric("graphoria_subscription_poll_errors_total", {}, 0);
+    }
 
     return {
       websocketHandler,
       closeWebsockets,
+      stopLevels: () => {
+        for (const stop of levelStops.splice(0)) stop();
+      },
       routes,
       prefixes,
       logger,
@@ -889,7 +926,7 @@ export async function createHandlers(options?: Partial<Env>) {
     ...options,
   };
 
-  const { websocketHandler, closeWebsockets, routes, prefixes, execute } =
+  const { websocketHandler, closeWebsockets, stopLevels, routes, prefixes, execute } =
     await createGraphQLServer(optionsWithDefaults);
 
   const shutdown = createShutdown({
@@ -899,7 +936,10 @@ export async function createHandlers(options?: Partial<Env>) {
       { name: "cron", run: stopCronJobs },
     ],
     // Queues close after the drain: a drained mutation can still publish.
-    teardown: teardownSteps(() => getTokenService().close()),
+    teardown: [
+      { name: "levels", run: stopLevels },
+      ...teardownSteps(() => getTokenService().close()),
+    ],
   });
 
   return {

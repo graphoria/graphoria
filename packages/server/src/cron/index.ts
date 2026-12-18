@@ -9,7 +9,7 @@ import { sessionLiteralOf } from "../analyzeQuery/sessionClaims";
 import { databasesConnections, repositoryMap } from "../singletons/databases";
 import { queueManager } from "../singletons/queues";
 import { logger } from "../logging";
-import { incMetric, observeMetric } from "../observability/metrics";
+import { incMetric, observeMetric, setGauge } from "../observability/metrics";
 import { startSpan, withActiveSpan } from "../observability/tracing";
 
 /**
@@ -77,6 +77,13 @@ const createScheduledJob = (config: CronJob, gqlQuery: GqlQueryFn<true>): Schedu
   const log = logger("cron").child({ job: config.name });
   let executionCount = 0;
 
+  setGauge(
+    "graphoria_cron_last_success_timestamp_seconds",
+    { job: config.name },
+    Date.now() / 1000,
+  );
+  if (config.protect) incMetric("graphoria_cron_ticks_skipped_total", { job: config.name }, 0);
+
   const job = new Cron(
     config.pattern,
     {
@@ -87,7 +94,9 @@ const createScheduledJob = (config: CronJob, gqlQuery: GqlQueryFn<true>): Schedu
       interval: config.interval,
       startAt: config.startAt,
       stopAt: config.stopAt,
-      protect: config.protect,
+      protect: config.protect
+        ? () => incMetric("graphoria_cron_ticks_skipped_total", { job: config.name })
+        : config.protect,
       catch: config.catchErrors
         ? (error) => {
             log.error({ err: error }, "cron job caught error");
@@ -151,6 +160,13 @@ const createScheduledJob = (config: CronJob, gqlQuery: GqlQueryFn<true>): Schedu
           span?.recordError(error);
           throw error;
         } finally {
+          if (outcome === "success") {
+            setGauge(
+              "graphoria_cron_last_success_timestamp_seconds",
+              { job: config.name },
+              Date.now() / 1000,
+            );
+          }
           incMetric("graphoria_cron_runs_total", { job: config.name, outcome });
           observeMetric(
             "graphoria_cron_run_duration_seconds",

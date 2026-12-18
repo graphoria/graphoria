@@ -29,6 +29,7 @@ let exposedAtBoot: string;
 type Sent = [method: string, path: string, body?: string];
 let send: (...sent: Sent) => Promise<Response>;
 let upstream: ReturnType<typeof spyOn>;
+let shutdown: (server: { stop: () => Promise<void>; pendingRequests: number }) => Promise<boolean>;
 
 const counters = () =>
   new Map(
@@ -171,6 +172,7 @@ beforeAll(async () => {
   atBoot = [...counters().keys()];
   exposedAtBoot = registry.render();
 
+  shutdown = handlers.shutdown as typeof shutdown;
   const { routes } = handlers.serverHandlers;
   type Route = (req: Request) => Promise<Response>;
   const route = (method: string, path: string): Route => {
@@ -198,6 +200,7 @@ afterAll(async () => {
   const { setCronJobs } = await import("../singletons/cron");
   const { setQueueManager } = await import("../singletons/queues");
 
+  await shutdown({ stop: async () => {}, pendingRequests: 0 });
   upstream.mockRestore();
   setMetricsRegistry(null);
   configureMetrics({ enabled: false });
