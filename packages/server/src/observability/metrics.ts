@@ -91,6 +91,11 @@ export const METRICS = {
     help: "Messages taken from a broker, by consumer and outcome.",
     labelNames: ["broker", "consumer", "outcome", "queue"],
   },
+  graphoria_queue_message_processing_duration_seconds: {
+    type: "histogram",
+    help: "Time spent processing a message taken from a broker, in seconds.",
+    labelNames: ["broker", "consumer", "queue"],
+  },
   graphoria_rate_limit_rejections_total: {
     type: "counter",
     help: "Requests refused by the rate limiter, by the role the ceiling was read from.",

@@ -162,6 +162,12 @@ const PANELS: Panel[] = [
     unit: "mps",
   },
   {
+    title: "Message processing p95",
+    expr: "histogram_quantile(0.95, sum by (le, queue, consumer) (rate(graphoria_queue_message_processing_duration_seconds_bucket[$__rate_interval])))",
+    legend: "{{queue}} {{consumer}}",
+    unit: "s",
+  },
+  {
     title: "Event-loop lag p99",
     expr: "max(graphoria_event_loop_lag_p99_seconds)",
     legend: "p99",

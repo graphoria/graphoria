@@ -4,6 +4,8 @@ import { nanoid } from "nanoid";
 import type { Channel, ChannelModel, ConfirmChannel, ConsumeMessage } from "amqplib";
 import type { QueueRuntimeContext, RabbitMQConfig } from "@graphoria/server";
 
+import { processMessage } from "./process";
+
 // ============================================================================
 // Reconnection Configuration
 // ============================================================================
@@ -63,20 +65,37 @@ export const startConsumer = async (
 
     let outcome: "success" | "error" = "success";
     try {
-      sendMessage(context, connectionName, name, msg);
+      await processMessage(
+        context,
+        {
+          broker: "rabbitmq",
+          queue: connectionName,
+          consumer: name,
+          destination: queueName,
+          headers: msg.properties.headers,
+        },
+        async () => {
+          try {
+            sendMessage(context, connectionName, name, msg);
 
-      if (handler) {
-        let parsedMessage = msg.content.toString();
-        try {
-          parsedMessage = JSON.parse(parsedMessage);
-        } catch {
-          // message is not JSON, proceed with raw string
-        }
+            if (handler) {
+              let parsedMessage = msg.content.toString();
+              try {
+                parsedMessage = JSON.parse(parsedMessage);
+              } catch {
+                // message is not JSON, proceed with raw string
+              }
 
-        await handler(parsedMessage, { cache: context.cache });
-      }
-    } catch (error) {
-      log.error({ err: error }, "message processing failed");
+              await handler(parsedMessage, { cache: context.cache });
+            }
+          } catch (error) {
+            // Logged here, inside the span, so the line carries the trace it belongs to.
+            log.error({ err: error }, "message processing failed");
+            throw error;
+          }
+        },
+      );
+    } catch {
       outcome = "error";
     }
 
@@ -193,7 +212,15 @@ export const createRabbitMQConnectionManager = (
                 exchange.name,
                 p.routingKey,
                 Buffer.from(typeof message === "string" ? message : JSON.stringify(message)),
-                p.options,
+                span
+                  ? {
+                      ...p.options,
+                      headers: {
+                        ...p.options?.headers,
+                        traceparent: context.formatTraceparent(span.context),
+                      },
+                    }
+                  : p.options,
                 (err) => (err ? reject(err) : resolve()),
               );
             }).finally(() => clearTimeout(timer));

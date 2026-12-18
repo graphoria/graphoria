@@ -4,6 +4,7 @@ import type { QueueConfig } from "../../config";
 import type { StartedServer } from "./harness";
 import type { TcpProxy } from "./tcpProxy";
 
+import { flushSpans } from "../../observability/tracing";
 import { RABBITMQ } from "./config";
 import { integrationEnabled, startServer } from "./harness";
 import { seedEngine } from "./seed";
@@ -99,6 +100,25 @@ const queueConfig = (
   subscribers: { orders: { topic: "orders", pattern: "order.*" } },
   topics: { orders: {} },
   ...overrides,
+});
+
+type ExportedSpan = { traceId: string; spanId: string; parentSpanId?: string; name: string };
+
+const exportedSpans = (bodies: string[]): ExportedSpan[] =>
+  bodies.flatMap((body) =>
+    (
+      JSON.parse(body) as { resourceSpans: { scopeSpans: { spans: ExportedSpan[] }[] }[] }
+    ).resourceSpans.flatMap((resource) => resource.scopeSpans.flatMap((scope) => scope.spans)),
+  );
+
+const tracingTo = (sink: ReturnType<typeof Bun.serve>) => ({
+  enabled: true,
+  endpoint: `http://localhost:${sink.port}`,
+  headers: "",
+  serviceName: "graphoria",
+  sampleRatio: 1,
+  keepErrors: true,
+  keepSlowMs: 0,
 });
 
 describe.skipIf(!integrationEnabled)("rabbitmq queues", () => {
@@ -524,6 +544,53 @@ describe.skipIf(!integrationEnabled)("rabbitmq queues", () => {
         expect(data.events_orders.message).toBe("from elsewhere");
       } finally {
         client.close();
+      }
+    },
+    DEADLINE_MS * 2,
+  );
+
+  it(
+    "carries the trace from a publish to its consumer",
+    async () => {
+      const bodies: string[] = [];
+      const sink = Bun.serve({
+        port: 0,
+        fetch: async (request) => {
+          bodies.push(await request.text());
+          return new Response("{}", { status: 200 });
+        },
+      });
+      try {
+        started = await startServer({
+          engine: ENGINE,
+          skipSeed: true,
+          config: { queues: [queueConfig(await createVhost())] },
+          env: { tracing: tracingTo(sink) },
+        });
+        const server = started;
+        expect(await ready(server)).toBe(true);
+
+        const pair = async () => {
+          await flushSpans();
+          const spans = exportedSpans(bodies);
+          const processed = spans.find((span) => span.name === "queue.process");
+          const published = spans.find(
+            (span) => span.name === "queue.publish" && span.spanId === processed?.parentSpanId,
+          );
+          return processed && published ? { processed, published } : undefined;
+        };
+
+        let found: Awaited<ReturnType<typeof pair>>;
+        for (let n = 0; !found && n < 20; n++) {
+          expect(await publish(server, `m-${n}`)).toBe(true);
+          await Bun.sleep(250);
+          found = await pair();
+        }
+
+        expect(found).toBeDefined();
+        expect(found!.processed.traceId).toBe(found!.published.traceId);
+      } finally {
+        await sink.stop(true);
       }
     },
     DEADLINE_MS * 2,

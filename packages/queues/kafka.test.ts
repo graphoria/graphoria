@@ -213,6 +213,42 @@ describe("Kafka subscriber handler", () => {
   });
 });
 
+describe("Kafka failure line", () => {
+  const failedMessage = async (tracing: boolean) => {
+    const { context, logs } = createFakeContext({ tracing });
+    let deliver: ((payload: EachMessagePayload) => Promise<void>) | undefined;
+    const consumer = {
+      subscribe: async () => undefined,
+      run: async ({ eachMessage }: { eachMessage: (p: EachMessagePayload) => Promise<void> }) => {
+        deliver = eachMessage;
+      },
+    } as unknown as Consumer;
+    await startConsumer(context, "test-q", "sub1", "t", consumer, () => {
+      throw new Error("poison");
+    });
+    await deliver!({
+      topic: "t",
+      partition: 0,
+      message: { value: Buffer.from("{}"), offset: "1" },
+    } as unknown as EachMessagePayload);
+    return logs.filter((log) => log.msg === "message processing failed");
+  };
+
+  it("writes a failed message's error line inside its span, once", async () => {
+    const lines = await failedMessage(true);
+
+    expect(lines).toHaveLength(1);
+    expect(lines[0]!.span).toBe("queue.process");
+  });
+
+  it("writes the same one line with tracing off", async () => {
+    const lines = await failedMessage(false);
+
+    expect(lines).toHaveLength(1);
+    expect(lines[0]!.span).toBeUndefined();
+  });
+});
+
 describe("Kafka tracing", () => {
   const connectedManager = async (context: QueueRuntimeContext, send: () => Promise<unknown>) => {
     const manager = createKafkaConnectionManager(minimalConfig(), context, {
@@ -940,5 +976,132 @@ describe("Kafka failed setup", () => {
     await Bun.sleep(0);
 
     expect(consumerDisconnects).toBe(1);
+  });
+});
+
+describe("Kafka trace context", () => {
+  const publishWith = async (context: QueueRuntimeContext, headers?: Record<string, string>) => {
+    const sent: ProducerRecord[] = [];
+    const config = minimalConfig();
+    config.exchanges[0]!.publishers[0]!.options = headers ? { headers } : {};
+    const manager = createKafkaConnectionManager(config, context, {
+      createKafka: () =>
+        ({
+          producer: () => ({
+            on: () => undefined,
+            connect: async () => undefined,
+            disconnect: async () => undefined,
+            send: async (record: ProducerRecord) => {
+              sent.push(record);
+            },
+          }),
+          consumer: () => ({}),
+        }) as unknown as Kafka,
+    });
+    await manager.connect();
+    await manager.getPublishers()["test-q_p1"]!.send({ hello: "world" });
+    return sent[0]!.messages[0]!;
+  };
+
+  it("writes the publish span's traceparent into the headers, over the publisher's own", async () => {
+    const { context, spans } = createFakeContext();
+
+    const message = await publishWith(context, { traceparent: "stale", tenant: "t1" });
+
+    const [span] = await spans();
+    expect(message.headers).toEqual({
+      tenant: "t1",
+      traceparent: context.formatTraceparent(span!.context),
+    });
+  });
+
+  it("adds no header while tracing is off", async () => {
+    const { context } = createFakeContext();
+
+    const message = await publishWith({ ...context, startSpan: () => undefined }, { tenant: "t1" });
+
+    expect(message.headers).toEqual({ tenant: "t1" });
+  });
+
+  const consume = async (
+    context: QueueRuntimeContext,
+    headers: Record<string, unknown> | undefined,
+    handler?: SubscriberHandler,
+  ) => {
+    let deliver: ((payload: EachMessagePayload) => Promise<void>) | undefined;
+    const consumer = {
+      subscribe: async () => undefined,
+      run: async ({ eachMessage }: { eachMessage: (p: EachMessagePayload) => Promise<void> }) => {
+        deliver = eachMessage;
+      },
+    } as unknown as Consumer;
+    await startConsumer(context, "orders", "audit", "t", consumer, handler);
+    await deliver!({
+      topic: "t",
+      partition: 0,
+      message: { value: Buffer.from('{"email":"ana@acme.test"}'), offset: "1", headers },
+    } as unknown as EachMessagePayload);
+  };
+
+  const traceparent = `00-${"a".repeat(32)}-${"b".repeat(16)}-01`;
+  const remote = { traceId: "a".repeat(32), spanId: "b".repeat(16), sampled: true };
+
+  it("processes a message in a consumer span that continues its traceparent", async () => {
+    const { context, spans } = createFakeContext();
+
+    await consume(context, { traceparent });
+
+    const recorded = await spans();
+    expect(recorded).toHaveLength(1);
+    const [span] = recorded;
+    expect(span!.name).toBe("queue.process");
+    expect(span!.kind).toBe(5);
+    expect(span!.parent).toEqual(remote);
+    expect(span!.attributes).toEqual({
+      "messaging.system": "kafka",
+      "messaging.destination.name": "t",
+      "messaging.operation.type": "process",
+      "graphoria.queue.consumer": "orders_audit",
+    });
+    expect(JSON.stringify(recorded)).not.toContain("ana@acme.test");
+  });
+
+  it.each([
+    ["no traceparent", undefined, null],
+    ["a malformed one", { traceparent: "nope" }, null],
+    ["one sent as a Buffer", { traceparent: Buffer.from(traceparent) }, remote],
+  ])("processes a message with %s", async (_name, headers, parent) => {
+    const { context, spans, registry } = createFakeContext();
+
+    await consume(context, headers);
+
+    expect((await spans())[0]!.parent).toEqual(parent);
+    expect(registry.render()).toContain('outcome="success"');
+  });
+
+  it("marks the consumer span of a message whose handler throws", async () => {
+    const { context, spans } = createFakeContext();
+
+    await consume(context, { traceparent }, () => {
+      throw new Error("boom");
+    });
+
+    expect((await spans())[0]!.status.code).toBe(2);
+  });
+
+  it("times each message once, success or failure", async () => {
+    const { context, observations } = createFakeContext();
+
+    await consume(context, undefined);
+    await consume(context, undefined, () => {
+      throw new Error("boom");
+    });
+
+    expect(observations.map(({ metric, labels }) => [metric, labels])).toEqual(
+      Array(2).fill([
+        "graphoria_queue_message_processing_duration_seconds",
+        { broker: "kafka", consumer: "audit", queue: "orders" },
+      ]),
+    );
   });
 });

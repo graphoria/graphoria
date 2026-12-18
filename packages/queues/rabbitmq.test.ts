@@ -757,7 +757,7 @@ describe("RabbitMQ metrics", () => {
     channel.nack = () => undefined;
 
     await startConsumer(context, "test-q", "sub1", "q1", channel as Channel, handler);
-    await deliver!({ content: Buffer.from("{}"), fields: { deliveryTag: 1 } });
+    await deliver!({ content: Buffer.from("{}"), fields: { deliveryTag: 1 }, properties: {} });
   };
 
   it("counts a consumed message against its queue and consumer", async () => {
@@ -778,6 +778,39 @@ describe("RabbitMQ metrics", () => {
     expect(registry.render()).toContain(
       'graphoria_queue_messages_consumed_total{broker="rabbitmq",consumer="sub1",outcome="error",queue="test-q"} 1',
     );
+  });
+});
+
+describe("RabbitMQ failure line", () => {
+  const failedMessage = async (tracing: boolean) => {
+    const { context, logs } = createFakeContext({ tracing });
+    const { channel } = makeFake();
+    let deliver: ((msg: unknown) => Promise<void>) | undefined;
+    channel.consume = (async (_queue: string, cb: (msg: unknown) => Promise<void>) => {
+      deliver = cb;
+      return {} as ReturnType<Channel["consume"]>;
+    }) as unknown as Channel["consume"];
+    channel.ack = () => undefined;
+    channel.nack = () => undefined;
+    await startConsumer(context, "test-q", "sub1", "q1", channel as Channel, () => {
+      throw new Error("boom");
+    });
+    await deliver!({ content: Buffer.from("{}"), fields: { deliveryTag: 1 }, properties: {} });
+    return logs.filter((log) => log.msg === "message processing failed");
+  };
+
+  it("writes a failed message's error line inside its span, once", async () => {
+    const lines = await failedMessage(true);
+
+    expect(lines).toHaveLength(1);
+    expect(lines[0]!.span).toBe("queue.process");
+  });
+
+  it("writes the same one line with tracing off", async () => {
+    const lines = await failedMessage(false);
+
+    expect(lines).toHaveLength(1);
+    expect(lines[0]!.span).toBeUndefined();
   });
 });
 
@@ -803,7 +836,8 @@ describe("RabbitMQ settling", () => {
     return {
       channel,
       settled,
-      deliver: () => deliver!({ content: Buffer.from("{}"), fields: { deliveryTag: 1 } }),
+      deliver: () =>
+        deliver!({ content: Buffer.from("{}"), fields: { deliveryTag: 1 }, properties: {} }),
       close: () => {
         closed = true;
       },
@@ -888,6 +922,7 @@ describe("RabbitMQ subscription events", () => {
     await deliver!({
       content: Buffer.from("hello"),
       fields: { deliveryTag: 1, redelivered: false },
+      properties: {},
     });
 
     expect(events).toEqual([
@@ -914,7 +949,11 @@ describe("RabbitMQ redelivery", () => {
       throw new Error("poison");
     });
 
-    await deliver!({ content: Buffer.from("{}"), fields: { deliveryTag: 1, redelivered } });
+    await deliver!({
+      content: Buffer.from("{}"),
+      fields: { deliveryTag: 1, redelivered },
+      properties: {},
+    });
     return nacks;
   };
 
@@ -1067,5 +1106,132 @@ describe("subscriber queue declaration", () => {
       queueOptions: { exclusive: true },
     } as RabbitMQConfig["queues"][number]);
     expect(captured.exclusive).toBe(true);
+  });
+});
+
+describe("RabbitMQ trace context", () => {
+  const publishWith = async (context: QueueRuntimeContext, headers?: Record<string, string>) => {
+    const { conn, channel } = makeFake();
+    const published: unknown[][] = [];
+    channel.publish = ((...args: unknown[]) => {
+      published.push(args);
+      (args[4] as ConfirmCallback)(null);
+      return true;
+    }) as ConfirmChannel["publish"];
+    const config = minimalConfig();
+    config.exchanges[0]!.publishers[0]!.options = headers ? { headers } : {};
+    const manager = createRabbitMQConnectionManager(config, context, {
+      connect: (async () => conn as ChannelModel) as unknown as typeof connectFn,
+    });
+    await manager.connect();
+    await manager.getPublishers()["test-q_p1"]!.send({ hello: "world" });
+    return published[0]![3] as { headers?: Record<string, unknown> };
+  };
+
+  it("writes the publish span's traceparent into the headers, over the publisher's own", async () => {
+    const { context, spans } = createFakeContext();
+
+    const options = await publishWith(context, { traceparent: "stale", tenant: "t1" });
+
+    const [span] = await spans();
+    expect(options.headers).toEqual({
+      tenant: "t1",
+      traceparent: context.formatTraceparent(span!.context),
+    });
+  });
+
+  it("adds no header while tracing is off", async () => {
+    const { context } = createFakeContext();
+
+    const options = await publishWith({ ...context, startSpan: () => undefined }, { tenant: "t1" });
+
+    expect(options).toEqual({ headers: { tenant: "t1" } });
+  });
+
+  const consume = async (
+    context: QueueRuntimeContext,
+    headers: Record<string, unknown> | undefined,
+    handler?: () => void,
+  ) => {
+    const { channel } = makeFake();
+    let deliver: ((msg: unknown) => Promise<void>) | undefined;
+    channel.consume = (async (_queue: string, cb: (msg: unknown) => Promise<void>) => {
+      deliver = cb;
+      return {} as ReturnType<Channel["consume"]>;
+    }) as unknown as Channel["consume"];
+    const settled: string[] = [];
+    channel.ack = (() => settled.push("ack")) as unknown as Channel["ack"];
+    channel.nack = (() => settled.push("nack")) as unknown as Channel["nack"];
+
+    await startConsumer(context, "orders", "audit", "q1", channel as Channel, handler);
+    await deliver!({
+      content: Buffer.from('{"email":"ana@acme.test"}'),
+      fields: { deliveryTag: 1 },
+      properties: { headers },
+    });
+    return settled;
+  };
+
+  const traceparent = `00-${"a".repeat(32)}-${"b".repeat(16)}-01`;
+  const remote = { traceId: "a".repeat(32), spanId: "b".repeat(16), sampled: true };
+
+  it("processes a message in a consumer span that continues its traceparent", async () => {
+    const { context, spans } = createFakeContext();
+
+    await consume(context, { traceparent });
+
+    const recorded = await spans();
+    expect(recorded).toHaveLength(1);
+    const [span] = recorded;
+    expect(span!.name).toBe("queue.process");
+    expect(span!.kind).toBe(5);
+    expect(span!.parent).toEqual(remote);
+    expect(span!.attributes).toEqual({
+      "messaging.system": "rabbitmq",
+      "messaging.destination.name": "q1",
+      "messaging.operation.type": "process",
+      "graphoria.queue.consumer": "orders_audit",
+    });
+    expect(JSON.stringify(recorded)).not.toContain("ana@acme.test");
+  });
+
+  it.each([
+    ["no traceparent", undefined, null],
+    ["a malformed one", { traceparent: "nope" }, null],
+    ["one sent as a Buffer", { traceparent: Buffer.from(traceparent) }, remote],
+  ])("processes a message with %s", async (_name, headers, parent) => {
+    const { context, spans } = createFakeContext();
+
+    const settled = await consume(context, headers);
+
+    expect((await spans())[0]!.parent).toEqual(parent);
+    expect(settled).toEqual(["ack"]);
+  });
+
+  it("marks the consumer span of a message whose handler throws", async () => {
+    const { context, spans } = createFakeContext();
+
+    const settled = await consume(context, { traceparent }, () => {
+      throw new Error("boom");
+    });
+
+    expect((await spans())[0]!.status.code).toBe(2);
+    expect(settled).toEqual(["nack"]);
+  });
+
+  it("times each message once, success or failure", async () => {
+    const { context, observations } = createFakeContext();
+
+    await consume(context, undefined);
+    await consume(context, undefined, () => {
+      throw new Error("boom");
+    });
+
+    expect(observations.map(({ metric, labels }) => [metric, labels])).toEqual(
+      Array(2).fill([
+        "graphoria_queue_message_processing_duration_seconds",
+        { broker: "rabbitmq", consumer: "audit", queue: "orders" },
+      ]),
+    );
   });
 });
