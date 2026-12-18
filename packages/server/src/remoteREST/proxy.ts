@@ -93,6 +93,11 @@ export const proxyRemoteRESTRequest = async (
 
     const response = await fetch(targetUrl, fetchInit);
     span?.setAttribute("http.response.status_code", response.status);
+    // A remote 4xx goes back to the caller as their own mistake: unset, as /metrics leaves it uncounted.
+    if (response.status >= 500) {
+      span?.setStatus("error");
+      span?.setAttribute("error.type", String(response.status));
+    }
 
     // Return the response with the same status and body
     return new Response(response.body, {

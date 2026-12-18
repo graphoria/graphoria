@@ -1,6 +1,7 @@
 import type { AnalysisResult, VariableDefinition } from "../../analyzeQuery/types";
 import type { GetSchemaReturn } from "../../configuration/getSchemas";
 import type { QuerySource } from "../../logging/slowQuery";
+import type { Span } from "../../observability/tracing";
 import type { Database } from "../../types/configuration";
 import type { DatabasePoller, QueryEventEmitter } from "../types";
 
@@ -90,7 +91,7 @@ export const createDatabasePoller = async (
   // A poll is not inside a request, so each one roots its own trace. The span is
   // entered, which is what puts the statements it runs underneath it. An empty
   // poll still gets a span — an empty poll that is slow is worth seeing.
-  const pollSpan = <T>(run: () => Promise<T>) =>
+  const pollSpan = <T>(run: (span: Span | undefined) => Promise<T>) =>
     withSpan(
       "subscription.poll",
       {
@@ -136,7 +137,7 @@ export const createDatabasePoller = async (
   // Poll function that checks for changes
   const log = logger("polling").child({ subscription: subscriptionKey });
   const poll = () =>
-    pollSpan(async () => {
+    pollSpan(async (span) => {
       try {
         const currentHash = await getResultHash(
           hashStatement.query,
@@ -166,7 +167,10 @@ export const createDatabasePoller = async (
           });
         }
       } catch (error) {
+        // Caught, so the poller keeps running and nothing rejects unhandled:
+        // the span cannot see the error unless it is handed it.
         incMetric("graphoria_subscription_poll_errors_total", {});
+        span?.recordError(error);
         log.error({ err: error }, "polling failed");
       }
     });

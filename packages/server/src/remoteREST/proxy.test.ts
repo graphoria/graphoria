@@ -298,12 +298,12 @@ describe("Remote REST Proxy — tracing", () => {
     sink.restore();
   });
 
-  const withFetchMock = async (run: () => Promise<unknown>) => {
+  const withFetchMock = async (run: () => Promise<unknown>, status = 200) => {
     const calls: RequestInit[] = [];
     const originalFetch = globalThis.fetch;
     globalThis.fetch = mock((_url: string, init: RequestInit) => {
       calls.push(init);
-      return Promise.resolve(new Response("{}", { status: 200 }));
+      return Promise.resolve(new Response("{}", { status }));
     }) as unknown as typeof globalThis.fetch;
 
     try {
@@ -353,6 +353,18 @@ describe("Remote REST Proxy — tracing", () => {
     const remote = (await sink.spans()).find((span) => span.name === "graphoria.remote_rest")!;
 
     expect(remote.traceId).toBe(parent.traceId);
+  });
+
+  it("marks the span of a 5xx answer errored, and leaves a 4xx one unset", async () => {
+    await withFetchMock(proxy, 503);
+    await withFetchMock(proxy, 404);
+
+    const [failed, missing] = await sink.spans();
+
+    expect(failed!.status).toEqual({ code: 2 });
+    expect(stringAttribute(failed!, "error.type")).toBe("503");
+    expect(missing!.status).toEqual({ code: 0 });
+    expect(attributeOf(missing!, "error.type")).toBeUndefined();
   });
 
   it("sends no traceparent while tracing is disabled", async () => {

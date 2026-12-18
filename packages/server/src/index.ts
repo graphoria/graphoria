@@ -675,18 +675,23 @@ const createGraphQLServer = async (env: Env) => {
       const consoleHandler = () => html(consoleHtml);
       routes[prefixes.console] = consoleHandler;
       routes[`${prefixes.console}/`] = consoleHandler;
-      Object.assign(
-        routes,
-        consoleRoutesFactory({
-          env,
-          consolePath: prefixes.console,
-          prefixes,
-          projectConfiguration,
-          analyzedConfiguration,
-          tokenService: getTokenService(),
-          rateLimiter,
-        }),
-      );
+      const consoleRoutes = consoleRoutesFactory({
+        env,
+        consolePath: prefixes.console,
+        prefixes,
+        projectConfiguration,
+        analyzedConfiguration,
+        tokenService: getTokenService(),
+        rateLimiter,
+      });
+      for (const [path, methods] of Object.entries(consoleRoutes)) {
+        routes[path] = Object.fromEntries(
+          Object.entries(methods).map(([method, handler]) => [
+            method,
+            method === "OPTIONS" ? handler : withHttpTracing("console", handler),
+          ]),
+        );
+      }
     }
 
     // GraphQL endpoint
@@ -755,7 +760,7 @@ const createGraphQLServer = async (env: Env) => {
       const aiPath = `${prefixes.rest}${projectConfiguration.ai.endpoint}`;
       routes[aiPath] = {
         ...(env.enableCors ? { OPTIONS: () => new S200(null) } : {}),
-        POST: async (req: BunRequest, server: Bun.Server<unknown>) => {
+        POST: withHttpTracing("ai", async (req: BunRequest, server: Bun.Server<unknown>) => {
           try {
             const { role, session, scope, limit } = await getRoleHandlers(req, server, "ai");
             if (limit && !limit.allowed) return new S429(limit.retryAfterMs);
@@ -773,7 +778,7 @@ const createGraphQLServer = async (env: Env) => {
           } catch (error) {
             return new S400({ errors: [{ message: (error as Error)?.message }] });
           }
-        },
+        }),
       };
     }
 
@@ -797,9 +802,10 @@ const createGraphQLServer = async (env: Env) => {
       });
 
       // POST spends the caller's own bucket inside resolveCaller; GET and DELETE
-      // answer 405 without resolving one, so they stay keyed by address.
+      // answer 405 without resolving one, so they stay keyed by address. A tool
+      // call writes its answer to the stream after the route returns.
       routes[mcpPath] = {
-        POST: mcpRoutes.POST,
+        POST: withHttpTracing("mcp", mcpRoutes.POST, { untilBodyEnds: true }),
         GET: withRateLimit(mcpRoutes.GET),
         DELETE: withRateLimit(mcpRoutes.DELETE),
       };

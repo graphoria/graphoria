@@ -1,0 +1,274 @@
+import { CookieMap } from "bun";
+import { Database as SQLiteDatabase } from "bun:sqlite";
+import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { z } from "zod";
+
+import type { BunRequest } from "bun";
+import type { RecordedSpan } from "../__test/spanSink";
+import type { AiPackage, Provider } from "../ai/adapter";
+import type { Tracer } from "./tracing";
+
+import { configureTracing, createTracer, setTracer } from "./tracing";
+
+// `singletons/env` parses process.env at module load.
+process.env.JWT_SECRET ??= "test-jwt-secret";
+process.env.ADMIN_SECRET ??= "test-admin-secret";
+process.env.LOG_LEVEL ??= "silent";
+
+/**
+ * What a request exports, on every surface, through the boot the server runs:
+ * the spans of one request join one trace, under the root its route opens.
+ */
+
+const CONSOLE_WRITE_SECRET = "test-console-write-secret";
+const BOOKS = "{ main_books { id } }";
+const TOOL_CALL = {
+  jsonrpc: "2.0",
+  id: 1,
+  method: "tools/call",
+  params: { name: "graphql_execute", arguments: { query: BOOKS } },
+};
+const CONSOLE_QUERY = { query: BOOKS, role: "analyst" };
+
+// Reads through its tool the way a model would, then answers.
+const provider: Provider = {
+  chat: async (messages) =>
+    messages.at(-1)?.role === "tool"
+      ? { content: "done", toolCalls: [] }
+      : {
+          content: "",
+          toolCalls: [
+            { id: "1", function: { name: "graphql_execute", arguments: { query: BOOKS } } },
+          ],
+        },
+};
+
+type Init = { body?: unknown; headers?: Record<string, string> };
+type Route = (req: BunRequest) => Promise<Response>;
+
+let dir: string;
+let ai: AiPackage;
+let routes: Record<string, unknown>;
+let execute: (query: string) => Promise<unknown>;
+let shutdown: (server: { stop: () => Promise<void>; pendingRequests: number }) => Promise<boolean>;
+let tracer: Tracer;
+const bodies: string[] = [];
+let consoleCookie = "";
+
+const route = (method: string, path: string): Route => {
+  const entry = routes[path] ?? routes[`/${path.split("/")[1]}/*`];
+  return (typeof entry === "function" ? entry : (entry as Record<string, Route>)[method]) as Route;
+};
+
+/** A BunRequest, as `Bun.serve` hands a route: `cookies` carries the console session. */
+const request = (method: string, path: string, { body, headers }: Init = {}) => {
+  const req = new Request(`http://localhost${path}`, {
+    method,
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+      ...headers,
+    },
+    ...(body !== undefined && { body: JSON.stringify(body) }),
+  }) as unknown as BunRequest;
+  Object.defineProperty(req, "cookies", { value: new CookieMap(consoleCookie) });
+  return req;
+};
+
+/**
+ * Calls the route, never `fetch` (the test preload's Response is one Bun.serve
+ * refuses), and reads the answer to its end, which is what ends a span held
+ * open until then.
+ */
+const send = async (method: string, path: string, init?: Init): Promise<Response> => {
+  const response = await route(method, path)(request(method, path, init));
+  const text = await response.text();
+  return new Response(text || null, {
+    status: response.status,
+    statusText: response.statusText,
+    headers: response.headers,
+  });
+};
+
+/** What the tracer exported since the last call. */
+const exportedSpans = async (): Promise<RecordedSpan[]> => {
+  await tracer.flush();
+  const spans = bodies.flatMap((body) =>
+    (
+      JSON.parse(body) as { resourceSpans: { scopeSpans: { spans: RecordedSpan[] }[] }[] }
+    ).resourceSpans.flatMap((resource) => resource.scopeSpans.flatMap((scope) => scope.spans)),
+  );
+  bodies.length = 0;
+  return spans;
+};
+
+beforeAll(async () => {
+  dir = await mkdtemp(join(tmpdir(), "graphoria-correlation-"));
+  const file = join(dir, "app.db");
+  const seed = new SQLiteDatabase(file, { create: true });
+  seed.run("CREATE TABLE books (id INTEGER PRIMARY KEY, title TEXT NOT NULL)");
+  seed.run("CREATE TABLE doomed (id INTEGER PRIMARY KEY)");
+  seed.close();
+
+  const { importAiPackage } = await import("../singletons/ai");
+  ai = (await importAiPackage())!;
+  ai.setProvider(provider);
+
+  const { createHandlers } = await import("../index");
+  const { env } = await import("../singletons/env");
+  const { setAuditLog } = await import("../logging/audit");
+  const { CONSOLE_SESSION_COOKIE } = await import("../console/session");
+
+  const permission = {
+    tables: ["main_books", "main_doomed"],
+    operations: "ALL" as const,
+    ai: true,
+  };
+  // A file that ran earlier may have parsed the env without a JWT secret.
+  const handlers = await createHandlers({
+    dbConnectRetryMs: 0,
+    queryTimeoutMs: 0,
+    jwt: { ...env.jwt, secrets: ["test-jwt-secret"] },
+    authStore: "memory",
+    rateLimit: { ...env.rateLimit, store: "memory" },
+    trpc: { ...env.trpc, enabled: true },
+    console: { ...env.console, enabled: true, writeSecrets: [CONSOLE_WRITE_SECRET] },
+    tracing: { ...env.tracing, enabled: true, sampleRatio: 1 },
+    configuration: ({ operation }) => ({
+      name: "correlation-test",
+      version: "1.0.0",
+      databases: [
+        { name: "default", enabled: true, type: "sqlite", connection: { filename: file } },
+      ],
+      auth: {
+        enabled: true,
+        database: "default",
+        schema: "main",
+        autoCreateTables: true,
+        permissions: { anonymous: permission, analyst: permission },
+      },
+      ai: { enabled: true, mcp: { enabled: true } },
+      operations: {
+        report: operation({
+          type: "query",
+          handler: () => ({ ok: true }),
+          hooks: { beforeRequest: ({ input }) => input },
+          rest: { path: "/report" },
+          trpc: {},
+        }),
+        badHandler: operation({
+          type: "query",
+          handler: (): Record<string, unknown> => {
+            throw new Error("no");
+          },
+          rest: { path: "/bad-handler" },
+          trpc: {},
+        }),
+        record: operation({
+          type: "mutation",
+          input: z.object({ note: z.string() }),
+          output: z.object({ ok: z.boolean() }),
+          handler: () => ({ ok: true }),
+          graphql: {},
+        }),
+      },
+    }),
+  });
+
+  shutdown = handlers.shutdown as typeof shutdown;
+  routes = handlers.serverHandlers.routes;
+  execute = handlers.execute;
+
+  const db = new SQLiteDatabase(file);
+  db.run("DROP TABLE doomed");
+  db.close();
+
+  tracer = createTracer({
+    endpoint: "http://collector:4318",
+    serviceName: "graphoria",
+    serviceVersion: "test",
+    exportIntervalMs: 0,
+    send: async (_url, init) => {
+      bodies.push(init.body);
+    },
+  });
+  setTracer(tracer);
+
+  // Audit records are written whatever LOG_LEVEL is, and the login and the agent emit some.
+  setAuditLog({ emit: () => {} });
+  const login = request("POST", "/_console/api/login", {
+    body: { secret: CONSOLE_WRITE_SECRET },
+  });
+  expect((await route("POST", "/_console/api/login")(login)).status).toBe(200);
+  consoleCookie = `${CONSOLE_SESSION_COOKIE}=${login.cookies.get(CONSOLE_SESSION_COOKIE)}`;
+  await exportedSpans();
+});
+
+afterAll(async () => {
+  const { disconnectDatabases } = await import("../singletons/databases");
+  const { setCronJobs } = await import("../singletons/cron");
+  const { setQueueManager } = await import("../singletons/queues");
+  const { resetAI } = await import("../singletons/ai");
+  const { setAuditLog } = await import("../logging/audit");
+
+  await shutdown?.({ stop: async () => {}, pendingRequests: 0 });
+  setTracer(null);
+  configureTracing({
+    enabled: false,
+    endpoint: "http://collector:4318",
+    headers: "",
+    serviceName: "graphoria",
+    sampleRatio: 1,
+  });
+  ai.setProvider(null);
+  resetAI();
+  setAuditLog(null);
+  await disconnectDatabases();
+  setCronJobs(null);
+  setQueueManager(undefined);
+  await rm(dir, { recursive: true, force: true });
+});
+
+describe("one trace per request", () => {
+  it.each([
+    ["POST", "/rest/ai", { prompt: "how many books?" }, "POST ai"],
+    ["POST", "/mcp", TOOL_CALL, "POST mcp"],
+    ["POST", "/_console/api/graphql", CONSOLE_QUERY, "POST console"],
+  ])("roots one trace for %s %s", async (method, path, body, root) => {
+    await send(method, path, { body });
+    const spans = await exportedSpans();
+
+    expect(new Set(spans.map((span) => span.traceId)).size).toBe(1);
+    expect(spans.filter((span) => !span.parentSpanId).map((span) => span.name)).toEqual([root]);
+    expect(spans.map((span) => span.name)).toContain("graphoria.analyze");
+  });
+
+  it("roots one trace for an in-process execute", async () => {
+    await execute(BOOKS);
+    const spans = await exportedSpans();
+
+    expect(new Set(spans.map((span) => span.traceId)).size).toBe(1);
+    expect(spans.filter((span) => !span.parentSpanId).map((span) => span.name)).toEqual([
+      "graphoria.execute",
+    ]);
+    expect(spans.map((span) => span.name)).toContain("graphoria.analyze");
+  });
+
+  it("ends the /mcp span after the tool call it streams", async () => {
+    const response = await route("POST", "/mcp")(request("POST", "/mcp", { body: TOOL_CALL }));
+    const reader = response.body!.getReader();
+
+    // The tool call's answer: every span under the root has ended by now.
+    expect(new TextDecoder().decode((await reader.read()).value)).toContain('"result"');
+    const beforeTheEnd = await exportedSpans();
+    while (!(await reader.read()).done);
+    const atTheEnd = await exportedSpans();
+
+    expect(beforeTheEnd.map((span) => span.name)).toContain("graphoria.analyze");
+    expect(beforeTheEnd.filter((span) => !span.parentSpanId)).toEqual([]);
+    expect(atTheEnd.map((span) => span.name)).toEqual(["POST mcp"]);
+  });
+});

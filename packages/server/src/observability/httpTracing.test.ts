@@ -125,6 +125,92 @@ describe("withHttpTracing", () => {
     expect(span!.status).toEqual({ code: 2 });
   });
 
+  it("marks the span of a 5xx answer errored, with the status as error.type", async () => {
+    await withHttpTracing("rest", () => new Response(null, { status: 503 }))(request());
+
+    const [span] = await spans();
+
+    expect(span!.status).toEqual({ code: 2 });
+    expect(attribute(span!, "error.type")).toEqual({ stringValue: "503" });
+  });
+
+  it("leaves the span of a 4xx answer unset", async () => {
+    await withHttpTracing("rest", () => new Response(null, { status: 404 }))(request());
+
+    const [span] = await spans();
+
+    expect(span!.status).toEqual({ code: 0 });
+    expect(attribute(span!, "error.type")).toBeUndefined();
+  });
+
+  it("ends the span with the body when asked to", async () => {
+    const streamed = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("data: done\n\n"));
+        controller.close();
+      },
+    });
+    const response = await withHttpTracing(
+      "mcp",
+      () =>
+        new Response(streamed, {
+          status: 202,
+          statusText: "Accepted",
+          headers: { "content-type": "text/event-stream" },
+        }),
+      { untilBodyEnds: true },
+    )(request());
+
+    expect(await spans()).toHaveLength(0);
+    expect(response!.status).toBe(202);
+    expect(response!.statusText).toBe("Accepted");
+    expect(response!.headers.get("content-type")).toBe("text/event-stream");
+    expect(await response!.text()).toBe("data: done\n\n");
+    expect(await spans()).toHaveLength(1);
+  });
+
+  it("ends the span when the caller cancels the body", async () => {
+    const response = await withHttpTracing(
+      "mcp",
+      () => new Response(new ReadableStream<Uint8Array>({ pull: () => new Promise(() => {}) })),
+      { untilBodyEnds: true },
+    )(request());
+
+    expect(await spans()).toHaveLength(0);
+
+    await response!.body!.cancel();
+
+    const [span] = await spans();
+
+    expect(span!.name).toBe("POST mcp");
+    expect(span!.status).toEqual({ code: 0 });
+  });
+
+  it("marks the span errored when the body fails to read", async () => {
+    const response = await withHttpTracing(
+      "mcp",
+      () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            pull: (controller) => controller.error(new TypeError()),
+          }),
+        ),
+      { untilBodyEnds: true },
+    )(request());
+
+    expect(
+      await response!.text().then(
+        () => "read",
+        () => "failed",
+      ),
+    ).toBe("failed");
+
+    const [span] = await spans();
+
+    expect(span!.status).toEqual({ code: 2 });
+    expect(attribute(span!, "error.type")).toEqual({ stringValue: "TypeError" });
+  });
+
   it("records no span when the handler upgrades the connection instead of answering", async () => {
     expect(await withHttpTracing("graphql", () => undefined)(request("GET"))).toBeUndefined();
 
@@ -138,5 +224,15 @@ describe("withHttpTracing", () => {
 
     expect(await withHttpTracing("graphql", () => response)(request())).toBe(response);
     expect(await spans()).toHaveLength(0);
+  });
+
+  it("leaves the body alone while tracing is disabled", async () => {
+    configureTracing(OFF);
+
+    const response = new Response("body");
+
+    expect(await withHttpTracing("mcp", () => response, { untilBodyEnds: true })(request())).toBe(
+      response,
+    );
   });
 });
