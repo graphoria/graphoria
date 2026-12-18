@@ -75,7 +75,7 @@ import {
   startAlertSeries,
   startTelemetrySeries,
 } from "./observability/metrics";
-import { configureTracing, exportedTraceId, flushSpans } from "./observability/tracing";
+import { configureTracing, exportedTraceId, flushSpans, withSpan } from "./observability/tracing";
 import { withHttpMetrics } from "./observability/httpMetrics";
 import { startRuntimeMetrics } from "./observability/runtimeMetrics";
 import { withHttpTracing, withTraceId } from "./observability/httpTracing";
@@ -526,17 +526,30 @@ const createGraphQLServer = async (env: Env) => {
       const adminSecretHeader = req.headers.get(env.admin.header);
       const grant = capability ? authorizeCapability(adminSecretHeader, capability) : null;
 
-      const session: SessionContext =
-        capability && grant && !grant.superset
-          ? {
-              sub: capability,
-              role: scopedCredentialRole(env, capability),
-              authMethod: "admin_secret",
-            }
-          : await getTokenService().verifyTokenAndGetSession(
-              req.headers.get(env.authorizationHeader),
-              adminSecretHeader,
-            );
+      const session: SessionContext = await withSpan("graphoria.auth", {}, async (span) => {
+        const authorization = req.headers.get(env.authorizationHeader);
+        const resolved: SessionContext =
+          capability && grant && !grant.superset
+            ? {
+                sub: capability,
+                role: scopedCredentialRole(env, capability),
+                authMethod: "admin_secret",
+              }
+            : await getTokenService().verifyTokenAndGetSession(authorization, adminSecretHeader);
+
+        span?.setAttribute(
+          "graphoria.auth.method",
+          resolved.authMethod === "admin_secret"
+            ? "admin_secret"
+            : resolved.jti
+              ? "token"
+              : (authorization || adminSecretHeader) && resolved.role === env.anonymousRole
+                ? "refused"
+                : "none",
+        );
+        span?.setAttribute("graphoria.role", resolved.role);
+        return resolved;
+      });
 
       const ip = resolveClientAddress(req, server, env.rateLimit.trustProxy);
 
@@ -718,7 +731,7 @@ const createGraphQLServer = async (env: Env) => {
               }
             }),
           ),
-          { traceIdAt: "extensions" },
+          { traceIdAt: "extensions", rootUpgrades: true },
         ),
         POST: withHttpTracing(
           "graphql",

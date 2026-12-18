@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
 import type { TokenRepositoryClient } from "./tokenRepository";
 
+import { installSpanSink, stringAttribute } from "../__test/spanSink";
 import { configureMetrics, createRegistry, setMetricsRegistry } from "../observability/metrics";
 import {
   createConfiguredTokenRepository,
@@ -364,6 +365,25 @@ describe("retryAfterReconnect", () => {
 
     expect(await repository.isRevoked("jti")).toBe(false);
     expect(state.commands).toBe(2);
+  });
+
+  it("spans each command retryAfterReconnect runs, its reconnect wait included", async () => {
+    const sink = installSpanSink();
+    try {
+      const { client, state } = createDroppedClient();
+      setTimeout(() => (state.connected = true), 30);
+
+      await retryAfterReconnect(client, 1_000).hmget("jti", ["isRevoked"]);
+
+      const spans = await sink.spans();
+      expect(spans).toHaveLength(1);
+      expect(spans[0]!.name).toBe("redis.command");
+      expect(stringAttribute(spans[0]!, "db.operation")).toBe("HMGET");
+      expect(stringAttribute(spans[0]!, "graphoria.redis.use")).toBe("token");
+      expect(state.commands).toBe(2);
+    } finally {
+      sink.restore();
+    }
   });
 
   it("fails once the connection stays down past the wait", async () => {

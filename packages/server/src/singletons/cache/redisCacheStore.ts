@@ -2,6 +2,7 @@ import type { CacheStore } from "./types";
 
 import { getCacheRedisClient } from "./redisClient";
 import { logger } from "../../logging";
+import { redisCommand } from "../../utils/redis";
 
 // Entries removed per command when clearing.
 const DELETE_BATCH = 1000;
@@ -170,7 +171,9 @@ export class RedisCacheStore implements CacheStore {
   async get(key: string): Promise<string | undefined> {
     try {
       const hash = this.hash(key);
-      const raw = await this.client.get(this.fullKey(key, hash));
+      const raw = await redisCommand("cache", "GET", () =>
+        this.client.get(this.fullKey(key, hash)),
+      );
       if (raw === null) return undefined;
       return raw;
     } catch (error) {
@@ -183,9 +186,8 @@ export class RedisCacheStore implements CacheStore {
     try {
       const hash = this.hash(key);
       // One round trip for both: the etag companion expires with the entry.
-      const [value, etag] = await this.client.mget(
-        this.fullKey(key, hash),
-        this.etagKey(key, hash),
+      const [value, etag] = await redisCommand("cache", "MGET", () =>
+        this.client.mget(this.fullKey(key, hash), this.etagKey(key, hash)),
       );
       if (value === null) return undefined;
       return { value, etag: etag ?? undefined };
@@ -197,7 +199,7 @@ export class RedisCacheStore implements CacheStore {
 
   async set(key: string, value: string): Promise<void> {
     try {
-      await this.runScript({ key, value });
+      await redisCommand("cache", "EVALSHA", () => this.runScript({ key, value }));
     } catch (error) {
       this.logRequestFailure(error, "set", "cache set failed");
     }
@@ -205,7 +207,7 @@ export class RedisCacheStore implements CacheStore {
 
   async setWithEtag(key: string, value: string, etag: string): Promise<void> {
     try {
-      await this.runScript({ key, value, etag });
+      await redisCommand("cache", "EVALSHA", () => this.runScript({ key, value, etag }));
     } catch (error) {
       this.logRequestFailure(error, "setWithEtag", "cache set failed");
     }
@@ -216,11 +218,13 @@ export class RedisCacheStore implements CacheStore {
   async delete(key: string): Promise<void> {
     try {
       const hash = this.hash(key);
-      await Promise.all([
-        this.client.zrem(this.expiryKey, this.member(key, hash)),
-        this.client.srem(this.trackingKey, key),
-        this.client.del(this.fullKey(key, hash), this.etagKey(key, hash)),
-      ]);
+      await redisCommand("cache", "DEL", () =>
+        Promise.all([
+          this.client.zrem(this.expiryKey, this.member(key, hash)),
+          this.client.srem(this.trackingKey, key),
+          this.client.del(this.fullKey(key, hash), this.etagKey(key, hash)),
+        ]),
+      );
     } catch (error) {
       this.log.error({ err: error, operation: "delete" }, "cache delete failed");
     }
@@ -228,92 +232,98 @@ export class RedisCacheStore implements CacheStore {
 
   async clear(): Promise<void> {
     try {
-      // Cursor scans, not bulk reads: the tracking set stays in Redis and each
-      // batch is deleted before the next cursor step. Entries added mid-scan
-      // either come up in a later cursor step (and are removed) or stay
-      // tracked with their entry live — both consistent.
-      let cursor = "0";
-      do {
-        const [next, batch] = await this.client.sscan(
-          this.trackingKey,
-          cursor,
-          "COUNT",
-          DELETE_BATCH,
-        );
-        if (batch.length > 0) {
-          const hashes = batch.map((key) => this.hash(key));
-          const [first, ...rest] = batch;
-          const [firstMember, ...restMembers] = batch.map((key, index) =>
-            this.member(key, hashes[index]!),
-          );
-          await Promise.all([
-            this.client.zrem(this.expiryKey, firstMember!, ...restMembers),
-            this.client.srem(this.trackingKey, first!, ...rest),
-            this.client.unlink(
-              ...batch.flatMap((key, index) => [
-                this.fullKey(key, hashes[index]!),
-                this.etagKey(key, hashes[index]!),
-              ]),
-            ),
-          ]);
-        }
-        cursor = next;
-      } while (cursor !== "0");
-
-      // Members whose key left the set without them (an older version's
-      // clear): zscan returns member/score pairs, so take every other element.
-      cursor = "0";
-      do {
-        const [next, pairs] = await this.client.zscan(
-          this.expiryKey,
-          cursor,
-          "COUNT",
-          String(DELETE_BATCH),
-        );
-        const members = pairs.filter((_, index) => index % 2 === 0);
-        if (members.length > 0) {
-          const [first, ...rest] = members;
-          // The member carries its hash ("<hash>:<key>"), so no re-hash here.
-          const keys = members.map((member) => member.slice(member.indexOf(":") + 1));
-          const hashes = members.map((member) => member.slice(0, member.indexOf(":")));
-          await Promise.all([
-            this.client.zrem(this.expiryKey, first!, ...rest),
-            this.client.srem(this.trackingKey, keys[0]!, ...keys.slice(1)),
-            this.client.unlink(
-              ...keys.flatMap((key, index) => [
-                this.fullKey(key, hashes[index]!),
-                this.etagKey(key, hashes[index]!),
-              ]),
-            ),
-          ]);
-        }
-        cursor = next;
-      } while (cursor !== "0");
+      await redisCommand("cache", "SSCAN", () => this.clearEntries());
     } catch (error) {
       this.log.error({ err: error, operation: "clear" }, "cache clear failed");
     }
   }
 
+  private async clearEntries(): Promise<void> {
+    // Cursor scans, not bulk reads: the tracking set stays in Redis and each
+    // batch is deleted before the next cursor step. Entries added mid-scan
+    // either come up in a later cursor step (and are removed) or stay
+    // tracked with their entry live — both consistent.
+    let cursor = "0";
+    do {
+      const [next, batch] = await this.client.sscan(
+        this.trackingKey,
+        cursor,
+        "COUNT",
+        DELETE_BATCH,
+      );
+      if (batch.length > 0) {
+        const hashes = batch.map((key) => this.hash(key));
+        const [first, ...rest] = batch;
+        const [firstMember, ...restMembers] = batch.map((key, index) =>
+          this.member(key, hashes[index]!),
+        );
+        await Promise.all([
+          this.client.zrem(this.expiryKey, firstMember!, ...restMembers),
+          this.client.srem(this.trackingKey, first!, ...rest),
+          this.client.unlink(
+            ...batch.flatMap((key, index) => [
+              this.fullKey(key, hashes[index]!),
+              this.etagKey(key, hashes[index]!),
+            ]),
+          ),
+        ]);
+      }
+      cursor = next;
+    } while (cursor !== "0");
+
+    // Members whose key left the set without them (an older version's
+    // clear): zscan returns member/score pairs, so take every other element.
+    cursor = "0";
+    do {
+      const [next, pairs] = await this.client.zscan(
+        this.expiryKey,
+        cursor,
+        "COUNT",
+        String(DELETE_BATCH),
+      );
+      const members = pairs.filter((_, index) => index % 2 === 0);
+      if (members.length > 0) {
+        const [first, ...rest] = members;
+        // The member carries its hash ("<hash>:<key>"), so no re-hash here.
+        const keys = members.map((member) => member.slice(member.indexOf(":") + 1));
+        const hashes = members.map((member) => member.slice(0, member.indexOf(":")));
+        await Promise.all([
+          this.client.zrem(this.expiryKey, first!, ...rest),
+          this.client.srem(this.trackingKey, keys[0]!, ...keys.slice(1)),
+          this.client.unlink(
+            ...keys.flatMap((key, index) => [
+              this.fullKey(key, hashes[index]!),
+              this.etagKey(key, hashes[index]!),
+            ]),
+          ),
+        ]);
+      }
+      cursor = next;
+    } while (cursor !== "0");
+  }
+
   async keys(): Promise<string[]> {
     try {
-      const [, keys] = await Promise.all([
-        this.runScript(),
-        (async () => {
-          const found: string[] = [];
-          let cursor = "0";
-          do {
-            const [next, batch] = await this.client.sscan(
-              this.trackingKey,
-              cursor,
-              "COUNT",
-              DELETE_BATCH,
-            );
-            found.push(...batch);
-            cursor = next;
-          } while (cursor !== "0");
-          return found;
-        })(),
-      ]);
+      const [, keys] = await redisCommand("cache", "EVALSHA", () =>
+        Promise.all([
+          this.runScript(),
+          (async () => {
+            const found: string[] = [];
+            let cursor = "0";
+            do {
+              const [next, batch] = await this.client.sscan(
+                this.trackingKey,
+                cursor,
+                "COUNT",
+                DELETE_BATCH,
+              );
+              found.push(...batch);
+              cursor = next;
+            } while (cursor !== "0");
+            return found;
+          })(),
+        ]),
+      );
       return keys;
     } catch (error) {
       this.log.error({ err: error, operation: "keys" }, "cache keys failed");

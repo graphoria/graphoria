@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
+import { installSpanSink, stringAttribute } from "../__test/spanSink";
 import { configureMetrics, createRegistry, setMetricsRegistry } from "../observability/metrics";
 import {
   createMemoryRateLimitStore,
@@ -135,6 +136,23 @@ const createFakeRedis = () => {
 };
 
 describe("redis rate limit store", () => {
+  it("spans the EVAL of a consume, without its key", async () => {
+    const sink = installSpanSink();
+    try {
+      const store = createRedisRateLimitStore(createFakeRedis(), { now: () => 0 });
+
+      await store.consume("ana@acme.test", CAPACITY, REFILL_PER_MS, WINDOW_MS);
+
+      const spans = await sink.spans();
+      expect(spans).toHaveLength(1);
+      expect(stringAttribute(spans[0]!, "db.operation")).toBe("EVAL");
+      expect(stringAttribute(spans[0]!, "graphoria.redis.use")).toBe("rate_limit");
+      expect(JSON.stringify(spans[0]!.attributes)).not.toContain("ana@acme.test");
+    } finally {
+      sink.restore();
+    }
+  });
+
   it("allows a burst of capacity requests", async () => {
     const store = createRedisRateLimitStore(createFakeRedis(), { now: () => 0 });
 

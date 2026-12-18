@@ -90,12 +90,20 @@ const withTraceIdIn = (
  *
  * `untilBodyEnds` keeps the span open until the answer's body is read, for a
  * route whose answer streams what it does after returning.
+ *
+ * `rootUpgrades` runs a websocket upgrade's handler outside the span: that span
+ * is never ended, so what the handler starts would export under a parent that
+ * never arrives. It roots its own trace instead.
  */
 export const withHttpTracing =
   <Req extends Request, Args extends unknown[]>(
     route: string,
     handler: (req: Req, ...args: Args) => Response | undefined | Promise<Response | undefined>,
-    options?: { traceIdAt?: TraceIdPlacement | false; untilBodyEnds?: boolean },
+    options?: {
+      traceIdAt?: TraceIdPlacement | false;
+      untilBodyEnds?: boolean;
+      rootUpgrades?: boolean;
+    },
   ) =>
   async (req: Req, ...args: Args): Promise<Response | undefined> => {
     if (!isTracingEnabled()) return handler(req, ...args);
@@ -112,9 +120,14 @@ export const withHttpTracing =
       },
     });
 
+    const outside =
+      options?.rootUpgrades && req.headers.get("upgrade")?.toLowerCase() === "websocket"
+        ? { answer: handler(req, ...args) }
+        : undefined;
+
     return withActiveSpan(span, async () => {
       try {
-        const response = await handler(req, ...args);
+        const response = await (outside ? outside.answer : handler(req, ...args));
         // A websocket upgrade answers no request, so it gets no span: leaving
         // this one unended is what keeps it out of the export.
         if (!response) return response;

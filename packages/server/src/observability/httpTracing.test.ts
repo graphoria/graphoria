@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
 import { S400, S429, S503 } from "../utils/responses";
-import { configureTracing, createTracer, formatTraceparent, setTracer } from "./tracing";
+import { configureTracing, createTracer, formatTraceparent, setTracer, startSpan } from "./tracing";
 import { withHttpTracing } from "./httpTracing";
 
 type RenderedSpan = {
   traceId: string;
+  spanId: string;
   parentSpanId?: string;
   name: string;
   kind: number;
@@ -323,6 +324,61 @@ describe("withHttpTracing", () => {
 
       expect(exported).toHaveLength(1);
       expect(body.traceId).toBe(exported[0]!.traceId);
+    });
+  });
+
+  describe("rootUpgrades", () => {
+    // happy-dom's Headers drops `upgrade`, a forbidden header name.
+    const upgrade = () =>
+      ({
+        method: "GET",
+        url: "http://localhost:3000/graphql",
+        headers: { get: (name: string) => (name === "upgrade" ? "websocket" : null) },
+      }) as unknown as Request;
+    const inner = () => {
+      startSpan("inner")?.end();
+    };
+
+    it("roots what an upgrade's handler starts, and exports no server span for it", async () => {
+      await withHttpTracing(
+        "graphql",
+        () => {
+          inner();
+          return undefined;
+        },
+        { rootUpgrades: true },
+      )(upgrade());
+
+      const exported = await spans();
+
+      expect(exported.map((span) => span.name)).toEqual(["inner"]);
+      expect(exported[0]!.parentSpanId).toBeUndefined();
+    });
+
+    it("ends the server span of an upgrade that is refused", async () => {
+      await withHttpTracing(
+        "graphql",
+        () => {
+          inner();
+          return new S429(1000);
+        },
+        { rootUpgrades: true },
+      )(upgrade());
+
+      const server = (await spans()).find((span) => span.name === "GET graphql");
+
+      expect(attribute(server!, "http.response.status_code")).toEqual({ intValue: "429" });
+    });
+
+    it("keeps a request without the header under the server span", async () => {
+      await withHttpTracing("graphql", () => (inner(), new Response(null)), {
+        rootUpgrades: true,
+      })(request("GET"));
+
+      const exported = await spans();
+      const server = exported.find((span) => span.name === "GET graphql")!;
+
+      expect(exported.find((span) => span.name === "inner")!.parentSpanId).toBe(server.spanId);
     });
   });
 });

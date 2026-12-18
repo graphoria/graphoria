@@ -15,6 +15,7 @@ import {
   parseTraceparent,
   setTracer,
   startSpan,
+  traced,
   withActiveSpan,
   withSpan,
 } from "./tracing";
@@ -821,6 +822,46 @@ describe("the process tracer", () => {
 
     expect(seen).toBeDefined();
     expect(await exported(tracer, sent)).toHaveLength(0);
+  });
+
+  it("passes arguments, this and the result through a traced function", async () => {
+    const { tracer, sent } = tracerWith();
+    setTracer(tracer);
+    configureTracing({
+      enabled: true,
+      endpoint: "http://collector:4318",
+      headers: "",
+      serviceName: "graphoria",
+      sampleRatio: 1,
+    });
+    function scale(this: { factor: number }, value: number) {
+      return this.factor * value;
+    }
+
+    const owner = { factor: 3, run: traced("scale", {}, scale) };
+
+    expect(await owner.run(2)).toBe(6);
+    expect((await exported(tracer, sent)).map((span) => span.name)).toEqual(["scale"]);
+  });
+
+  it("marks the span of a traced function that throws, and rethrows", async () => {
+    const { tracer, sent } = tracerWith();
+    setTracer(tracer);
+    configureTracing({
+      enabled: true,
+      endpoint: "http://collector:4318",
+      headers: "",
+      serviceName: "graphoria",
+      sampleRatio: 1,
+    });
+    const failing = traced("fails", {}, () => {
+      throw new Error("no");
+    });
+
+    await expect(failing()).rejects.toThrow("no");
+
+    const [span] = await exported(tracer, sent);
+    expect(span!.status.code).toBe(2);
   });
 
   it("runs the body outside any context when there is no span", () => {

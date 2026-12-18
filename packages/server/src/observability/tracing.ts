@@ -542,6 +542,16 @@ export const withSpan = async <T>(
   return tracer().withSpan(name, options, fn);
 };
 
+/** Wraps `run` so each call runs inside a span; a throw marks the span and rethrows. */
+export const traced = <F extends (...args: never[]) => unknown>(
+  name: string,
+  options: SpanOptions,
+  run: F,
+) =>
+  function (this: ThisParameterType<F>, ...args: Parameters<F>): Promise<Awaited<ReturnType<F>>> {
+    return withSpan(name, options, () => run.apply(this, args) as Awaited<ReturnType<F>>);
+  };
+
 /**
  * Runs `fn` with `span` active, leaving its lifetime to the caller. A span that
  * is never ended is never exported, which is how a websocket upgrade — a

@@ -5,7 +5,7 @@ import { MEMORY_STORE } from "../config/types/cache";
 import { logger } from "../logging";
 import { countTokenRefusal } from "../observability/metrics";
 import { redisStoreOf } from "../singletons/cache/stores";
-import { closeRedisClient, createRedisClient } from "../utils/redis";
+import { closeRedisClient, createRedisClient, redisCommand } from "../utils/redis";
 
 export type TokenState = "active" | "revoked" | "unavailable";
 
@@ -206,7 +206,7 @@ export const retryAfterReconnect = (
   client: TokenRepositoryClient & { readonly connected: boolean },
   waitMs = TOKEN_STORE_RECONNECT_WAIT_MS,
 ): TokenRepositoryClient => {
-  const run = async <T>(command: () => Promise<T>): Promise<T> => {
+  const attempt = async <T>(command: () => Promise<T>): Promise<T> => {
     try {
       return await command();
     } catch (error) {
@@ -219,10 +219,13 @@ export const retryAfterReconnect = (
     }
   };
 
+  const run = <T>(name: string, command: () => Promise<T>): Promise<T> =>
+    redisCommand("token", name, () => attempt(command));
+
   return {
-    hset: (key, fields) => run(() => client.hset(key, fields)),
-    hmget: (key, fields) => run(() => client.hmget(key, fields)),
-    expire: (key, seconds) => run(() => client.expire(key, seconds)),
+    hset: (key, fields) => run("HSET", () => client.hset(key, fields)),
+    hmget: (key, fields) => run("HMGET", () => client.hmget(key, fields)),
+    expire: (key, seconds) => run("EXPIRE", () => client.expire(key, seconds)),
     ping: () => client.ping(),
     close: () => closeRedisClient(client),
   };

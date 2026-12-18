@@ -550,22 +550,26 @@ hand, the same way the Prometheus exposition above is.
 
 ### What is traced
 
-| Span                      | Kind     | Opened by                                               | Attributes                                                                                                                                                             |
-| ------------------------- | -------- | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `<METHOD> <route>`        | server   | The GraphQL, REST, tRPC, AI, MCP and console API routes | `http.request.method`, `http.route`, `url.scheme`, `server.address`, `http.response.status_code`; status `error` from 500 up, with the status as `error.type`          |
-| `graphoria.execute`       | internal | An in-process `execute`                                 | `graphoria.role`                                                                                                                                                       |
-| `graphoria.analyze`       | internal | The GraphQL handler                                     | `graphoria.analysis.cached`                                                                                                                                            |
-| `<type> <operation>`      | internal | The GraphQL handler                                     | `graphql.operation.name`, `graphql.operation.type`, `graphoria.role`                                                                                                   |
-| `db.query`                | client   | Every statement through the executor                    | `db.system`, `db.name`, `db.statement`, plus the operation's name, type and role when it has one                                                                       |
-| `db.procedure`            | client   | A stored-procedure call                                 | `db.system`, `db.name`, `db.operation` — the dotted procedure name, and no statement; `graphoria.procedure.transactional`; on failure `graphoria.procedure.error_code` |
-| `db.commit`               | client   | A stored-procedure commit                               | `db.system`, `db.name`, plus the operation's name, type and role; `graphoria.procedure.error_code` on a refused commit                                                 |
-| `db.rollback`             | client   | A stored-procedure rollback                             | `db.system`, `db.name`, plus the operation's name, type and role                                                                                                       |
-| `db.check`                | client   | A PostgreSQL constraint check                           | `db.system`, `db.name`, plus the operation's name, type and role; `graphoria.procedure.error_code` on a failed check                                                   |
-| `subscription.poll`       | internal | Each poll of a database subscription                    | `graphql.operation.name`, `graphql.operation.type`, `graphoria.role`; status `error` on every failed poll                                                              |
-| `cron.tick`               | internal | Each cron tick                                          | `graphoria.cron.job`                                                                                                                                                   |
-| `queue.publish`           | producer | Each publish to a broker                                | `messaging.system`, `messaging.destination.name`, `graphoria.queue.publisher`                                                                                          |
-| `graphoria.remote_schema` | client   | A remote GraphQL field                                  | `http.request.method`, `server.address`, `http.response.status_code`                                                                                                   |
-| `graphoria.remote_rest`   | client   | A remote REST proxy                                     | `http.request.method`, `server.address`, `http.response.status_code`; status `error` from 500 up, with the status as `error.type`                                      |
+| Span                      | Kind     | Opened by                                                | Attributes                                                                                                                                                                              |
+| ------------------------- | -------- | -------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `<METHOD> <route>`        | server   | The GraphQL, REST, tRPC, AI, MCP and console API routes  | `http.request.method`, `http.route`, `url.scheme`, `server.address`, `http.response.status_code`; status `error` from 500 up, with the status as `error.type`                           |
+| `graphoria.execute`       | internal | An in-process `execute`                                  | `graphoria.role`                                                                                                                                                                        |
+| `graphoria.auth`          | internal | Resolving the caller on a route (not the rate limit)     | `graphoria.auth.method` (`admin_secret`, `token`, `refused` for an authorization or admin-secret header that gave `anonymous`, `none`), `graphoria.role`; never the token or the secret |
+| `<type> <operation>`      | internal | An operation's handler, on REST, tRPC and GraphQL        | `graphoria.operation`, `graphoria.operation.type`, `graphoria.role`; status `error` when the handler throws                                                                             |
+| `hook <name>`             | internal | An operation's `init`, `beforeRequest` or `afterRequest` | `graphoria.hook`, `graphoria.operation`, `graphoria.role`; status `error` when the hook throws                                                                                          |
+| `redis.command`           | client   | A token store, rate limiter or Redis cache command       | `db.system`, `db.operation` (the command: `HMGET`, `EVAL`, `GET`, …), `graphoria.redis.use` (`token`, `rate_limit`, `cache`); never a key, value, script argument or address            |
+| `graphoria.analyze`       | internal | The GraphQL handler                                      | `graphoria.analysis.cached`                                                                                                                                                             |
+| `<type> <operation>`      | internal | The GraphQL handler                                      | `graphql.operation.name`, `graphql.operation.type`, `graphoria.role`                                                                                                                    |
+| `db.query`                | client   | Every statement through the executor                     | `db.system`, `db.name`, `db.statement`, plus the operation's name, type and role when it has one                                                                                        |
+| `db.procedure`            | client   | A stored-procedure call                                  | `db.system`, `db.name`, `db.operation` — the dotted procedure name, and no statement; `graphoria.procedure.transactional`; on failure `graphoria.procedure.error_code`                  |
+| `db.commit`               | client   | A stored-procedure commit                                | `db.system`, `db.name`, plus the operation's name, type and role; `graphoria.procedure.error_code` on a refused commit                                                                  |
+| `db.rollback`             | client   | A stored-procedure rollback                              | `db.system`, `db.name`, plus the operation's name, type and role                                                                                                                        |
+| `db.check`                | client   | A PostgreSQL constraint check                            | `db.system`, `db.name`, plus the operation's name, type and role; `graphoria.procedure.error_code` on a failed check                                                                    |
+| `subscription.poll`       | internal | Each poll of a database subscription                     | `graphql.operation.name`, `graphql.operation.type`, `graphoria.role`; status `error` on every failed poll                                                                               |
+| `cron.tick`               | internal | Each cron tick                                           | `graphoria.cron.job`                                                                                                                                                                    |
+| `queue.publish`           | producer | Each publish to a broker                                 | `messaging.system`, `messaging.destination.name`, `graphoria.queue.publisher`                                                                                                           |
+| `graphoria.remote_schema` | client   | A remote GraphQL field                                   | `http.request.method`, `server.address`, `http.response.status_code`                                                                                                                    |
+| `graphoria.remote_rest`   | client   | A remote REST proxy                                      | `http.request.method`, `server.address`, `http.response.status_code`; status `error` from 500 up, with the status as `error.type`                                                       |
 
 A request roots one trace, `/rest/ai`, `/mcp` and the console's API included; a cron tick and a
 subscription poll each root their own, because neither sits inside one. An in-process `execute`
@@ -720,9 +724,9 @@ that exits any other way loses whatever was still queued.
 
 ### Not traced
 
-Deliberately: **cache lookups**. A hit on the in-process LRU is sub-microsecond, so a span per lookup
-is export volume for a number that is always about zero. Worth revisiting if the Redis cache store
-becomes the common path, where a lookup is real I/O.
+Deliberately: **lookups in the in-process LRU cache**. A hit is sub-microsecond, so a span per lookup
+is export volume for a number that is always about zero. The Redis cache store is traced: each of its
+calls that reaches Redis is a `redis.command` span.
 
 Not covered, which is a gap rather than a decision: statements that **bypass the executor** —
 whatever an operation handler runs itself against a raw pool from `databases` or `repository`, and
@@ -731,4 +735,5 @@ wrapping the pools handed to operator code.
 
 The rows a subscription pushes are covered, unlike in the metrics above: a poll is a unit of work
 with a start, an end and statements under it, so it roots a trace the way a cron tick does. The
-websocket upgrade itself answers no request, so it gets no span.
+websocket upgrade itself answers no request, so it gets no span; what the upgrade runs (the rate
+limit's Redis command) roots its own trace.

@@ -11,6 +11,7 @@ import type { RecordedSpan } from "../__test/spanSink";
 import type { AiPackage, Provider } from "../ai/adapter";
 import type { Tracer } from "./tracing";
 
+import { attributeOf, stringAttribute } from "../__test/spanSink";
 import { configureTracing, createTracer, setTracer } from "./tracing";
 
 // `singletons/env` parses process.env at module load.
@@ -405,5 +406,96 @@ describe("a failed answer carries its trace ID", () => {
         sampleRatio: 1,
       });
     }
+  });
+});
+
+describe("auth, handler, hook and Redis spans", () => {
+  let analyst: string;
+
+  beforeAll(async () => {
+    const { getTokenService } = await import("../singletons/authentication");
+    const pair = await getTokenService().createTokenPair({ sub: "ana", role: "analyst" });
+    analyst = `Bearer ${pair.access_token}`;
+  });
+
+  const named = (spans: RecordedSpan[], name: string) => spans.filter((span) => span.name === name);
+
+  const callers: [string, (token: string) => Record<string, string>, string, string][] = [
+    ["no credential", () => ({}), "none", "anonymous"],
+    [
+      "the admin secret",
+      () => ({ "x-admin-secret": process.env["ADMIN_SECRET"]! }),
+      "admin_secret",
+      "superadmin",
+    ],
+    ["a token", (token) => ({ authorization: token }), "token", "analyst"],
+    ["a wrong admin secret", () => ({ "x-admin-secret": "wrong" }), "refused", "anonymous"],
+    ["a refused token", () => ({ authorization: "Bearer garbage" }), "refused", "anonymous"],
+  ];
+
+  it.each(callers)("spans resolving the caller with %s", async (_label, headers, method, role) => {
+    const resolved = headers(analyst);
+
+    await send("GET", "/rest/report", { headers: resolved });
+    const [auth, ...others] = named(await exportedSpans(), "graphoria.auth");
+
+    expect(others).toEqual([]);
+    expect(stringAttribute(auth!, "graphoria.auth.method")).toBe(method);
+    expect(stringAttribute(auth!, "graphoria.role")).toBe(role);
+  });
+
+  it("spans the handler and the hook under the request's root, on REST", async () => {
+    await send("GET", "/rest/report");
+    const spans = await exportedSpans();
+    const root = spans.find((span) => span.name === "GET rest")!;
+    const handler = named(spans, "query report")[0]!;
+    const hook = named(spans, "hook beforeRequest")[0]!;
+
+    expect(handler.parentSpanId).toBe(root.spanId);
+    expect(stringAttribute(handler, "graphoria.operation")).toBe("report");
+    expect(stringAttribute(handler, "graphoria.operation.type")).toBe("query");
+    expect(stringAttribute(handler, "graphoria.role")).toBe("anonymous");
+    expect(stringAttribute(hook, "graphoria.hook")).toBe("beforeRequest");
+    expect(stringAttribute(hook, "graphoria.operation")).toBe("report");
+    expect(stringAttribute(hook, "graphoria.role")).toBe("anonymous");
+  });
+
+  it("spans the handler under tRPC's root", async () => {
+    await send("GET", "/trpc/report");
+    const spans = await exportedSpans();
+    const root = spans.find((span) => span.name === "GET trpc")!;
+    const handler = named(spans, "query report")[0]!;
+
+    expect(handler.traceId).toBe(root.traceId);
+    expect(stringAttribute(handler, "graphoria.operation")).toBe("report");
+    expect(stringAttribute(handler, "graphoria.role")).toBe("anonymous");
+  });
+
+  it("spans a GraphQL mutation operation under the request's root", async () => {
+    await send("POST", "/graphql", {
+      body: { query: 'mutation { record(input: { note: "x" }) { ok } }' },
+    });
+    const spans = await exportedSpans();
+    const root = spans.find((span) => span.name === "POST graphql")!;
+    const handler = named(spans, "mutation record")[0]!;
+
+    expect(handler.traceId).toBe(root.traceId);
+    expect(stringAttribute(handler, "graphoria.operation")).toBe("record");
+    expect(stringAttribute(handler, "graphoria.operation.type")).toBe("mutation");
+    expect(stringAttribute(handler, "graphoria.role")).toBe("anonymous");
+  });
+
+  it("carries no value, token or key on any span", async () => {
+    await send("GET", "/rest/report?email=ana@acme.test", { headers: { authorization: analyst } });
+    const spans = await exportedSpans();
+    const token = analyst.slice("Bearer ".length);
+    const values = spans.flatMap((span) =>
+      span.attributes.map((entry) => JSON.stringify(entry.value)),
+    );
+
+    expect(spans.length).toBeGreaterThan(0);
+    expect(values.some((value) => value.includes("ana@acme.test"))).toBe(false);
+    expect(values.some((value) => value.includes(token))).toBe(false);
+    expect(attributeOf(spans[0]!, "token")).toBeUndefined();
   });
 });

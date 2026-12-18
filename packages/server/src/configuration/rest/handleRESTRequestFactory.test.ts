@@ -7,6 +7,7 @@ import type { BunRequest } from "bun";
 import { PROCEDURE_HTTP_STATUS, unsafeProcedureError } from "../../databases/core/procedureErrors";
 import { logger } from "../../logging";
 import { configureMetrics, createRegistry, setMetricsRegistry } from "../../observability/metrics";
+import { configureTracing } from "../../observability/tracing";
 import { procedureBlockMessage } from "../gql/procedureBlock";
 import { claimsDigestOf } from "../../utils/sessionVariables";
 
@@ -1490,6 +1491,31 @@ describe("an operation's own code while metrics are off", () => {
 
     expect(operationsEnhanced.report.handler).toBe(handler);
     expect(operationsEnhanced.report.hooks.init).toBe(init);
+  });
+});
+
+describe("an operation's own code while tracing is off", () => {
+  it("is the configured function itself while tracing is off", () => {
+    configureMetrics({ enabled: false });
+    configureTracing({
+      enabled: false,
+      endpoint: "http://collector:4318",
+      headers: "",
+      serviceName: "graphoria",
+      sampleRatio: 1,
+    });
+    const handler = () => ({ ok: true });
+    const init = () => ({ rate: 1 });
+    const beforeRequest = ({ input }: { input: unknown }) => input;
+
+    const { operationsEnhanced } = handleRESTRequestFactory(
+      stubEntities("report", { handler, hooks: { init, beforeRequest } }),
+      stubGql(),
+    );
+
+    expect(operationsEnhanced.report.handler).toBe(handler);
+    expect(operationsEnhanced.report.hooks.init).toBe(init);
+    expect(operationsEnhanced.report.hooks.beforeRequest).toBe(beforeRequest);
   });
 });
 
