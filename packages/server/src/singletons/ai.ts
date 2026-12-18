@@ -14,6 +14,7 @@ import { audit } from "../logging/audit";
 import { recordDocument } from "../observability/documentMetrics";
 import { incMetric, isMetricsEnabled, observeMetric } from "../observability/metrics";
 import { countingErrors } from "../observability/operationErrors";
+import { withSpan } from "../observability/tracing";
 import { S429 } from "../utils/responses";
 import { env } from "./env";
 
@@ -41,6 +42,7 @@ export const makeAiToolDeps = (env: Env): AiToolDeps => ({
   logger,
   incMetric,
   observeMetric,
+  withSpan,
   isMetricsEnabled,
   scoreQueryCost,
   recordDocument,

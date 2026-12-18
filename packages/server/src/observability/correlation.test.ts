@@ -499,3 +499,39 @@ describe("auth, handler, hook and Redis spans", () => {
     expect(attributeOf(spans[0]!, "token")).toBeUndefined();
   });
 });
+
+describe("agent spans", () => {
+  const named = (spans: RecordedSpan[], name: string) => spans.filter((span) => span.name === name);
+
+  it("spans the agent inside its request", async () => {
+    await exportedSpans();
+    await send("POST", "/rest/ai", { body: { prompt: "how many books?" } });
+    const spans = await exportedSpans();
+    const [root] = named(spans, "POST ai");
+    const [agent] = named(spans, "invoke_agent");
+    const [chat] = named(spans, "chat custom");
+    const [tool] = named(spans, "execute_tool graphql_execute");
+    const [analyze] = named(spans, "graphoria.analyze");
+    const [query] = named(spans, "db.query");
+    const parents = new Map(spans.map((span) => [span.spanId, span.parentSpanId]));
+    const below = (span: RecordedSpan, ancestor: RecordedSpan) => {
+      for (let id = span.parentSpanId; id; id = parents.get(id))
+        if (id === ancestor.spanId) return true;
+      return false;
+    };
+
+    expect(new Set(spans.map((span) => span.traceId)).size).toBe(1);
+    expect(agent!.parentSpanId).toBe(root!.spanId);
+    expect(chat!.parentSpanId).toBe(agent!.spanId);
+    expect(tool!.parentSpanId).toBe(agent!.spanId);
+    expect(below(analyze!, tool!)).toBe(true);
+    expect(below(query!, tool!)).toBe(true);
+    expect(agent!.attributes.map(({ key, value }) => [key, value])).toEqual([
+      ["gen_ai.operation.name", { stringValue: "invoke_agent" }],
+      ["gen_ai.provider.name", { stringValue: "custom" }],
+      ["gen_ai.request.model", { stringValue: "custom" }],
+      ["graphoria.role", { stringValue: "anonymous" }],
+    ]);
+    expect(JSON.stringify(spans)).not.toContain("how many books?");
+  });
+});

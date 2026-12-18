@@ -7,6 +7,8 @@ import type { OpenAPIV3_1 } from "openapi-types";
 import type { AuditEvent } from "../../logging/audit";
 import type { McpCaller } from "../adapter";
 
+import { attributeOf, installSpanSink } from "../../__test/spanSink";
+
 const { getSchema } = await import("../../configuration/getSchemas");
 const { StoreMSSQL } = await import("../../__test/dataset/store");
 const { env } = await import("../../singletons/env");
@@ -55,7 +57,7 @@ const routesFor = (resolveCaller: () => Promise<McpCaller>, requireAdminSecret =
 const routesAs = (caller: McpCaller, requireAdminSecret = false) =>
   routesFor(async () => caller, requireAdminSecret);
 
-const listTables = () =>
+const toolCall = (name: string, args: Record<string, unknown>) =>
   new Request("http://localhost/mcp", {
     method: "POST",
     headers: {
@@ -65,10 +67,12 @@ const listTables = () =>
     body: JSON.stringify({
       jsonrpc: "2.0",
       method: "tools/call",
-      params: { name: "list_entities", arguments: { kind: "table" } },
+      params: { name, arguments: args },
       id: 1,
     }),
   });
+
+const listTables = () => toolCall("list_entities", { kind: "table" });
 
 const toolJson = async (response: Response) => {
   const event = (await response.text()).split("\n").find((line) => line.startsWith("data: "))!;
@@ -167,5 +171,42 @@ describe("createMCPRoutes audit", () => {
     await routesAs(adminSecret, true).POST(listTables());
 
     expect(records).toEqual([]);
+  });
+});
+
+describe("createMCPRoutes spans", () => {
+  let sink: ReturnType<typeof installSpanSink>;
+
+  beforeEach(() => {
+    sink = installSpanSink();
+  });
+
+  afterEach(() => sink.restore());
+
+  it("spans a tool call over MCP", async () => {
+    await (await routesAs(anonymous).POST(listTables())).text();
+    const spans = (await sink.spans()).filter((span) => span.name.startsWith("execute_tool"));
+
+    expect(spans.map((span) => span.name)).toEqual(["execute_tool list_entities"]);
+    expect(spans[0]!.attributes.map(({ key, value }) => [key, value])).toEqual([
+      ["gen_ai.operation.name", { stringValue: "execute_tool" }],
+      ["gen_ai.tool.name", { stringValue: "list_entities" }],
+      ["graphoria.tool.via", { stringValue: "mcp" }],
+    ]);
+    expect(spans[0]!.status.code).not.toBe(2);
+    expect(attributeOf(spans[0]!, "kind")).toBeUndefined();
+  });
+
+  it("marks a tool call that answers an error result", async () => {
+    await (
+      await routesAs(anonymous).POST(toolCall("graphql_execute", { query: "{ not valid" }))
+    ).text();
+    const [span, ...others] = (await sink.spans()).filter((entry) =>
+      entry.name.startsWith("execute_tool"),
+    );
+
+    expect(others).toEqual([]);
+    expect(span!.name).toBe("execute_tool graphql_execute");
+    expect(span!.status.code).toBe(2);
   });
 });

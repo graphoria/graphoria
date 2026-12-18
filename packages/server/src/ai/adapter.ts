@@ -14,6 +14,7 @@ import { columnFieldName } from "../databases/transformers/graphqlName";
 import { logger } from "../logging";
 import { recordDocument } from "../observability/documentMetrics";
 import { incMetric, isMetricsEnabled, observeMetric } from "../observability/metrics";
+import { withSpan } from "../observability/tracing";
 
 export type { GetSchemaReturn } from "../configuration/getSchemas";
 
@@ -56,6 +57,7 @@ export type AiToolDeps = {
   logger: typeof logger;
   incMetric: typeof incMetric;
   observeMetric: typeof observeMetric;
+  withSpan: typeof withSpan;
   isMetricsEnabled: typeof isMetricsEnabled;
   scoreQueryCost: typeof scoreQueryCost;
   recordDocument: typeof recordDocument;

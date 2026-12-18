@@ -32,6 +32,7 @@ const deps: AgentDeps = {
   logger,
   incMetric: ((...args: unknown[]) => void counted.push(args)) as AgentDeps["incMetric"],
   observeMetric: ((...args: unknown[]) => void observed.push(args)) as AgentDeps["observeMetric"],
+  withSpan: async (_name, _options, fn) => fn(undefined),
 };
 
 describe("ask — LLM call timeout", () => {
@@ -249,5 +250,167 @@ describe("ask — metrics", () => {
 
     expect(observed).toEqual([duration("success"), duration("success")]);
     expect(counted).toEqual([]);
+  });
+});
+
+describe("ask — spans", () => {
+  type Recorded = {
+    name: string;
+    options: Parameters<AgentDeps["withSpan"]>[1];
+    attributes: Record<string, unknown>;
+    status?: string;
+  };
+  const recorded: Recorded[] = [];
+  const recording: AgentDeps["withSpan"] = async (name, options, fn) => {
+    const entry: Recorded = { name, options, attributes: { ...options.attributes } };
+    recorded.push(entry);
+    const span = {
+      setAttribute: (key: string, value: unknown) => void (entry.attributes[key] = value),
+      setStatus: (status: string) => void (entry.status = status),
+      recordError: () => void (entry.status = "error"),
+    };
+    try {
+      return await fn(span as never);
+    } catch (error) {
+      entry.status = "error";
+      throw error;
+    }
+  };
+  const names = () => recorded.map((entry) => entry.name);
+  const attributes = (name: string, nth = 0) =>
+    recorded.filter((entry) => entry.name === name)[nth]?.attributes;
+
+  beforeEach(() => {
+    recorded.length = 0;
+  });
+  afterEach(() => setProvider(null));
+
+  const queryTool = (execute: () => Promise<unknown>) => ({
+    name: "query_data",
+    description: "",
+    schema: z.object({ filter: z.string() }),
+    execute,
+  });
+  const twoCalls = (
+    first?: { inputTokens: number; outputTokens: number },
+    second?: { inputTokens: number; outputTokens: number },
+  ): Provider => {
+    let calls = 0;
+    return {
+      chat: async () => {
+        calls += 1;
+        return calls === 1
+          ? {
+              content: "",
+              toolCalls: [
+                {
+                  id: "call-1",
+                  function: { name: "query_data", arguments: { filter: "ana@acme.test" } },
+                },
+              ],
+              usage: first,
+            }
+          : { content: "done", toolCalls: [], usage: second };
+      },
+    };
+  };
+
+  it("spans each LLM call with its token usage, and each tool call", async () => {
+    setProvider(
+      twoCalls({ inputTokens: 120, outputTokens: 8 }, { inputTokens: 30, outputTokens: 4 }),
+    );
+    await ask(
+      { ...deps, withSpan: recording },
+      "how many?",
+      [queryTool(async () => "3")],
+      "system",
+      (p) => p,
+    );
+
+    expect(names()).toEqual(["chat custom", "execute_tool query_data", "chat custom"]);
+    expect(attributes("chat custom", 0)).toEqual({
+      "gen_ai.operation.name": "chat",
+      "gen_ai.provider.name": "custom",
+      "gen_ai.request.model": "custom",
+      "gen_ai.usage.input_tokens": 120,
+      "gen_ai.usage.output_tokens": 8,
+    });
+    expect(attributes("chat custom", 1)).toMatchObject({
+      "gen_ai.usage.input_tokens": 30,
+      "gen_ai.usage.output_tokens": 4,
+    });
+    expect(attributes("execute_tool query_data")).toEqual({
+      "gen_ai.operation.name": "execute_tool",
+      "gen_ai.tool.name": "query_data",
+      "graphoria.tool.via": "agent",
+    });
+    expect(recorded.map((entry) => entry.options.kind)).toEqual(["client", "internal", "client"]);
+    expect(JSON.stringify(recorded)).not.toMatch(/how many\?|ana@acme\.test/);
+  });
+
+  it("marks a tool call that throws, and the run goes on", async () => {
+    setProvider(twoCalls());
+    const answer = await ask(
+      { ...deps, withSpan: recording },
+      "q",
+      [
+        queryTool(async () => {
+          throw new Error("secret-detail");
+        }),
+      ],
+      "system",
+      (p) => p,
+    );
+
+    expect(answer).toBe("done");
+    expect(recorded.find((entry) => entry.name === "execute_tool query_data")?.status).toBe(
+      "error",
+    );
+    expect(names()).toEqual(["chat custom", "execute_tool query_data", "chat custom"]);
+    expect(JSON.stringify(recorded)).not.toContain("secret-detail");
+  });
+
+  it("marks a tool call that answers an error result", async () => {
+    setProvider(twoCalls());
+    await ask(
+      { ...deps, withSpan: recording },
+      "q",
+      [queryTool(async () => ({ error: "nope" }))],
+      "system",
+      (p) => p,
+    );
+
+    expect(recorded.find((entry) => entry.name === "execute_tool query_data")?.status).toBe(
+      "error",
+    );
+  });
+
+  it("leaves a validation answer unmarked", async () => {
+    setProvider(twoCalls());
+    await ask(
+      { ...deps, withSpan: recording },
+      "q",
+      [queryTool(async () => ({ data: null, errors: [] }))],
+      "system",
+      (p) => p,
+    );
+
+    expect(
+      recorded.find((entry) => entry.name === "execute_tool query_data")?.status,
+    ).toBeUndefined();
+  });
+
+  it("sets no usage when the provider reports none", async () => {
+    setProvider(twoCalls());
+    await ask(
+      { ...deps, withSpan: recording },
+      "q",
+      [queryTool(async () => "3")],
+      "system",
+      (p) => p,
+    );
+
+    expect(Object.keys(attributes("chat custom", 0)!)).not.toContain("gen_ai.usage.input_tokens");
+    expect(Object.keys(attributes("chat custom", 1)!)).not.toContain("gen_ai.usage.output_tokens");
   });
 });

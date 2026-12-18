@@ -1,7 +1,7 @@
 import type { AgentCaller, AiPackage } from "@graphoria/server";
 
 import { ask } from "./agent/agent";
-import { setProvider as setProviderModule } from "./agent/providers";
+import { providerLabels, setProvider as setProviderModule } from "./agent/providers";
 import { createMCPRoutes as createMCPRoutesModule } from "./mcp";
 import { buildAgentTools } from "./tools/agent";
 
@@ -66,15 +66,29 @@ export const createAgent: AiPackage["createAgent"] = (deps, settings) => {
   // A function replacement: a string one would expand `$&`, `$'` and `$$` in the prompt.
   const wrap = (prompt: string) => settings.promptTemplate.replaceAll("{prompt}", () => prompt);
 
-  return async (prompt: string, { role, session, req }: AgentCaller) => {
+  return async (prompt: string, { role, session, req, roleName }: AgentCaller) => {
     const queries: string[] = [];
-    const answer = await ask(
-      deps,
-      prompt,
-      buildAgentTools(deps, role, { session, req }, (query) => queries.push(query)),
-      settings.systemPrompt,
-      wrap,
-      settings.timeoutMs,
+    const labels = providerLabels();
+    const answer = await deps.withSpan(
+      "invoke_agent",
+      {
+        kind: "internal",
+        attributes: {
+          "gen_ai.operation.name": "invoke_agent",
+          "gen_ai.provider.name": labels.provider,
+          "gen_ai.request.model": labels.model,
+          "graphoria.role": session?.role ?? roleName ?? "anonymous",
+        },
+      },
+      () =>
+        ask(
+          deps,
+          prompt,
+          buildAgentTools(deps, role, { session, req }, (query) => queries.push(query)),
+          settings.systemPrompt,
+          wrap,
+          settings.timeoutMs,
+        ),
     );
     return { answer, queries };
   };
