@@ -587,6 +587,7 @@ export const startTelemetrySeries = ({ tracing }: { tracing: boolean }): void =>
   if (!tracing) return;
   incMetric("graphoria_tracing_spans_dropped_total", { reason: "queue_full" }, 0);
   incMetric("graphoria_tracing_spans_dropped_total", { reason: "export_failed" }, 0);
+  incMetric("graphoria_tracing_spans_dropped_total", { reason: "hold_full" }, 0);
   incMetric("graphoria_tracing_export_failures_total", {}, 0);
 };
 

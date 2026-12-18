@@ -64,6 +64,8 @@ describe.skipIf(!integrationEnabled)("tracing", () => {
           headers: "",
           serviceName: "graphoria",
           sampleRatio: 1,
+          keepErrors: true,
+          keepSlowMs: 0,
         },
       },
     });
@@ -222,6 +224,8 @@ describe.skipIf(!integrationEnabled)("tracing while disabled", () => {
           headers: "",
           serviceName: "graphoria",
           sampleRatio: 1,
+          keepErrors: true,
+          keepSlowMs: 0,
         },
       },
     });

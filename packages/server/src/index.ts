@@ -249,6 +249,8 @@ const bootAnalyzedConfiguration = async (
     serviceName: env.tracing.serviceName,
     sampleRatio: env.tracing.sampleRatio,
     resourceAttributes: env.tracing.resourceAttributes,
+    keepErrors: env.tracing.keepErrors,
+    keepSlowMs: env.tracing.keepSlowMs,
   });
 
   if (env.queryTimeoutMs === 0) {
