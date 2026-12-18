@@ -56,6 +56,8 @@ export type Tracer = {
   active(): SpanContext | undefined;
   /** Sampled, or held for `keepErrors` (until its local root ends) with a span already failed. */
   willExport(context: SpanContext): boolean;
+  /** Marks an unsampled trace failed, so `keepErrors` exports it; no other effect. */
+  keepTrace(context: SpanContext): void;
   flush(): Promise<void>;
 };
 
@@ -433,6 +435,9 @@ export const createTracer = ({
     active: () => store.getStore(),
     willExport: (context) =>
       context.sampled || (!!context.rootId && held.get(context.rootId)?.failed === true),
+    keepTrace: (context) => {
+      if (!context.sampled && context.rootId) markFailed(context.rootId);
+    },
     flush,
   };
 };
@@ -555,6 +560,11 @@ export const exportedTraceId = (
   context: SpanContext | undefined = activeSpanContext(),
 ): string | undefined =>
   enabled && context && tracer().willExport(context) ? context.traceId : undefined;
+
+/** Keeps the trace whose answer is a server failure that no span reports; no span changes. */
+export const keepActiveTrace = (context: SpanContext | undefined = activeSpanContext()): void => {
+  if (enabled && context) tracer().keepTrace(context);
+};
 
 export const flushSpans = (): Promise<void> => {
   if (!enabled) return Promise.resolve();

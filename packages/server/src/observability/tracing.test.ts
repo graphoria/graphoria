@@ -10,6 +10,7 @@ import {
   exportedTraceId,
   flushSpans,
   formatTraceparent,
+  keepActiveTrace,
   parseResourceAttributes,
   parseTraceparent,
   setTracer,
@@ -885,5 +886,62 @@ describe("the process tracer", () => {
     } finally {
       fetched.mockRestore();
     }
+  });
+
+  describe("keepActiveTrace", () => {
+    const on = (keepErrors: boolean, sampleRatio = 0) =>
+      configureTracing({
+        enabled: true,
+        endpoint: "http://collector:4318",
+        headers: "",
+        serviceName: "graphoria",
+        sampleRatio,
+        keepErrors,
+      });
+
+    afterEach(() =>
+      configureTracing({
+        enabled: false,
+        endpoint: "http://collector:4318",
+        headers: "",
+        serviceName: "graphoria",
+        sampleRatio: 1,
+      }),
+    );
+
+    it("makes an unsampled trace exported, and changes no span", async () => {
+      const fetched = spyOn(globalThis, "fetch").mockImplementation((async () => ({
+        ok: true,
+      })) as unknown as typeof fetch);
+      try {
+        on(true);
+        await withSpan("root", {}, () => {
+          expect(exportedTraceId()).toBeUndefined();
+          keepActiveTrace();
+          expect(exportedTraceId()).toBe(activeSpanContext()!.traceId);
+        });
+        await flushSpans();
+      } finally {
+        fetched.mockRestore();
+      }
+    });
+
+    it("does nothing while keepErrors is off, or while tracing is off", async () => {
+      on(false);
+      await withSpan("root", {}, () => {
+        keepActiveTrace();
+        expect(exportedTraceId()).toBeUndefined();
+      });
+      configureTracing({
+        enabled: false,
+        endpoint: "http://collector:4318",
+        headers: "",
+        serviceName: "graphoria",
+        sampleRatio: 1,
+      });
+      expect(() =>
+        keepActiveTrace({ traceId: "a".repeat(32), spanId: "b".repeat(16), sampled: false }),
+      ).not.toThrow();
+    });
   });
 });

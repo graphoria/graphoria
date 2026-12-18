@@ -124,3 +124,12 @@ describe("S304", () => {
     expect(res.headers.get("Access-Control-Allow-Headers")).toBe("*");
   });
 });
+
+describe("ClientResponse errorBody", () => {
+  it("keeps the body of a failed answer, and of no other", () => {
+    expect(new S400({ errors: ["x"] }).errorBody).toEqual({ errors: ["x"] });
+    expect(new S429(1000).errorBody).toEqual({ errors: [{ message: "Rate limit exceeded" }] });
+    expect(new S200({ data: 1 }).errorBody).toBeUndefined();
+    expect(new S400(null).errorBody).toBeUndefined();
+  });
+});

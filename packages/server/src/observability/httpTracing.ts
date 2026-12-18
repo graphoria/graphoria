@@ -1,6 +1,13 @@
 import type { Span } from "./tracing";
 
-import { isTracingEnabled, parseTraceparent, startSpan, withActiveSpan } from "./tracing";
+import { ClientResponse } from "../utils/responses";
+import {
+  exportedTraceId,
+  isTracingEnabled,
+  parseTraceparent,
+  startSpan,
+  withActiveSpan,
+} from "./tracing";
 
 /**
  * The same answer, its body read from the original only as the caller reads it,
@@ -44,6 +51,34 @@ const endingWithBody = (response: Response, body: ReadableStream<Uint8Array>, sp
   );
 };
 
+export type TraceIdPlacement = "body" | "extensions";
+
+export const withTraceId = (body: object, traceId: string, at: TraceIdPlacement): object => {
+  if (at === "body") return { ...body, traceId };
+
+  const { extensions } = body as { extensions?: object };
+
+  return { ...body, extensions: { ...extensions, traceId } };
+};
+
+const withTraceIdIn = (
+  response: Response,
+  traceId: string | undefined,
+  at?: TraceIdPlacement | false,
+) => {
+  if (at === false || !traceId || !(response instanceof ClientResponse) || !response.errorBody)
+    return response;
+
+  const headers = new Headers(response.headers);
+  headers.delete("content-length");
+
+  return new Response(JSON.stringify(withTraceId(response.errorBody, traceId, at ?? "body")), {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+};
+
 /**
  * Wraps a route handler so the request roots a trace. The span is named for the
  * mounted route, never the URL: a path carries identifiers and a query string
@@ -60,7 +95,7 @@ export const withHttpTracing =
   <Req extends Request, Args extends unknown[]>(
     route: string,
     handler: (req: Req, ...args: Args) => Response | undefined | Promise<Response | undefined>,
-    options?: { untilBodyEnds?: boolean },
+    options?: { traceIdAt?: TraceIdPlacement | false; untilBodyEnds?: boolean },
   ) =>
   async (req: Req, ...args: Args): Promise<Response | undefined> => {
     if (!isTracingEnabled()) return handler(req, ...args);
@@ -89,11 +124,12 @@ export const withHttpTracing =
           span?.setStatus("error");
           span?.setAttribute("error.type", String(response.status));
         }
-        if (options?.untilBodyEnds && response.body) {
-          return endingWithBody(response, response.body, span);
+        const answer = withTraceIdIn(response, exportedTraceId(span?.context), options?.traceIdAt);
+        if (options?.untilBodyEnds && answer.body) {
+          return endingWithBody(answer, answer.body, span);
         }
         span?.end();
-        return response;
+        return answer;
       } catch (error) {
         span?.recordError(error);
         span?.end();

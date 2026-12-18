@@ -626,6 +626,25 @@ something a log line needs. With tracing off no field is added. A `mixin` in the
 `configureLogging` keeps running and its fields win; a pino instance passed to `configureLogging`
 is used as given, so set `mixin: traceLogFields` on it (see the [API reference](./API_REFERENCE.md)).
 
+A failed answer that Graphoria builds carries the trace's ID, so a caller's error report leads to
+the trace:
+
+| Surface                                          | Failed answer                                                               | Where the ID goes    |
+| ------------------------------------------------ | --------------------------------------------------------------------------- | -------------------- |
+| REST (`/rest/*`, `/rest/ai`) and the console API | A status of 400 or more                                                     | `traceId`            |
+| GraphQL (`/graphql`)                             | A status of 400 or more, and a `200` that reports a failed stored procedure | `extensions.traceId` |
+| tRPC                                             | Every error                                                                 | `error.data.traceId` |
+
+The ID appears only when the trace will be exported: it is sampled, or one of its spans has failed
+and `TRACING_KEEP_ERRORS` keeps it. An ID in an answer therefore always leads to a trace. A `400` with
+no failed span, in an unsampled trace, carries none, and neither does a trace kept for its length
+alone, which is decided after the answer. A remote REST API's own answer, MCP's messages and
+WebSocket messages never carry one, and no status changes. With tracing off no answer changes.
+
+There is no response header. The W3C `traceresponse` header is still a draft, a browser reads a
+header only when `Access-Control-Expose-Headers` lists it (Graphoria sets none), and clients that
+report an error read the body.
+
 ### Sampling
 
 The sampler is head-based and decides once, at the root of a trace; a child never re-samples, so a

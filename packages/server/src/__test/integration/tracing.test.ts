@@ -156,6 +156,25 @@ describe.skipIf(!integrationEnabled)("tracing", () => {
     expect(JSON.stringify(spans)).not.toContain(SENTINEL);
   });
 
+  it("puts the trace ID in the extensions of a failed stored procedure's 200", async () => {
+    bodies.length = 0;
+
+    const field = fieldName("pg", "app", "sp_log_then_raise");
+    const response = await started.context.gqlRaw(`mutation { ${field}(p_id: 9) }`, undefined, {
+      admin: true,
+    });
+    const body = (await response.json()) as {
+      errors: { extensions: { code: string } }[];
+      extensions?: { traceId?: string };
+    };
+    const traceIds = new Set((await exported()).map((span) => span.traceId));
+
+    expect(response.status).toBe(200);
+    expect(body.errors[0]!.extensions.code).toBe("PROCEDURE_ERROR");
+    expect(traceIds.size).toBe(1);
+    expect(body.extensions?.traceId).toBe([...traceIds][0]!);
+  });
+
   it("continues an inbound traceparent", async () => {
     bodies.length = 0;
 

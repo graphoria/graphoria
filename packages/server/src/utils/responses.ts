@@ -12,8 +12,15 @@ const setClientHeaders = (headers: Headers) => {
 };
 
 export class ClientResponse extends Response {
+  /** The body of an answer whose status is 400 or more: what a trace ID is added to. */
+  readonly errorBody?: object;
+
   constructor(body?: object | null, init?: ResponseInit) {
     super(body ? JSON.stringify(body) : null, init);
+
+    if (body && typeof body === "object" && !Array.isArray(body) && (init?.status ?? 0) >= 400) {
+      this.errorBody = body;
+    }
 
     setClientHeaders(this.headers);
   }

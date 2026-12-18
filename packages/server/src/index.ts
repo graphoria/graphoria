@@ -75,10 +75,10 @@ import {
   startAlertSeries,
   startTelemetrySeries,
 } from "./observability/metrics";
-import { configureTracing, flushSpans } from "./observability/tracing";
+import { configureTracing, exportedTraceId, flushSpans } from "./observability/tracing";
 import { withHttpMetrics } from "./observability/httpMetrics";
 import { startRuntimeMetrics } from "./observability/runtimeMetrics";
-import { withHttpTracing } from "./observability/httpTracing";
+import { withHttpTracing, withTraceId } from "./observability/httpTracing";
 import { createMetricsRoute } from "./observability/metricsRoute";
 import { cliWorkerChannel, createWorkerMetrics } from "./observability/workerMetrics";
 import {
@@ -718,6 +718,7 @@ const createGraphQLServer = async (env: Env) => {
               }
             }),
           ),
+          { traceIdAt: "extensions" },
         ),
         POST: withHttpTracing(
           "graphql",
@@ -740,7 +741,14 @@ const createGraphQLServer = async (env: Env) => {
                   })),
                 });
 
-              return new S200(await gql.handler(query, variables, req, session, { operationName }));
+              const result = await gql.handler(query, variables, req, session, { operationName });
+              const traceId = exportedTraceId();
+
+              return new S200(
+                traceId && Array.isArray(result?.errors) && result.errors.length > 0
+                  ? withTraceId(result, traceId, "extensions")
+                  : result,
+              );
             } catch (error) {
               const message = (error as Error)?.message;
 
@@ -751,6 +759,7 @@ const createGraphQLServer = async (env: Env) => {
               }
             }
           }),
+          { traceIdAt: "extensions" },
         ),
       };
     }
@@ -805,7 +814,7 @@ const createGraphQLServer = async (env: Env) => {
       // answer 405 without resolving one, so they stay keyed by address. A tool
       // call writes its answer to the stream after the route returns.
       routes[mcpPath] = {
-        POST: withHttpTracing("mcp", mcpRoutes.POST, { untilBodyEnds: true }),
+        POST: withHttpTracing("mcp", mcpRoutes.POST, { traceIdAt: false, untilBodyEnds: true }),
         GET: withRateLimit(mcpRoutes.GET),
         DELETE: withRateLimit(mcpRoutes.DELETE),
       };

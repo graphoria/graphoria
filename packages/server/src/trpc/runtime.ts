@@ -16,6 +16,7 @@ import {
 } from "../databases/core/procedureErrors";
 import { logger } from "../logging";
 import { incMetric } from "../observability/metrics";
+import { exportedTraceId, keepActiveTrace } from "../observability/tracing";
 import { S200, setCorsHeaders } from "../utils/responses";
 import { claimsDigestOf } from "../utils/sessionVariables";
 
@@ -64,10 +65,22 @@ const TRPC_CODE_OF_STATUS = {
 // isDev false: a stack is never sent.
 const t = initTRPC.context<TRPCContext>().create({
   isDev: false,
-  errorFormatter: ({ shape, error }) =>
-    error.cause instanceof ProcedureReason
-      ? { ...shape, data: { ...shape.data, reason: error.cause.code } }
-      : shape,
+  errorFormatter: ({ shape, error }) => {
+    if (shape.data.httpStatus >= 500) keepActiveTrace();
+    const traceId = exportedTraceId();
+    const reason = error.cause instanceof ProcedureReason ? error.cause.code : undefined;
+
+    return reason === undefined && traceId === undefined
+      ? shape
+      : {
+          ...shape,
+          data: {
+            ...shape.data,
+            ...(reason === undefined ? {} : { reason }),
+            ...(traceId === undefined ? {} : { traceId }),
+          },
+        };
+  },
 });
 
 // `name` too, as tRPC itself checks: a second copy of the package still throws a TRPCError.

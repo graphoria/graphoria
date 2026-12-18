@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
+import { S400, S429, S503 } from "../utils/responses";
 import { configureTracing, createTracer, formatTraceparent, setTracer } from "./tracing";
 import { withHttpTracing } from "./httpTracing";
 
@@ -234,5 +235,94 @@ describe("withHttpTracing", () => {
     expect(await withHttpTracing("mcp", () => response, { untilBodyEnds: true })(request())).toBe(
       response,
     );
+  });
+
+  describe("trace ID in a failed answer", () => {
+    const useRatio = (sampleRatio: number) => {
+      sent.length = 0;
+      tracer = createTracer({
+        endpoint: "http://collector:4318",
+        serviceName: "graphoria",
+        serviceVersion: "1.2.3",
+        exportIntervalMs: 0,
+        sampleRatio,
+        keepErrors: true,
+        send: async (_url, init) => {
+          sent.push(init.body);
+        },
+      });
+      setTracer(tracer);
+    };
+
+    it("adds the trace ID to a failed answer Graphoria built, keeping its status and headers", async () => {
+      const response = (await withHttpTracing("rest", () => new S429(2000))(request()))!;
+      const body = await response.json();
+      const [span] = await spans();
+
+      expect(body.traceId).toBe(span!.traceId);
+      expect(body.errors).toEqual([{ message: "Rate limit exceeded" }]);
+      expect(response.status).toBe(429);
+      expect(response.headers.get("Retry-After")).toBe("2");
+      expect(response.headers.get("Content-Type")).toBe("application/json");
+      expect(response.headers.get("content-length")).toBeNull();
+    });
+
+    it("puts it under extensions when asked to", async () => {
+      const response = (await withHttpTracing(
+        "graphql",
+        () => new S400({ errors: [{ message: "x" }], extensions: { a: 1 } }),
+        { traceIdAt: "extensions" },
+      )(request()))!;
+      const body = await response.json();
+      const [span] = await spans();
+
+      expect(body.extensions).toEqual({ a: 1, traceId: span!.traceId });
+      expect(body.traceId).toBeUndefined();
+    });
+
+    it("adds nothing when traceIdAt is false", async () => {
+      const response = (await withHttpTracing("mcp", () => new S429(1000), { traceIdAt: false })(
+        request(),
+      ))!;
+
+      expect(await response.json()).toEqual({ errors: [{ message: "Rate limit exceeded" }] });
+      expect(await spans()).toHaveLength(1);
+    });
+
+    it("leaves a body it did not build alone", async () => {
+      const text = '{"error":"upstream"}';
+      const response = (await withHttpTracing(
+        "rest",
+        () => new Response(text, { status: 500, headers: { "content-type": "application/json" } }),
+      )(request()))!;
+
+      expect(await response.text()).toBe(text);
+    });
+
+    it("adds nothing to an answer whose trace will not be exported", async () => {
+      useRatio(0);
+
+      const response = (await withHttpTracing(
+        "rest",
+        () => new S400({ errors: ["x"] }),
+      )(request()))!;
+
+      expect(await response.json()).toEqual({ errors: ["x"] });
+      expect(await spans()).toHaveLength(0);
+    });
+
+    it("adds it to the 5xx answer of an unsampled trace, which that answer keeps", async () => {
+      useRatio(0);
+
+      const response = (await withHttpTracing(
+        "rest",
+        () => new S503({ errors: ["x"] }),
+      )(request()))!;
+      const body = await response.json();
+      const exported = await spans();
+
+      expect(exported).toHaveLength(1);
+      expect(body.traceId).toBe(exported[0]!.traceId);
+    });
   });
 });

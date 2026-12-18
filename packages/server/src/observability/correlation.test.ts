@@ -272,3 +272,138 @@ describe("one trace per request", () => {
     expect(atTheEnd.map((span) => span.name)).toEqual(["POST mcp"]);
   });
 });
+
+type Answer = {
+  traceId?: string;
+  extensions?: { traceId?: string };
+  error?: { data?: { traceId?: string } };
+};
+
+describe("a failed answer carries its trace ID", () => {
+  const thrower: Provider = {
+    chat: async () => {
+      throw new Error("provider down");
+    },
+  };
+
+  const failing = [
+    ["GET", "/rest/bad-handler", undefined, 401, (body: Answer) => body.traceId],
+    ["GET", "/rest/nope", undefined, 404, (body: Answer) => body.traceId],
+    ["POST", "/rest/ai", { prompt: "x" }, 400, (body: Answer) => body.traceId],
+    ["POST", "/graphql", { query: "{ nope }" }, 400, (body: Answer) => body.extensions?.traceId],
+    ["GET", "/trpc/badHandler", undefined, 500, (body: Answer) => body.error?.data?.traceId],
+    [
+      "POST",
+      "/_console/api/ai",
+      { prompt: "x", role: "ghost" },
+      400,
+      (body: Answer) => body.traceId,
+    ],
+  ] as const;
+
+  it.each(failing)("%s %s carries the trace ID", async (method, path, body, status, at) => {
+    ai.setProvider(thrower);
+    try {
+      const response = await send(method, path, body === undefined ? undefined : { body });
+      const spans = await exportedSpans();
+      const traceIds = new Set(spans.map((span) => span.traceId));
+
+      expect(response.status).toBe(status);
+      expect(traceIds.size).toBe(1);
+      expect(at(await response.json())).toBe([...traceIds][0]!);
+    } finally {
+      ai.setProvider(provider);
+    }
+  });
+
+  describe("at ratio 0, keeping the failed", () => {
+    let first: Tracer;
+
+    beforeAll(() => {
+      first = tracer;
+      tracer = createTracer({
+        endpoint: "http://collector:4318",
+        serviceName: "graphoria",
+        serviceVersion: "test",
+        exportIntervalMs: 0,
+        sampleRatio: 0,
+        keepErrors: true,
+        send: async (_url, init) => {
+          bodies.push(init.body);
+        },
+      });
+      setTracer(tracer);
+    });
+
+    afterAll(() => {
+      tracer = first;
+      setTracer(first);
+    });
+
+    it("leaves a 400 with no failed span without an ID, and exports nothing", async () => {
+      const response = await send("POST", "/graphql", { body: { query: "{ nope }" } });
+      const body = await response.json();
+
+      expect(response.status).toBe(400);
+      expect(body.extensions?.traceId).toBeUndefined();
+      expect(await exportedSpans()).toEqual([]);
+    });
+
+    it("gives a tRPC 500 an ID, and exports its trace", async () => {
+      const response = await send("GET", "/trpc/badHandler");
+      const body = (await response.json()) as Answer;
+      const traceIds = new Set((await exportedSpans()).map((span) => span.traceId));
+
+      expect(response.status).toBe(500);
+      expect(traceIds.size).toBe(1);
+      expect(body.error?.data?.traceId).toBe([...traceIds][0]!);
+    });
+
+    it("gives a tRPC 4xx with no failed span no ID, and exports nothing", async () => {
+      const response = await send("GET", "/trpc/report", {
+        headers: { "x-admin-secret": "wrong" },
+      });
+      const body = (await response.json()) as Answer;
+
+      expect(response.status).toBeLessThan(500);
+      expect(body.error?.data?.traceId).toBeUndefined();
+      expect(await exportedSpans()).toEqual([]);
+    });
+
+    it("gives a request that fails in the database an ID, and exports its trace", async () => {
+      const response = await send("POST", "/graphql", {
+        body: { query: "{ main_doomed { id } }" },
+      });
+      const body = await response.json();
+      const traceIds = new Set((await exportedSpans()).map((span) => span.traceId));
+
+      expect(response.status).toBe(400);
+      expect(traceIds.size).toBe(1);
+      expect(body.extensions.traceId).toBe([...traceIds][0]!);
+    });
+  });
+
+  it("changes no answer while tracing is off", async () => {
+    configureTracing({
+      enabled: false,
+      endpoint: "http://collector:4318",
+      headers: "",
+      serviceName: "graphoria",
+      sampleRatio: 1,
+    });
+    try {
+      const response = await send("GET", "/rest/bad-handler");
+
+      expect(response.status).toBe(401);
+      expect(await response.json()).toEqual({ errors: ["no"] });
+    } finally {
+      configureTracing({
+        enabled: true,
+        endpoint: "http://collector:4318",
+        headers: "",
+        serviceName: "graphoria",
+        sampleRatio: 1,
+      });
+    }
+  });
+});

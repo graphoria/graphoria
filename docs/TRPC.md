@@ -153,6 +153,8 @@ A query operation whose stored procedure fails throws, and its `afterRequest` do
 
 The messages and codes are those of [Stored procedures](./CONFIGURATION.md#failures): a message never carries SQL, argument values or object names, except the text a procedure raises itself. A commit whose outcome is unknown throws `INTERNAL_SERVER_ERROR` with the message `Stored procedure transaction could not be completed` and `data.reason` `INTERNAL_ERROR`, a handler operation's too when its `gqlQuery` meets one and the handler lets it through. No other error carries `data.reason`.
 
+While tracing is on, an error also carries `data.traceId`, the request's W3C trace ID, beside `data.reason` and only when its trace is exported (see [Correlation](./OBSERVABILITY.md#correlation)). `TRPCRouterOf` types it as `string | undefined`.
+
 `TRPCRouterOf` types `data.reason` as `ProcedureErrorCode | undefined`, and `@graphoria/server/trpc` exports `ProcedureErrorCode`. With the `archiveOrder` operation of [Operations](./OPERATIONS.md#when-a-stored-procedure-fails):
 
 ```typescript
