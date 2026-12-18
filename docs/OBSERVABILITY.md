@@ -603,6 +603,16 @@ span they opened, so a remote service's spans join the same trace.
 A caller can forge a trace id and cost your trace store an entry. That is the exposure every
 OTel-instrumented service accepts, and the sampler below bounds the volume.
 
+### Correlation
+
+While tracing is on, every log record written inside a span carries `trace_id` (32 hex digits) and
+`span_id` (16), so a log line links to its trace. They are written whether or not the span is
+sampled: a sampled-out request still logs its trace id, and the id is the same one a caller's
+`traceparent` carried. There is no `trace_flags` field, because the sampling decision is not
+something a log line needs. With tracing off no field is added. A `mixin` in the options given to
+`configureLogging` keeps running and its fields win; a pino instance passed to `configureLogging`
+is used as given, so set `mixin: traceLogFields` on it (see the [API reference](./API_REFERENCE.md)).
+
 ### Sampling
 
 The sampler is head-based and decides once, at the root of a trace; a child never re-samples, so a

@@ -13,7 +13,13 @@ const PINO = Bun.resolveSync("pino", import.meta.dir);
 const WARNING =
   "custom logger ignored: a logger was created before configureLogging or Env.logger took effect, so the default logger stays in use; pass Env.logger to the process's first boot, or call configureLogging before it";
 
-type Line = { level: number; component?: string; msg: string };
+type Line = {
+  level: number;
+  component?: string;
+  msg: string;
+  trace_id?: string;
+  span_id?: string;
+};
 
 let dir: string;
 
@@ -136,4 +142,68 @@ await graphoria.${factory}({
     },
     15_000,
   );
+});
+
+describe("trace fields", () => {
+  const TRACING = `const { configureTracing, withSpan, traceLogFields } = await src("observability/tracing.ts");
+configureTracing({ enabled: true, endpoint: "http://127.0.0.1:9", headers: "", serviceName: "t", sampleRatio: 0 });`;
+
+  it("names the active span in every record while tracing is on, sampled or not", () => {
+    const { stdout } = inFreshProcess(`const { logger } = await src("logging/index.ts");
+${TRACING}
+logger("a").info("outside");
+await withSpan("root", {}, async () => logger("a").child({ x: 1 }).info("inside"));`);
+
+    expect(stdout[0]).not.toHaveProperty("trace_id");
+    expect(stdout[1]).toMatchObject({
+      msg: "inside",
+      trace_id: expect.stringMatching(/^[0-9a-f]{32}$/),
+      span_id: expect.stringMatching(/^[0-9a-f]{16}$/),
+    });
+    expect(stdout[1]).not.toHaveProperty("trace_flags");
+  });
+
+  it("adds nothing while tracing is off", () => {
+    const { stdout } = inFreshProcess(`const { logger } = await src("logging/index.ts");
+const { configureTracing, withSpan } = await src("observability/tracing.ts");
+configureTracing({ enabled: false, endpoint: "http://127.0.0.1:9", headers: "", serviceName: "t", sampleRatio: 0 });
+await withSpan("root", {}, async () => logger("a").info("inside"));`);
+
+    expect(stdout[0]).not.toHaveProperty("trace_id");
+    expect(stdout[0]).not.toHaveProperty("span_id");
+  });
+
+  it("keeps a mixin passed in options, whose fields win", () => {
+    const { stdout } =
+      inFreshProcess(`const { configureLogging, logger } = await src("logging/index.ts");
+configureLogging({ level: "info", mixin: () => ({ trace_id: "mine", tenant: "t1" }) });
+${TRACING}
+await withSpan("root", {}, async () => logger("a").info("inside"));`);
+
+    expect(stdout[0]).toMatchObject({
+      trace_id: "mine",
+      tenant: "t1",
+      span_id: expect.stringMatching(/^[0-9a-f]{16}$/),
+    });
+  });
+
+  it("leaves a pino instance as it is, and traceLogFields gives it the fields", () => {
+    const plain =
+      inFreshProcess(`const { configureLogging, logger } = await src("logging/index.ts");
+configureLogging(custom("plain"));
+${TRACING}
+await withSpan("root", {}, async () => logger("a").info("inside"));`);
+    expect(plain.lines.plain?.[0]).not.toHaveProperty("trace_id");
+
+    const wired =
+      inFreshProcess(`const { configureLogging, logger } = await src("logging/index.ts");
+const { traceLogFields: fields } = await src("observability/tracing.ts");
+configureLogging(pino({ level: "info", mixin: fields }, { write: (line) => (lines.wired ??= []).push(JSON.parse(line)) }));
+${TRACING}
+await withSpan("root", {}, async () => logger("a").info("inside"));`);
+    expect(wired.lines.wired?.[0]).toMatchObject({
+      trace_id: expect.stringMatching(/^[0-9a-f]{32}$/),
+      span_id: expect.stringMatching(/^[0-9a-f]{16}$/),
+    });
+  });
 });

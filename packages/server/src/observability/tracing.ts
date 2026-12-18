@@ -3,7 +3,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { Logger } from "pino";
 
 import { version } from "../../package.json";
-import { logger } from "../logging";
+import { logger, setTraceLogFields } from "../logging";
 import { incMetric } from "./metrics";
 
 export type SpanKind = "internal" | "server" | "client" | "producer" | "consumer";
@@ -424,6 +424,13 @@ export const configureTracing = (next: {
       : {},
   };
   instance = null;
+  setTraceLogFields(next.enabled ? traceLogFields : null);
+};
+
+/** The active span's ids, for a log record: `{}` outside a span or while tracing is off. */
+export const traceLogFields = (): { trace_id?: string; span_id?: string } => {
+  const span = activeSpanContext();
+  return span ? { trace_id: span.traceId, span_id: span.spanId } : {};
 };
 
 /** Test seam: pass `null` to drop the process tracer and its queued spans. */

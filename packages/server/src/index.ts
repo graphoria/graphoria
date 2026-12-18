@@ -90,6 +90,7 @@ import {
 
 // Re-export for consumers
 export { configureLogging };
+export { traceLogFields } from "./observability/tracing";
 
 export type {
   QueueAdapter,
