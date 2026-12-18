@@ -1,8 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from "bun:test";
 
 import type { RemoteRESTResolved, RemoteRESTRoute } from "./types";
 
 import { attributeOf, installSpanSink, stringAttribute } from "../__test/spanSink";
+import { logger } from "../logging";
 import { configureMetrics, createRegistry, setMetricsRegistry } from "../observability/metrics";
 import { recordRemoteFailure } from "../observability/operationErrors";
 import { startSpan, withActiveSpan } from "../observability/tracing";
@@ -457,4 +458,78 @@ describe("Remote REST Proxy — a failed call in /metrics", () => {
       ]);
     },
   );
+});
+
+describe("Remote REST Proxy — a failed call in the log", () => {
+  const originalFetch = globalThis.fetch;
+  const resolved = { ...baseResolved, config: { ...baseResolved.config, name: "far" } };
+  const warn = spyOn(logger("remote-rest"), "warn");
+
+  beforeEach(() => {
+    warn.mockClear();
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  const call = (method: string, signal?: AbortSignal) =>
+    proxyRemoteRESTRequest(
+      makeRoute(method, "/users/{id}"),
+      resolved,
+      new Request("http://localhost:3000/rest/far/users/7", {
+        method: method.toUpperCase(),
+        body: method === "get" ? undefined : "{}",
+        signal,
+      }),
+      { id: "7" },
+      "key=s3cret",
+    );
+
+  it("names a remote API that did not answer, without its URL", async () => {
+    globalThis.fetch = mock(async () => {
+      throw Object.assign(new TypeError("ECONNREFUSED: Unable to connect"), {
+        code: "ECONNREFUSED",
+        path: "https://api.test/users/7?key=s3cret",
+      });
+    }) as unknown as typeof globalThis.fetch;
+
+    const sink = installSpanSink();
+    try {
+      await call("get");
+
+      expect(warn.mock.calls).toEqual([
+        [{ remote: "far", method: "GET", error: "ECONNREFUSED" }, "remote REST API failed"],
+      ]);
+      expect(JSON.stringify(warn.mock.calls)).not.toMatch(/users\/7|s3cret/);
+      const spans = await sink.spans();
+      expect(spans.map((span) => span.name)).toEqual(["graphoria.remote_rest"]);
+      expect(JSON.stringify(spans)).not.toMatch(/users\/7|s3cret/);
+    } finally {
+      sink.restore();
+    }
+  });
+
+  it("names a remote API that answered 503, and says nothing of a 404", async () => {
+    globalThis.fetch = mock(async () => new Response("no", { status: 503 })) as never;
+    await call("get");
+    globalThis.fetch = mock(async () => new Response("no", { status: 404 })) as never;
+    await call("get");
+
+    expect(warn.mock.calls).toEqual([
+      [{ remote: "far", method: "GET", status: 503 }, "remote REST API failed"],
+    ]);
+  });
+
+  it("says nothing when the caller hung up during an upload", async () => {
+    const caller = new AbortController();
+    globalThis.fetch = mock(async () => {
+      caller.abort();
+      throw new DOMException("The connection was closed.", "AbortError");
+    }) as unknown as typeof globalThis.fetch;
+
+    await call("post", caller.signal);
+
+    expect(warn.mock.calls).toEqual([]);
+  });
 });

@@ -291,7 +291,7 @@ describe.skipIf(!integrationEnabled)("auth · redis", () => {
       const pair = await service.createTokenPair({ sub: USERNAME, role: ROLE, claims: {} });
 
       await expect(service.refreshAccessToken(pair.refresh_token)).rejects.toThrow(
-        /revoked|reuse/i,
+        /Token store unavailable/,
       );
     });
 

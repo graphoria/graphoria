@@ -1,8 +1,9 @@
-import { afterEach, describe, expect, it, setSystemTime } from "bun:test";
+import { afterEach, describe, expect, it, mock, setSystemTime, spyOn } from "bun:test";
 import { generateKeys } from "paseto-ts/v4";
 
 import type { TokenRepository } from "./tokenRepository";
 
+import { logger } from "../logging";
 import { configureMetrics, createRegistry, setMetricsRegistry } from "../observability/metrics";
 import { countingErrors } from "../observability/operationErrors";
 import { EnvZod } from "../types/env";
@@ -27,11 +28,18 @@ const createFakeRepo = (): FakeRepo => {
       revoked.add(jti);
     },
     isRevoked: async (jti) => revoked.has(jti),
-    checkRefresh: async (jti) => ({ isUsed: used.has(jti), isRevoked: revoked.has(jti) }),
+    revocationState: async (jti) => (revoked.has(jti) ? "revoked" : "active"),
+    checkRefresh: async (jti) => ({
+      isUsed: used.has(jti),
+      isRevoked: revoked.has(jti),
+      unavailable: false,
+    }),
     revokeUserRefreshTokens: async (name) => {
       cutoffs.set(name, Math.floor(Date.now() / 1000));
     },
     isUserRefreshTokenRevoked: async (name, issuedAt) => (cutoffs.get(name) ?? -1) >= issuedAt,
+    userRefreshState: async (name, issuedAt) =>
+      (cutoffs.get(name) ?? -1) >= issuedAt ? "revoked" : "active",
     ping: async () => true,
   };
   return repo;
@@ -393,6 +401,78 @@ describe("PASETO Service - key rotation", () => {
     });
   });
 });
+
+describe.each(["local", "public"] as const)(
+  "PASETO Service - v4.%s - token store outage",
+  (mode) => {
+    const envMock = EnvZod.parse({
+      ...baseEnv,
+      PASETO_LOCAL_KEY: localKey,
+      PASETO_SECRET_KEY: secretKey,
+      PASETO_PUBLIC_KEY: publicKey,
+    });
+
+    const recorded = () => {
+      const warn = mock();
+      spyOn(logger("auth"), "child").mockReturnValue({
+        warn,
+        debug: () => {},
+        error: () => {},
+      } as unknown as ReturnType<ReturnType<typeof logger>["child"]>);
+      return warn;
+    };
+
+    afterEach(() => {
+      spyOn(logger("auth"), "child").mockRestore();
+    });
+
+    it("names a token store outage rather than a revocation", async () => {
+      const warn = recorded();
+      const repo = { ...createFakeRepo(), revocationState: async () => "unavailable" as const };
+      const svc = createPASETOService(envMock, mode, repo);
+      const pair = await svc.createTokenPair({ sub: "u", role: "r" });
+
+      const session = await svc.verifyTokenAndGetSession(`Bearer ${pair.access_token}`, null);
+
+      expect(session.role).toBe(anonymousRole);
+      expect(warn.mock.calls).toEqual([
+        [{ jti: expect.any(String) }, "token refused: token store unavailable"],
+      ]);
+    });
+
+    it("writes token revoked for a revoked token only", async () => {
+      const warn = recorded();
+      const svc = createPASETOService(envMock, mode, createFakeRepo());
+      const pair = await svc.createTokenPair({ sub: "u", role: "r" });
+      const { jti } = await svc.verifyToken(pair.access_token!, { audience: "access" });
+      await svc.revoke(jti);
+
+      await svc.verifyTokenAndGetSession(`Bearer ${pair.access_token}`, null);
+
+      expect(warn.mock.calls).toEqual([[{ jti }, "token revoked"]]);
+    });
+
+    it("refuses a refresh with Token store unavailable while the store cannot answer", async () => {
+      const down = createPASETOService(envMock, mode, {
+        ...createFakeRepo(),
+        checkRefresh: async () => ({ isUsed: true, isRevoked: true, unavailable: true }),
+      });
+      const pair = await down.createTokenPair({ sub: "u", role: "r" });
+      await expect(down.refreshAccessToken(pair.refresh_token)).rejects.toThrow(
+        "Token store unavailable",
+      );
+
+      const userDown = createPASETOService(envMock, mode, {
+        ...createFakeRepo(),
+        userRefreshState: async () => "unavailable" as const,
+      });
+      const other = await userDown.createTokenPair({ sub: "u", role: "r" });
+      await expect(userDown.refreshAccessToken(other.refresh_token)).rejects.toThrow(
+        "Token store unavailable",
+      );
+    });
+  },
+);
 
 describe("PASETO Service - close", () => {
   it("closes its token repository", () => {

@@ -16,9 +16,11 @@ const noopRepository: TokenRepository = {
   isTokenUsed: async () => false,
   revoke: async () => {},
   isRevoked: async () => false,
-  checkRefresh: async () => ({ isUsed: false, isRevoked: false }),
+  revocationState: async () => "active",
+  checkRefresh: async () => ({ isUsed: false, isRevoked: false, unavailable: false }),
   revokeUserRefreshTokens: async () => {},
   isUserRefreshTokenRevoked: async () => false,
+  userRefreshState: async () => "active",
   ping: async () => true,
   close: () => {},
 };

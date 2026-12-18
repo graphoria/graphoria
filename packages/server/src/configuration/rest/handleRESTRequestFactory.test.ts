@@ -1,10 +1,11 @@
-import { afterEach, beforeAll, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, mock, spyOn } from "bun:test";
 import { buildSchema } from "graphql";
 import { z } from "zod";
 
 import type { BunRequest } from "bun";
 
 import { PROCEDURE_HTTP_STATUS, unsafeProcedureError } from "../../databases/core/procedureErrors";
+import { logger } from "../../logging";
 import { configureMetrics, createRegistry, setMetricsRegistry } from "../../observability/metrics";
 import { procedureBlockMessage } from "../gql/procedureBlock";
 import { claimsDigestOf } from "../../utils/sessionVariables";
@@ -1564,5 +1565,87 @@ describe("an operation's cache reads", () => {
       `graphoria_cache_requests_total{operation="${routeKey}",result="coalesced"} 1`,
     );
     expect(registry.render()).not.toContain('result="hit"');
+  });
+});
+
+describe("handleRESTRequestFactory failed operations in the log", () => {
+  const error = spyOn(logger("rest"), "error");
+  const session = { sub: "ana", role: "analyst" };
+
+  beforeEach(() => {
+    error.mockClear();
+  });
+
+  const run = async (factory: ReturnType<typeof handleRESTRequestFactory>) => {
+    try {
+      await factory.handler(new URL("http://x/test"), "/test", "GET", fakeReq(), session);
+    } catch {
+      // the answer is not what is under test
+    }
+  };
+
+  const oneRecord = () =>
+    expect(error.mock.calls).toEqual([
+      [{ err: expect.any(Error), operation: "report", role: "analyst" }, "rest operation failed"],
+    ]);
+
+  it.each(["handler", "init", "beforeRequest", "afterRequest"])(
+    "writes one error record when the %s of an operation throws",
+    async (where) => {
+      const boom = () => {
+        throw new Error("no");
+      };
+      await run(
+        handleRESTRequestFactory(
+          stubEntities("report", {
+            handler: where === "handler" ? boom : () => ({ ok: true }),
+            hooks: {
+              ...(where === "init" ? { init: boom } : {}),
+              ...(where === "beforeRequest" ? { beforeRequest: boom } : {}),
+              ...(where === "afterRequest" ? { afterRequest: boom } : {}),
+            },
+          }),
+          stubGql(),
+        ),
+      );
+      oneRecord();
+    },
+  );
+
+  it("writes one when a document operation's afterRequest throws", async () => {
+    await run(
+      handleRESTRequestFactory(
+        stubEntities("report", {
+          query: "{ ping }",
+          hooks: {
+            afterRequest: () => {
+              throw new Error("no");
+            },
+          },
+        }),
+        stubGqlWithData({ ping: true }),
+      ),
+    );
+    oneRecord();
+  });
+
+  it("writes nothing for input the route refuses", async () => {
+    const factory = handleRESTRequestFactory(
+      stubEntities("report", {
+        handler: () => ({ ok: true }),
+        rest: { path: "/test", method: "PUT", body: z.object({ title: z.string() }) },
+      }),
+      stubGql(),
+    );
+    await expect(
+      factory.handler(
+        new URL("http://x/test"),
+        "/test",
+        "PUT",
+        fakeJsonReq("PUT", { title: 42 }),
+        session,
+      ),
+    ).rejects.toThrow();
+    expect(error.mock.calls).toEqual([]);
   });
 });

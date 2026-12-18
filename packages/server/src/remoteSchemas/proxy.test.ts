@@ -1,8 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from "bun:test";
 
 import type { RemoteSchemaResolved } from "./types";
 
 import { attributeOf, installSpanSink, stringAttribute } from "../__test/spanSink";
+import { logger } from "../logging";
 import { configureMetrics, createRegistry, setMetricsRegistry } from "../observability/metrics";
 import { countingErrors } from "../observability/operationErrors";
 import { startSpan, withActiveSpan } from "../observability/tracing";
@@ -578,5 +579,48 @@ describe("Remote Schema Proxy — a failed call in /metrics", () => {
     expect(lines).toContain(
       'graphoria_remote_request_duration_seconds_count{kind="graphql",name="catalog"} 1',
     );
+  });
+});
+
+describe("Remote Schema Proxy — a failed call in the log", () => {
+  const originalFetch = globalThis.fetch;
+  const warn = spyOn(logger("remote-schema"), "warn");
+
+  beforeEach(() => {
+    warn.mockClear();
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  const call = () =>
+    proxyRemoteField(
+      { name: "catalog_item", isArray: false, arguments: {} },
+      createMockRemoteSchema({ config: { ...createMockRemoteSchema().config, name: "catalog" } }),
+      "item",
+      {},
+      "query",
+    );
+
+  it("names a remote schema that failed, without the remote's text", async () => {
+    globalThis.fetch = mock(async () => new Response("down", { status: 502 })) as never;
+    await expect(call()).rejects.toThrow();
+    expect(warn.mock.calls).toEqual([
+      [{ remote: "catalog", status: 502, error: "Error" }, "remote schema failed"],
+    ]);
+
+    warn.mockClear();
+    globalThis.fetch = mock(
+      async () =>
+        new Response(JSON.stringify({ errors: [{ message: "ana@acme.test not found" }] }), {
+          status: 200,
+        }),
+    ) as never;
+    await expect(call()).rejects.toThrow();
+    expect(warn.mock.calls).toEqual([
+      [{ remote: "catalog", status: 200, error: "Error" }, "remote schema failed"],
+    ]);
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("ana@acme.test");
   });
 });

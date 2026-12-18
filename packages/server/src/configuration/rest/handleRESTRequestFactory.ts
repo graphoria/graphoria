@@ -286,6 +286,10 @@ export const handleRESTRequestFactory = (
         try {
           routesInitDataPromises[route.routeKey] = await route.hooks?.init?.(handlerOptions());
         } catch (error: unknown) {
+          logger("rest").error(
+            { err: error, operation: route.routeKey, role: session?.role },
+            "rest operation failed",
+          );
           const unsafe = unsafeProcedureAnswer(error);
           if (unsafe) return unsafe;
           throw error;
@@ -326,16 +330,25 @@ export const handleRESTRequestFactory = (
 
       const queryAnalysis = route.queryStructure;
 
-      const variables =
-        (await route.hooks?.beforeRequest?.(
-          {
-            input: allVariables,
-            pathParams: pathVariables,
-            queryParams: queryVariables,
-            body: bodyVariables,
-          },
-          routesInitDataPromises[route.routeKey],
-        )) ?? allVariables;
+      let variables: Record<string, unknown>;
+      try {
+        variables =
+          (await route.hooks?.beforeRequest?.(
+            {
+              input: allVariables,
+              pathParams: pathVariables,
+              queryParams: queryVariables,
+              body: bodyVariables,
+            },
+            routesInitDataPromises[route.routeKey],
+          )) ?? allVariables;
+      } catch (error: unknown) {
+        logger("rest").error(
+          { err: error, operation: route.routeKey, role: session?.role },
+          "rest operation failed",
+        );
+        throw error;
+      }
 
       // Handle auth routes directly without going through GQL pipeline
       if (route.authOperation) {
@@ -485,6 +498,10 @@ export const handleRESTRequestFactory = (
             ? new S200()
             : new S200Serialized(JSON.stringify(finalResult));
         } catch (error: unknown) {
+          logger("rest").error(
+            { err: error, operation: route.routeKey, role: session?.role },
+            "rest operation failed",
+          );
           const unsafe = unsafeProcedureAnswer(error);
           if (unsafe) return unsafe;
 
@@ -500,10 +517,18 @@ export const handleRESTRequestFactory = (
       const applyAfterRequest = async (result: Awaited<ReturnType<typeof gql.handler>>) => {
         if (!route.hooks?.afterRequest) return result;
 
-        return {
-          ...result,
-          data: await route.hooks.afterRequest({ output: result.data }),
-        };
+        try {
+          return {
+            ...result,
+            data: await route.hooks.afterRequest({ output: result.data }),
+          };
+        } catch (error: unknown) {
+          logger("rest").error(
+            { err: error, operation: route.routeKey, role: session?.role },
+            "rest operation failed",
+          );
+          throw error;
+        }
       };
 
       // Check if this route has caching enabled

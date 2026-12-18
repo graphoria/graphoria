@@ -122,12 +122,58 @@ describe("tokenRepository", () => {
     expect(await failRepo.isTokenUsed("any")).toBe(true);
   });
 
+  it("tells an active, a revoked and an unreadable JTI apart", async () => {
+    expect(await repo.revocationState("jti-s")).toBe("active");
+    await repo.revoke("jti-s", "7d");
+    expect(await repo.revocationState("jti-s")).toBe("revoked");
+    const failing = createTokenRepositoryWithClient({
+      ...client,
+      hmget: async () => {
+        throw new Error("redis down");
+      },
+    });
+    expect(await failing.revocationState("any")).toBe("unavailable");
+  });
+
+  it("still fails closed through isRevoked", async () => {
+    const failing = createTokenRepositoryWithClient({
+      ...client,
+      hmget: async () => {
+        throw new Error("redis down");
+      },
+    });
+    expect(await failing.isRevoked("any")).toBe(true);
+  });
+
+  it("says when a refresh check could not be read", async () => {
+    const failing = createTokenRepositoryWithClient({
+      ...client,
+      hmget: async () => {
+        throw new Error("redis down");
+      },
+    });
+    expect(await failing.checkRefresh("any")).toEqual({
+      isUsed: true,
+      isRevoked: true,
+      unavailable: true,
+    });
+    expect((await repo.checkRefresh("fresh")).unavailable).toBe(false);
+  });
+
   it("checkRefresh reads both flags in one call", async () => {
     await repo.saveJti("jti-both", "5m");
-    expect(await repo.checkRefresh("jti-both")).toEqual({ isUsed: true, isRevoked: false });
+    expect(await repo.checkRefresh("jti-both")).toEqual({
+      isUsed: true,
+      isRevoked: false,
+      unavailable: false,
+    });
 
     await repo.revoke("jti-both", "7d");
-    expect(await repo.checkRefresh("jti-both")).toEqual({ isUsed: true, isRevoked: true });
+    expect(await repo.checkRefresh("jti-both")).toEqual({
+      isUsed: true,
+      isRevoked: true,
+      unavailable: false,
+    });
   });
 
   it("checkRefresh fails closed when client throws", async () => {
@@ -141,7 +187,11 @@ describe("tokenRepository", () => {
       ping: async () => "PONG",
     };
     const failRepo = createTokenRepositoryWithClient(throwingClient);
-    expect(await failRepo.checkRefresh("any")).toEqual({ isUsed: true, isRevoked: true });
+    expect(await failRepo.checkRefresh("any")).toEqual({
+      isUsed: true,
+      isRevoked: true,
+      unavailable: true,
+    });
   });
 
   describe("user refresh revocation", () => {
@@ -156,6 +206,21 @@ describe("tokenRepository", () => {
       expect(await repo.isUserRefreshTokenRevoked("ada", cutoff)).toBe(true);
       expect(await repo.isUserRefreshTokenRevoked("ada", cutoff + 1)).toBe(false);
       expect(await repo.isUserRefreshTokenRevoked("bob", cutoff)).toBe(false);
+    });
+
+    it("tells an active, a revoked and an unreadable user refresh state apart", async () => {
+      await repo.revokeUserRefreshTokens("ada", "7d");
+      const cutoff = Math.floor(Date.now() / 1000);
+      expect(await repo.userRefreshState("ada", cutoff + 1)).toBe("active");
+      expect(await repo.userRefreshState("ada", cutoff)).toBe("revoked");
+      const failing = createTokenRepositoryWithClient({
+        ...client,
+        hmget: async () => {
+          throw new Error("down");
+        },
+      });
+      expect(await failing.userRefreshState("ada", 0)).toBe("unavailable");
+      expect(await failing.isUserRefreshTokenRevoked("ada", 0)).toBe(true);
     });
 
     it("keeps a JTI record and a user record apart", async () => {
@@ -247,7 +312,11 @@ describe("tokenRepository under a prefix", () => {
     expect([...client.ttls.keys()]).toEqual(["app1:jti-1", "app1:jti-2"]);
     expect(await repo.isTokenUsed("jti-1")).toBe(true);
     expect(await repo.isRevoked("jti-2")).toBe(true);
-    expect(await repo.checkRefresh("jti-1")).toEqual({ isUsed: true, isRevoked: false });
+    expect(await repo.checkRefresh("jti-1")).toEqual({
+      isUsed: true,
+      isRevoked: false,
+      unavailable: false,
+    });
   });
 
   it("does not read a record another prefix holds", async () => {
@@ -257,7 +326,11 @@ describe("tokenRepository under a prefix", () => {
     const other = createTokenRepositoryWithClient(client, "two:");
 
     expect(await other.isRevoked("jti")).toBe(false);
-    expect(await other.checkRefresh("jti")).toEqual({ isUsed: false, isRevoked: false });
+    expect(await other.checkRefresh("jti")).toEqual({
+      isUsed: false,
+      isRevoked: false,
+      unavailable: false,
+    });
   });
 });
 
@@ -346,7 +419,11 @@ describe("memory token repository", () => {
 
     expect(await repository.isTokenUsed("a")).toBe(true);
     expect(await repository.isRevoked("a")).toBe(false);
-    expect(await repository.checkRefresh("b")).toEqual({ isUsed: false, isRevoked: true });
+    expect(await repository.checkRefresh("b")).toEqual({
+      isUsed: false,
+      isRevoked: true,
+      unavailable: false,
+    });
   });
 
   it("forgets a JTI once its TTL passes", async () => {
@@ -386,7 +463,11 @@ describe("memory token repository", () => {
     await repository.saveJti("f", "1h");
     await repository.revoke("f", "1h");
 
-    expect(await repository.checkRefresh("f")).toEqual({ isUsed: true, isRevoked: true });
+    expect(await repository.checkRefresh("f")).toEqual({
+      isUsed: true,
+      isRevoked: true,
+      unavailable: false,
+    });
   });
 
   it("keeps a revoked JTI revoked when it is saved as used", async () => {
@@ -394,7 +475,11 @@ describe("memory token repository", () => {
     await repository.revoke("g", "1h");
     await repository.saveJti("g", "1h");
 
-    expect(await repository.checkRefresh("g")).toEqual({ isUsed: true, isRevoked: true });
+    expect(await repository.checkRefresh("g")).toEqual({
+      isUsed: true,
+      isRevoked: true,
+      unavailable: false,
+    });
   });
 
   it("starts a clean record for a JTI rewritten after it expired", async () => {
@@ -404,7 +489,11 @@ describe("memory token repository", () => {
     clock.now = 1_000;
     await repository.revoke("h", "1h");
 
-    expect(await repository.checkRefresh("h")).toEqual({ isUsed: false, isRevoked: true });
+    expect(await repository.checkRefresh("h")).toEqual({
+      isUsed: false,
+      isRevoked: true,
+      unavailable: false,
+    });
   });
 
   it("drops expired records on a later write", async () => {

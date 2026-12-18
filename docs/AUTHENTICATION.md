@@ -188,6 +188,8 @@ Validates the refresh token in the `refresh_token` cookie, marks its JTI as used
 
 A password reset, a deactivation, a deletion or a role/claims change made from the [console](./CONSOLE.md) revokes every refresh token issued up to that second for that user, so `auth_refresh` answers `"Token revoked"` for each of them; access tokens are unaffected until they expire.
 
+While the token store cannot answer, `auth_refresh` fails with `"Token store unavailable"`, with the status a revoked token gets, so a client can retry rather than sign its user out.
+
 ### `auth_logout`
 
 Hard logout. Revokes the JTI of the access token used to make the request (read from the `Authorization` header) and the JTI of the refresh token cookie if present, then deletes the cookie. Any subsequent `verifyTokenAndGetSession` call for those JTIs returns the `anonymous` session, and any `auth_refresh` call for the revoked refresh token throws `"Token revoked"`. Revocation is recorded in the same token-store record as the per-JTI replay protection, so it inherits the original token's TTL — there are no orphan keys.

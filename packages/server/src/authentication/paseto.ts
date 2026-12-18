@@ -189,8 +189,14 @@ export const createPASETOService = (
       if (payload.aud && payload.aud !== ACCESS_TOKEN_AUDIENCE) {
         throw new Error("Audience mismatch");
       }
-      if (await tokenRepository.isRevoked(payload.jti)) {
-        logger("auth").child({ strategy: "paseto" }).warn({ jti: payload.jti }, "token revoked");
+      const state = await tokenRepository.revocationState(payload.jti);
+      if (state !== "active") {
+        logger("auth")
+          .child({ strategy: "paseto" })
+          .warn(
+            { jti: payload.jti },
+            state === "revoked" ? "token revoked" : "token refused: token store unavailable",
+          );
         return { sub: "anonymous", role: env.anonymousRole };
       }
       logger("auth")
@@ -249,7 +255,11 @@ export const createPASETOService = (
     });
 
     // One round trip for both flags; revoked wins the error.
-    const { isUsed, isRevoked } = await tokenRepository.checkRefresh(payload.jti);
+    const { isUsed, isRevoked, unavailable } = await tokenRepository.checkRefresh(payload.jti);
+
+    if (unavailable) {
+      throw new Error("Token store unavailable");
+    }
 
     if (isRevoked) {
       throw new Error("Token revoked");
@@ -259,9 +269,14 @@ export const createPASETOService = (
       throw new Error("Token reuse detected");
     }
 
-    if (
-      await tokenRepository.isUserRefreshTokenRevoked(payload.sub, isoToEpoch(payload.iat) ?? 0)
-    ) {
+    const userState = await tokenRepository.userRefreshState(
+      payload.sub,
+      isoToEpoch(payload.iat) ?? 0,
+    );
+    if (userState === "unavailable") {
+      throw new Error("Token store unavailable");
+    }
+    if (userState === "revoked") {
       throw new Error("Token revoked");
     }
 

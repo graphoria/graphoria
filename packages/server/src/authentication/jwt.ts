@@ -136,8 +136,12 @@ export const createJWTService = (
 
     try {
       const payload = await verifyToken(token, { audience: ACCESS_TOKEN_AUDIENCE });
-      if (await tokenRepository.isRevoked(payload.jti)) {
-        log.warn({ jti: payload.jti }, "token revoked");
+      const state = await tokenRepository.revocationState(payload.jti);
+      if (state !== "active") {
+        log.warn(
+          { jti: payload.jti },
+          state === "revoked" ? "token revoked" : "token refused: token store unavailable",
+        );
         return { sub: "anonymous", role: env.anonymousRole };
       }
       log.debug({ sub: payload.sub, role: payload.role }, "token verified");
@@ -195,7 +199,11 @@ export const createJWTService = (
     });
 
     // One round trip for both flags; revoked wins the error.
-    const { isUsed, isRevoked } = await tokenRepository.checkRefresh(payload.jti);
+    const { isUsed, isRevoked, unavailable } = await tokenRepository.checkRefresh(payload.jti);
+
+    if (unavailable) {
+      throw new Error("Token store unavailable");
+    }
 
     if (isRevoked) {
       throw new Error("Token revoked");
@@ -207,7 +215,11 @@ export const createJWTService = (
       throw new Error("Token reuse detected");
     }
 
-    if (await tokenRepository.isUserRefreshTokenRevoked(payload.sub, payload.iat ?? 0)) {
+    const userState = await tokenRepository.userRefreshState(payload.sub, payload.iat ?? 0);
+    if (userState === "unavailable") {
+      throw new Error("Token store unavailable");
+    }
+    if (userState === "revoked") {
       throw new Error("Token revoked");
     }
 

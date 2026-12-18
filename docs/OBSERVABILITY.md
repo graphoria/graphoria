@@ -641,6 +641,21 @@ no failed span, in an unsampled trace, carries none, and neither does a trace ke
 alone, which is decided after the answer. A remote REST API's own answer, MCP's messages and
 WebSocket messages never carry one, and no status changes. With tracing off no answer changes.
 
+Four failures that left no log line write one, whether or not tracing is on:
+
+| Failure                                                          | Level   | Message                                  | Fields                                                                 |
+| ---------------------------------------------------------------- | ------- | ---------------------------------------- | ---------------------------------------------------------------------- |
+| A REST operation's handler or one of its hooks throws            | `error` | `rest operation failed`                  | `err`, `operation` (the configured key), `role`                        |
+| A remote REST API does not answer, or answers 500 or more        | `warn`  | `remote REST API failed`                 | `remote`, `method`, `status` when it answered, `error` when it did not |
+| A remote schema call fails                                       | `warn`  | `remote schema failed`                   | `remote`, `status` when it answered, `error`                           |
+| A bearer token is refused because the token store did not answer | `warn`  | `token refused: token store unavailable` | `jti`                                                                  |
+
+`token revoked` is now written for a revoked token only. A remote's line names the error's type
+(its `code`, else its class), never the error: on Bun a failed `fetch` throws an error whose `path`
+is the whole URL, query string included, and a remote schema's message quotes the remote's text.
+A remote REST `4xx` and an upload its caller cut off write nothing; input a route refuses writes
+no `rest operation failed` either.
+
 There is no response header. The W3C `traceresponse` header is still a draft, a browser reads a
 header only when `Access-Control-Expose-Headers` lists it (Graphoria sets none), and clients that
 report an error read the body.

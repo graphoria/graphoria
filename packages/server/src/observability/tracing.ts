@@ -222,7 +222,7 @@ const defaultSend: NonNullable<TracerOptions["send"]> = async (url, init) => {
  * What failed, without its text: a database driver, GraphQL's type check and a
  * remote schema all quote the caller's values in a message.
  */
-const errorType = (error: unknown): string => {
+export const errorType = (error: unknown): string => {
   if (!(error instanceof Error)) return "_OTHER";
   const { code } = error as { code?: unknown };
   return typeof code === "string" ? code : error.name;
