@@ -2254,6 +2254,62 @@ describe("handleGraphQLRequestFactory — SQL memoization", () => {
     }
   });
 
+  it("reuses it whatever values the query binds", async () => {
+    const entities = tableEntities();
+    const factory = factoryFn(entities);
+    const { seen, restore } = stubSqliteAdapter();
+    try {
+      const query =
+        "query Q($name: String, $n: Int) { users(where: { name: { eq: $name } }, limit: $n) { id } }";
+      await factory.handler(query, { name: "ana", n: 5 }, fakeReq, undefined);
+
+      entities.queriesMap.users.dottedQuotedName = '"users_renamed"';
+      await factory.handler(query, { name: "bo", n: 5 }, fakeReq, undefined);
+
+      expect(seen).toHaveLength(2);
+      expect(seen[1]).toBe(seen[0]);
+    } finally {
+      restore();
+    }
+  });
+
+  it("checks a repeated query's limit on every request", async () => {
+    const factory = factoryFn(tableEntities());
+    const { seen, restore } = stubSqliteAdapter();
+    try {
+      const query = "query Q($n: Int) { users(limit: $n) { id } }";
+      const ask = (n: unknown) => factory.handler(query, { n }, fakeReq, undefined);
+
+      await ask(1);
+      for (const n of [5000, "5000", -1, 2.5]) await expect(ask(n)).rejects.toThrow("page size of");
+      await ask(null);
+      await ask(1);
+
+      expect(seen.map((sql) => /LIMIT (\S+)/.exec(sql)?.[1])).toEqual(["$1", "100", "$1"]);
+    } finally {
+      restore();
+    }
+  });
+
+  it("rebuilds SQL for a filter of another shape over the same variables", async () => {
+    const factory = factoryFn(tableEntities());
+    const { seen, restore } = stubSqliteAdapter();
+    try {
+      const whole = "query Q($w: UserWhere) { users(where: $w) { id } }";
+      await factory.handler(whole, { w: { id: { eq: 1 } } }, fakeReq, undefined);
+      await factory.handler(whole, { w: { id: { neq: 1 } } }, fakeReq, undefined);
+      expect(seen[1]).not.toBe(seen[0]);
+
+      const nullCheck = "query N($b: Boolean) { users(where: { id: { is_null: $b } }) { id } }";
+      await factory.handler(nullCheck, { b: true }, fakeReq, undefined);
+      await factory.handler(nullCheck, { b: false }, fakeReq, undefined);
+      expect(seen[2]).toContain("IS NULL");
+      expect(seen[3]).toContain("IS NOT NULL");
+    } finally {
+      restore();
+    }
+  });
+
   it("rebuilds SQL when a control-flow directive can change the selection", async () => {
     const entities = tableEntities();
     const factory = factoryFn(entities);

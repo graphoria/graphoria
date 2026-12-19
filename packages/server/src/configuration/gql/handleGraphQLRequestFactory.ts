@@ -24,6 +24,7 @@ import type {
 } from "../../analyzeQuery/types";
 import type { SchemaEntities } from "../../configuration/getSchemas";
 import type { ProcedureUnit } from "../../databases";
+import { recordValueReads } from "../../databases/common";
 import type { OperationHandlerOptions } from "../../config/types/operation";
 import type { Auth } from "../../types/configuration";
 import type { SessionContext } from "../../utils/sessionVariables";
@@ -361,13 +362,18 @@ export const handleGraphQLRequestFactory = (
     operatorValidationErrors?: readonly GraphQLError[];
     analysis?: AnalysisResult;
     /**
-     * SQL memoized for one operation and resolved-variable layout. The
-     * fingerprint is its name and the ordered definition names: object-variable
-     * flattening and session-claim binding mint static_N definitions per
-     * request, so different layouts emit different placeholder numbering and
-     * need their own SQL text.
+     * The SQL of the last request, and what its text depends on. `layout` is the
+     * operation's resolved fields with the name and type of each definition:
+     * flattening an object or list variable and binding a session's claims mint
+     * static_N definitions per request, so two requests can number as many and
+     * place them differently, a caller's value where the other has a claim.
+     * `reads` holds the values the builders branched on.
      */
-    sqlMemo?: { fingerprint: string; queries: ReturnType<typeof generateSQL> };
+    sqlMemo?: {
+      layout: string;
+      reads: Map<string, unknown>;
+      queries: ReturnType<typeof generateSQL>;
+    };
   }
 
   const queryCache = new LRUCache<string, CachedQuery>({ max: 1000 });
@@ -862,35 +868,49 @@ export const handleGraphQLRequestFactory = (
             };
 
             const sqlQueries = (() => {
-              // The SQL text is a pure function of the resolved definition
-              // layout — values ride as bound parameters — so a repeated query
-              // skips the rebuild. Only the caller path: operator-authored
-              // queries exempt page limits, and MySQL inlines a per-request
-              // timeout hint, both of which change the text.
+              // Values ride as bound parameters, so a repeated query skips the
+              // rebuild where its layout and the few values the builders read are
+              // the same: a limit among them, checked when the SQL was built. Only
+              // the caller path: operator-authored queries exempt page limits, and
+              // MySQL inlines a per-request timeout hint, both of which change the
+              // text.
               const enforcePageLimits = options?.enforcePageLimits ?? true;
-              const memoizable = enforcePageLimits && !hasControlFlowDirectives(queryAnalysis);
-              const fingerprint = [
-                operation.name ?? "",
-                ...resolved.variables.map((variable) => variable.name),
-              ].join("\u0000");
-              const memo = entry?.sqlMemo;
+              const build = () =>
+                generateSQL(
+                  entities,
+                  tableQueryAnalysis,
+                  resolved.allVariables,
+                  false,
+                  enforcePageLimits ? pageLimits : null,
+                  options?.timeoutMs,
+                );
 
-              if (memoizable && memo !== undefined && memo.fingerprint === fingerprint) {
+              if (
+                entry === undefined ||
+                !enforcePageLimits ||
+                hasControlFlowDirectives(queryAnalysis)
+              ) {
+                return build();
+              }
+
+              const layout = JSON.stringify([
+                operation.name,
+                tableFields,
+                resolved.variables.map(({ name, type }) => [name, type]),
+              ]);
+              const memo = entry.sqlMemo;
+
+              if (
+                memo?.layout === layout &&
+                [...memo.reads].every(([name, value]) =>
+                  Object.is(resolved.allVariables[name], value),
+                )
+              ) {
                 return memo.queries;
               }
 
-              const queries = generateSQL(
-                entities,
-                tableQueryAnalysis,
-                resolved.allVariables,
-                false,
-                enforcePageLimits ? pageLimits : null,
-                options?.timeoutMs,
-              );
-
-              if (memoizable && entry !== undefined && memo === undefined) {
-                entry.sqlMemo = { fingerprint, queries };
-              }
+              const { built: queries, reads } = recordValueReads(build);
+              entry.sqlMemo = { layout, reads, queries };
 
               return queries;
             })();

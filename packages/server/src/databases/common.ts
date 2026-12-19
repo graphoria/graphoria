@@ -47,6 +47,30 @@ const OPERATORS = new Set<string>(FILTER_OPERATORS);
 const isOperatorObject = (obj: object): boolean =>
   Object.keys(obj).some((key) => OPERATORS.has(key));
 
+let valueReads: Map<string, unknown> | undefined;
+
+// A variable's value is bound, never read, except where a builder branches on it.
+// Each such read goes through here, so that `recordValueReads` sees it.
+const readValue = (variables: Record<string, unknown>, name: string): unknown => {
+  const value = variables[name];
+  valueReads?.set(name, value);
+  return value;
+};
+
+/**
+ * Runs a synchronous SQL build and returns the variable values its text depends
+ * on, by name: SQL kept for another request is right only where they are the same.
+ */
+export const recordValueReads = <T>(build: () => T): { built: T; reads: Map<string, unknown> } => {
+  const reads = new Map<string, unknown>();
+  valueReads = reads;
+  try {
+    return { built: build(), reads };
+  } finally {
+    valueReads = undefined;
+  }
+};
+
 // These operators branch on the operand instead of binding it. Every literal in a
 // query document is hoisted into a generated variable (analyzeQuery/valueExtractors),
 // so the operand arrives as "$name" — testing that string for truthiness would make
@@ -61,11 +85,12 @@ const resolveBooleanOperand = (
   if (!isString(operand) || !operand.startsWith("$")) return Boolean(operand);
 
   const name = operand.substring(1);
+  const value = readValue(variables, name);
 
   // The hash-key path passes the request variables without the generated defaults,
   // so fall back to the definition's defaultValue for hoisted literals.
   return name in variables
-    ? Boolean(variables[name])
+    ? Boolean(value)
     : Boolean(variablesDefinition.find((v) => v.name === name)?.defaultValue);
 };
 
@@ -296,7 +321,7 @@ export const sqlColumnName = (
 // Helper to resolve variable values
 const resolveVariable = <T>(value: unknown, variables: Record<string, unknown>): T => {
   if (isString(value) && value.startsWith("$")) {
-    return variables[value.substring(1)] as T;
+    return readValue(variables, value.substring(1)) as T;
   }
   return value as T;
 };
@@ -1045,7 +1070,8 @@ const resolveLimitValue = (
   value: unknown,
   variables: Record<string, unknown>,
 ): number | undefined => {
-  const resolved = isString(value) && value.startsWith("$") ? variables[value.substring(1)] : value;
+  const resolved =
+    isString(value) && value.startsWith("$") ? readValue(variables, value.substring(1)) : value;
 
   return limitValueOf(resolved);
 };
