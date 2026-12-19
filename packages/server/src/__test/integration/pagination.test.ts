@@ -120,6 +120,22 @@ describe.skipIf(!integrationEnabled)("integration pagination", () => {
         }
       });
 
+      // `offset` is bound after the limit it no longer binds.
+      it("serves the default page for a limit variable that is null, at the root and nested", async () => {
+        const data = await run<Record<string, { [key: string]: unknown }[]>>(
+          `query ($limit: Int, $offset: Int) {
+            rows: ${tagsField}(limit: $limit, offset: $offset) { id }
+            projects: ${projectsField}(where: { id: { eq: 1 } }) {
+              ${tasksField}(limit: $limit, offset: $offset) { id }
+            }
+          }`,
+          { limit: null, offset: 1 },
+        );
+
+        expect(data.rows).toHaveLength(DEFAULT_PAGE_SIZE);
+        expect(data.projects[0]![tasksField]).toHaveLength(DEFAULT_PAGE_SIZE);
+      });
+
       it("rejects a limit over MAX_PAGE_SIZE sent as a string", async () => {
         const response = await gql(
           `query ($limit: Int) { rows: ${tagsField}(limit: $limit) { id } }`,

@@ -1078,21 +1078,24 @@ export const buildPaginationClauseFp =
       }
     }
 
-    // Convert limit variable reference to positional placeholder
-    const limitPlaceholder =
-      args?.["limit"] === undefined
-        ? null
-        : toPositionalPlaceholder(args["limit"], variablesDefinition, dbType);
-
     // An unbounded list field reads the whole table. Supply the default page
     // size as a literal: minting a variable here would have to push onto the
     // same definition list the driver binds positionally from, and that order
     // is load-bearing. The value is an env-validated integer, never caller text.
-    const limitClause =
-      limitPlaceholder ??
-      (field.isArray && pageLimits && pageLimits.defaultPageSize > 0
+    const defaultPage =
+      field.isArray && pageLimits && pageLimits.defaultPageSize > 0
         ? String(pageLimits.defaultPageSize)
-        : null);
+        : null;
+
+    // Convert limit variable reference to positional placeholder. A variable that
+    // holds null asks for no limit and takes the default page: bound, PostgreSQL
+    // reads it as every row.
+    const limitPlaceholder =
+      args?.["limit"] === undefined || (requested === undefined && defaultPage)
+        ? null
+        : toPositionalPlaceholder(args["limit"], variablesDefinition, dbType);
+
+    const limitClause = limitPlaceholder ?? defaultPage;
 
     if (!limitClause) {
       return "";

@@ -727,6 +727,35 @@ describe("buildPaginationClauseFp page limits", () => {
     }
   });
 
+  // PostgreSQL reads a bound NULL as no limit, so `LIMIT $1` returned the table.
+  it("pages a limit variable that is null with the default page size, as a literal null", () => {
+    for (const [dbType, clause] of [
+      ["pg", "LIMIT 100 OFFSET $2"],
+      ["mysql", "LIMIT 100 OFFSET $2"],
+      ["sqlite", "LIMIT 100 OFFSET $2"],
+      ["mssql", "ORDER BY (SELECT NULL) OFFSET @2 ROWS FETCH NEXT 100 ROWS ONLY"],
+    ] as const) {
+      const build = (limit: unknown, variables: Record<string, unknown>) =>
+        buildPaginationClauseFp(dbType)(
+          list({ limit, offset: "$o" }),
+          vars("l", "o"),
+          variables,
+          limits,
+        );
+
+      expect(build("$l", { l: null, o: 5 })).toBe(clause);
+      expect(build(null, { o: 5 })).toBe(clause);
+    }
+  });
+
+  it("leaves a null limit variable bound when there is no default page to serve", () => {
+    for (const pageLimits of [null, { defaultPageSize: 0, maxPageSize: 1000 }]) {
+      expect(
+        buildPaginationClauseFp("pg")(list({ limit: "$l" }), vars("l"), { l: null }, pageLimits),
+      ).toBe("LIMIT $1 OFFSET 0");
+    }
+  });
+
   it("accepts a limit of 0", () => {
     expect(buildPaginationClauseFp("pg")(list({ limit: "$l" }), vars("l"), { l: 0 }, limits)).toBe(
       "LIMIT $1 OFFSET 0",
