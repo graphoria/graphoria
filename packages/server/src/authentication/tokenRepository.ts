@@ -4,6 +4,7 @@ import { parseDurationToMs } from "./duration";
 import { MEMORY_STORE } from "../config/types/cache";
 import { logger } from "../logging";
 import { countTokenRefusal } from "../observability/metrics";
+import { markOperationError } from "../observability/operationErrors";
 import { redisStoreOf } from "../singletons/cache/stores";
 import { closeRedisClient, createRedisClient, redisCommand } from "../utils/redis";
 
@@ -34,6 +35,13 @@ export type TokenRepositoryClient = {
   expire(key: string, seconds: number): Promise<unknown>;
   ping(): Promise<string>;
   close(): void;
+};
+
+/** For a refresh. The store logged its own error; unmarked, this one would count as the caller's. */
+export const tokenStoreUnavailable = (): Error => {
+  const error = new Error("Token store unavailable");
+  markOperationError(error, "internal");
+  return error;
 };
 
 /** `prefix` starts every record's key: a Redis store's `prefix` and its `:`. */

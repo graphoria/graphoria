@@ -4,6 +4,7 @@ import type { TokenRepository } from "./tokenRepository";
 
 import { logger } from "../logging";
 import { configureMetrics, createRegistry, setMetricsRegistry } from "../observability/metrics";
+import { countingErrors } from "../observability/operationErrors";
 import { EnvZod } from "../types/env";
 import { createJWTService } from "./jwt";
 
@@ -378,6 +379,28 @@ describe("JWT Service - metrics", () => {
 
     expect(registry.render().match(/^graphoria_auth_token_rejections_total.*$/gm)).toEqual([
       'graphoria_auth_token_rejections_total{reason="revoked"} 1',
+    ]);
+  });
+
+  it("counts a refresh the token store could not answer as internal, not the caller's", async () => {
+    const registry = createRegistry();
+    setMetricsRegistry(registry);
+    configureMetrics({ enabled: true });
+    const outages: Partial<TokenRepository>[] = [
+      { checkRefresh: async () => ({ isUsed: true, isRevoked: true, unavailable: true }) },
+      { userRefreshState: async () => "unavailable" },
+    ];
+
+    for (const outage of outages) {
+      const service = createJWTService(envMock, { ...createFakeRepo(), ...outage });
+      const { refresh_token } = await service.createTokenPair({ sub: "u", role: "user" });
+      await countingErrors({ operation: "Refresh", role: "user" }, () =>
+        service.refreshAccessToken(refresh_token),
+      ).catch(() => {});
+    }
+
+    expect(registry.render().match(/^graphoria_operation_errors_total.*$/gm)).toEqual([
+      'graphoria_operation_errors_total{class="internal",operation="Refresh",role="user"} 2',
     ]);
   });
 });

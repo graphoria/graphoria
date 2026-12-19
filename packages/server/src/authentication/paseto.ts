@@ -12,7 +12,7 @@ import type { TokenGenerationParameters, TokenOptions, TokenResponse, TokenServi
 
 import { parseDurationToSeconds, toPasetoDuration } from "./duration";
 import { matchesAnySecret } from "./secrets";
-import { createMemoryTokenRepository } from "./tokenRepository";
+import { createMemoryTokenRepository, tokenStoreUnavailable } from "./tokenRepository";
 import { logger } from "../logging";
 import { countTokenRefusal } from "../observability/metrics";
 import { markOperationError } from "../observability/operationErrors";
@@ -258,7 +258,7 @@ export const createPASETOService = (
     const { isUsed, isRevoked, unavailable } = await tokenRepository.checkRefresh(payload.jti);
 
     if (unavailable) {
-      throw new Error("Token store unavailable");
+      throw tokenStoreUnavailable();
     }
 
     if (isRevoked) {
@@ -274,7 +274,7 @@ export const createPASETOService = (
       isoToEpoch(payload.iat) ?? 0,
     );
     if (userState === "unavailable") {
-      throw new Error("Token store unavailable");
+      throw tokenStoreUnavailable();
     }
     if (userState === "revoked") {
       throw new Error("Token revoked");
