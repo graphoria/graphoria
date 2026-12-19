@@ -67,6 +67,22 @@ describe("estimateQueryCost", () => {
     expect(cost(`query ($n: Int) { tasks(limit: $n) { id } }`)).toBe(101);
   });
 
+  // A negative multiplier subtracted from the estimate, so one such field paid
+  // for the rest of the document.
+  it("charges a negative limit the default page size, literal or variable, at any depth", () => {
+    expect(cost(`{ tasks(limit: -100) { id } }`)).toBe(101);
+    expect(cost(`query ($n: Int) { tasks(limit: $n) { id } }`, { n: -100 })).toBe(101);
+    expect(cost(`{ tasks(limit: 1) { comments(limit: -100) { id } } }`)).toBe(102);
+  });
+
+  it("charges a limit variable sent as a string its number", () => {
+    const query = `query ($n: Int) { tasks(limit: $n) { id } }`;
+
+    expect(cost(query, { n: "500" })).toBe(501);
+    expect(cost(query, { n: "-100" })).toBe(101);
+    expect(cost(query, { n: { toString: 1 } })).toBe(101);
+  });
+
   it("multiplies nested lists rather than adding them", () => {
     expect(cost(`{ tasks { id comments { id } } }`)).toBe(10201);
   });
@@ -168,6 +184,15 @@ describe("checkQueryCost", () => {
 
     expect(check(query, 10_000, { n: 1 })).toBeNull();
     expect(check(query, 10_000, { n: 1000 })).not.toBeNull();
+  });
+
+  it("rejects an over-budget document whatever negative limit it adds", () => {
+    const wide = `tasks { id comments { id } }`;
+    const bypass = parse(`{ ${wide} refund: tasks(limit: -1000000) { id } }`);
+
+    expect(checkQueryCost(bypass, schema, {}, pageLimits, 10_000)?.message).toContain(
+      "exceeds the maximum allowed cost of 10000",
+    );
   });
 
   it("charges a mutation 1 per stored procedure call, so the budget caps the calls of one document", () => {

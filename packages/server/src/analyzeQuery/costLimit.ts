@@ -11,6 +11,7 @@ import type {
 } from "graphql";
 
 import { collectFragments } from "./fragments";
+import { limitValueOf } from "./limitValue";
 import { getFieldType, unwrapType } from "./typeUtils";
 
 /**
@@ -35,8 +36,8 @@ type WalkContext = {
 };
 
 // Resolve an argument to a number, following a variable into the runtime values.
-// Mirrors `resolveLimitValue` in databases/common.ts so the estimate and the
-// page-size cap agree on what "resolves to a number" means.
+// Reads it with `limitValueOf`, as `resolveLimitValue` in databases/common.ts
+// does, so the estimate and the page-size cap agree on the number.
 const resolveIntValue = (
   value: ValueNode | undefined,
   variables: Record<string, unknown>,
@@ -45,10 +46,7 @@ const resolveIntValue = (
 
   if (value.kind === Kind.INT) return Number.parseInt(value.value, 10);
 
-  if (value.kind === Kind.VARIABLE) {
-    const resolved = variables[value.name.value];
-    return typeof resolved === "number" ? resolved : undefined;
-  }
+  if (value.kind === Kind.VARIABLE) return limitValueOf(variables[value.name.value]);
 
   return undefined;
 };
@@ -61,7 +59,11 @@ const multiplierFor = (field: FieldNode, isArray: boolean, ctx: WalkContext): nu
 
   const limit = field.arguments?.find((argument) => argument.name.value === "limit")?.value;
 
-  return resolveIntValue(limit, ctx.variables) ?? ctx.pageLimits.defaultPageSize;
+  const requested = resolveIntValue(limit, ctx.variables);
+
+  // A negative multiplier would pay for the rest of the document. Execution
+  // refuses one on a table; a field of a remote schema still has to cost something.
+  return requested !== undefined && requested >= 0 ? requested : ctx.pageLimits.defaultPageSize;
 };
 
 const objectTypeNamed = (schema: GraphQLSchema, name: string): GraphQLObjectType | undefined => {
@@ -198,9 +200,9 @@ const costliestOperation = (
  *
  * Every field costs 1 for itself plus the cost of its children multiplied by the
  * page size it requests — the `limit` argument for a list field, resolved through
- * `variables`, falling back to `defaultPageSize`; 1 for anything that returns a
- * single row. Fragment spreads are expanded, so moving a fan-out into a fragment
- * does not hide it.
+ * `variables`, falling back to `defaultPageSize` when there is none or it is
+ * negative; 1 for anything that returns a single row. Fragment spreads are
+ * expanded, so moving a fan-out into a fragment does not hide it.
  *
  * A document carrying several operations is scored by its most expensive one:
  * a request executes one of them.

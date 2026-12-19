@@ -3310,16 +3310,23 @@ describe("handleGraphQLRequestFactory — metrics", () => {
 
     const paged = "query ($limit: Int) { users(limit: $limit) { id name } }";
 
-    it.each([Number.POSITIVE_INFINITY, -1])(
-      "records no cost for a limit of %p, and still records the depth",
-      (limit) => {
-        factoryFn(buildEntities()).hasErrors(paged, { variables: { limit } });
+    it("records no cost for a limit of Infinity, and still records the depth", () => {
+      factoryFn(buildEntities()).hasErrors(paged, {
+        variables: { limit: Number.POSITIVE_INFINITY },
+      });
 
-        const text = registry.render();
-        expect(text).toContain("graphoria_graphql_document_depth_count 1");
-        expect(text).not.toContain("graphoria_graphql_document_cost_count");
-      },
-    );
+      const text = registry.render();
+      expect(text).toContain("graphoria_graphql_document_depth_count 1");
+      expect(text).not.toContain("graphoria_graphql_document_cost_count");
+    });
+
+    it("records a limit of -1 at the cost of the default page", () => {
+      factoryFn(buildEntities()).hasErrors(paged, { variables: { limit: -1 } });
+
+      expect(registry.render()).toContain(
+        `graphoria_graphql_document_cost_sum ${1 + env.defaultPageSize * 2}`,
+      );
+    });
 
     it("keeps the cost sum finite for a limit of 1e308, through the CLI's IPC", () => {
       const factory = factoryFn(buildEntities());

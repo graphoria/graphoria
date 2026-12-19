@@ -107,6 +107,13 @@ Asking for more than the ceiling is a rejection, not a silent truncation — a c
 Requested page size of 5000 exceeds the maximum allowed page size of 1000 (field: "public_users"). Raise MAX_PAGE_SIZE to allow larger pages.
 ```
 
+A negative `limit` is rejected the same way, at any level and with `MAX_PAGE_SIZE=0` too: SQLite
+reads `LIMIT -1` as no limit at all. So is a value that is not a whole number:
+
+```
+Requested page size of -1 is not a whole number of 0 or more (field: "public_users").
+```
+
 The override is per field: pass `limit` up to the ceiling.
 
 ```graphql
@@ -248,7 +255,8 @@ cost(field) = 1 + multiplier(field) × Σ cost(child)
 ```
 
 `multiplier` is the page size a list field asks for — its `limit`, resolved through the request's
-variables, falling back to `DEFAULT_PAGE_SIZE` — and `1` for anything returning a single row.
+variables, falling back to `DEFAULT_PAGE_SIZE` — and `1` for anything returning a single row. A
+negative `limit` counts as `DEFAULT_PAGE_SIZE`, so it cannot lower the estimate.
 Fragment spreads are expanded, so moving a fan-out into a fragment does not hide it, and a document
 with several operations is scored by its most expensive one.
 

@@ -102,6 +102,33 @@ describe.skipIf(!integrationEnabled)("integration pagination", () => {
         expect(response.errors?.[0]?.message).toMatch(/5000.*1000.*MAX_PAGE_SIZE/s);
       });
 
+      it("rejects a negative limit, literal or variable, at the root and nested", async () => {
+        const root = (limit: string) => `rows: ${tagsField}(limit: ${limit}) { id }`;
+        const nested = (limit: string) =>
+          `rows: ${projectsField}(where: { id: { eq: 1 } }) { ${tasksField}(limit: ${limit}) { id } }`;
+
+        for (const field of [root, nested]) {
+          const variable = `query ($limit: Int) { ${field("$limit")} }`;
+          for (const response of [
+            await gql(`query { ${field("-1")} }`),
+            await gql(variable, { limit: -1 }),
+            await gql(variable, { limit: "-1" }),
+          ]) {
+            expect(response.errors?.[0]?.message).toMatch(/^Requested page size of -1 is not/);
+            expect(response.data?.rows).toBeUndefined();
+          }
+        }
+      });
+
+      it("rejects a limit over MAX_PAGE_SIZE sent as a string", async () => {
+        const response = await gql(
+          `query ($limit: Int) { rows: ${tagsField}(limit: $limit) { id } }`,
+          { limit: "5000" },
+        );
+
+        expect(response.errors?.[0]?.message).toMatch(/5000.*1000.*MAX_PAGE_SIZE/s);
+      });
+
       it("bounds an unbounded nested to-many list at the default page size", async () => {
         const data = await run<Record<string, { [key: string]: unknown }[]>>(`
           query {

@@ -5,6 +5,7 @@ import type { SelectionAnalysis, VariableDefinition } from "../analyzeQuery/type
 import type { MergedEntities } from "../configuration/getSchemas/mergeEntities";
 import type { DatabaseType, RelationshipCondition, VirtualColumn } from "../types/configuration";
 
+import { limitValueOf } from "../analyzeQuery/limitValue";
 import { isTypename } from "../analyzeQuery/metaFields";
 import { FILTER_OPERATORS } from "../config/types/auth";
 import { isAscii } from "../utils/isAscii";
@@ -1039,14 +1040,14 @@ export type PageLimits = {
 };
 
 // Resolve the requested limit to a number, following a $ref into the runtime
-// values. Returns undefined when there is no limit or it cannot be resolved.
+// values. Returns undefined when there is no limit.
 const resolveLimitValue = (
   value: unknown,
   variables: Record<string, unknown>,
 ): number | undefined => {
   const resolved = isString(value) && value.startsWith("$") ? variables[value.substring(1)] : value;
 
-  return typeof resolved === "number" ? resolved : undefined;
+  return limitValueOf(resolved);
 };
 
 // Factory function for pagination clause builders
@@ -1062,8 +1063,15 @@ export const buildPaginationClauseFp =
 
     const requested = resolveLimitValue(args?.["limit"], variables);
 
-    if (pageLimits && pageLimits.maxPageSize > 0 && requested !== undefined) {
-      if (requested > pageLimits.maxPageSize) {
+    if (pageLimits && requested !== undefined) {
+      // Checked with the cap opted out too: SQLite reads a negative limit as none.
+      if (!Number.isInteger(requested) || requested < 0) {
+        throw new Error(
+          `Requested page size of ${requested} is not a whole number of 0 or more (field: "${field.alias || field.name}").`,
+        );
+      }
+
+      if (pageLimits.maxPageSize > 0 && requested > pageLimits.maxPageSize) {
         throw new Error(
           `Requested page size of ${requested} exceeds the maximum allowed page size of ${pageLimits.maxPageSize} (field: "${field.alias || field.name}"). Raise MAX_PAGE_SIZE to allow larger pages.`,
         );

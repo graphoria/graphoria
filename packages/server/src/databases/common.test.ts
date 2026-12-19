@@ -686,6 +686,53 @@ describe("buildPaginationClauseFp page limits", () => {
     ).toThrow(/MAX_PAGE_SIZE/);
   });
 
+  // SQLite reads `LIMIT -1` as no limit, so a negative limit returned the table.
+  it("rejects a negative limit on every engine, as a variable and as a literal", () => {
+    for (const dbType of ["pg", "mysql", "mssql", "sqlite"] as const) {
+      const build = buildPaginationClauseFp(dbType);
+      expect(() => build(list({ limit: "$l" }), vars("l"), { l: -1 }, limits)).toThrow(
+        /page size of -1.*field: "users"/s,
+      );
+      expect(() => build(list({ limit: -1 }), [], {}, limits)).toThrow(/page size of -1/);
+    }
+  });
+
+  it("rejects a negative limit when the cap is opted out", () => {
+    expect(() =>
+      buildPaginationClauseFp("sqlite")(
+        list({ limit: "$l" }),
+        vars("l"),
+        { l: -1 },
+        { defaultPageSize: 100, maxPageSize: 0 },
+      ),
+    ).toThrow(/page size of -1/);
+  });
+
+  // A variable reaches the driver as the caller's JSON had it, and the databases
+  // read a numeric string as a number.
+  it("holds a limit sent as a string to the same bounds", () => {
+    const build = (l: unknown) =>
+      buildPaginationClauseFp("sqlite")(list({ limit: "$l" }), vars("l"), { l }, limits);
+
+    expect(() => build("5000")).toThrow(/MAX_PAGE_SIZE/);
+    expect(() => build("-1")).toThrow(/page size of -1/);
+    expect(build("50")).toBe("LIMIT $1 OFFSET 0");
+  });
+
+  it("rejects a limit that is not a whole number", () => {
+    for (const l of [1.5, "1_000_000", { toString: 1 }, [5000]]) {
+      expect(() =>
+        buildPaginationClauseFp("pg")(list({ limit: "$l" }), vars("l"), { l }, limits),
+      ).toThrow(/whole number/);
+    }
+  });
+
+  it("accepts a limit of 0", () => {
+    expect(buildPaginationClauseFp("pg")(list({ limit: "$l" }), vars("l"), { l: 0 }, limits)).toBe(
+      "LIMIT $1 OFFSET 0",
+    );
+  });
+
   it("does not enforce the cap when the caller is exempt", () => {
     expect(buildPaginationClauseFp("pg")(list({ limit: "$l" }), vars("l"), { l: 5000 }, null)).toBe(
       "LIMIT $1 OFFSET 0",
