@@ -1,6 +1,6 @@
 {
   "name": "@graphoria/server",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "description": "Auto-generated GraphQL and REST APIs from database schema - Connect your database to modern APIs instantly",
   "keywords": [
     "auto-generated",
@@ -113,8 +113,8 @@
     "openapi-typescript": "7.13.0"
   },
   "peerDependencies": {
-    "@graphoria/ai": "0.8.1",
-    "@graphoria/queues": "0.8.1",
+    "@graphoria/ai": "0.8.2",
+    "@graphoria/queues": "0.8.2",
     "@trpc/server": "^11.28.0",
     "typescript": "^6.0.0"
   },
