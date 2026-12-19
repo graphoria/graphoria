@@ -225,7 +225,7 @@ export async function ask(
         const toolName = tc.function.name;
         const rawArgs = tc.function.arguments;
 
-        log.debug({ tool: toolName, args: rawArgs }, "calling tool");
+        log.debug({ tool: toolName }, "calling tool");
 
         const tool = tools.find((t) => t.name === toolName);
         if (!tool) {
