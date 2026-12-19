@@ -133,7 +133,7 @@ query {
 aggregate is unbounded regardless of `MAX_PAGE_SIZE`. Open, availability only; see
 [Security Model](./SECURITY_MODEL.md#_aggregate--items--takes-no-page-bound).
 
-### Upgrading from 0.8
+### Upgrading from 0.8.1
 
 A `limit` variable that is `null` now gets the default page. On PostgreSQL it returned every row, on
 MySQL none, and SQLite and SQL Server answered an error. A client that sent `null` to read a whole
