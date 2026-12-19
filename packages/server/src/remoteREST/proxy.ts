@@ -1,8 +1,9 @@
 import type { RemoteRESTResolved, RemoteRESTRoute } from "./types";
 
+import { logger } from "../logging";
 import { isMetricsEnabled } from "../observability/metrics";
 import { markOperationError } from "../observability/operationErrors";
-import { formatTraceparent, startSpan } from "../observability/tracing";
+import { errorType, formatTraceparent, startSpan } from "../observability/tracing";
 import { S502, S504 } from "../utils/responses";
 
 /**
@@ -93,6 +94,15 @@ export const proxyRemoteRESTRequest = async (
 
     const response = await fetch(targetUrl, fetchInit);
     span?.setAttribute("http.response.status_code", response.status);
+    // A remote 4xx goes back to the caller as their own mistake: unset, as /metrics leaves it uncounted.
+    if (response.status >= 500) {
+      span?.setStatus("error");
+      span?.setAttribute("error.type", String(response.status));
+      logger("remote-rest").warn(
+        { remote: resolved.config.name, method: fetchInit.method, status: response.status },
+        "remote REST API failed",
+      );
+    }
 
     // Return the response with the same status and body
     return new Response(response.body, {
@@ -109,12 +119,15 @@ export const proxyRemoteRESTRequest = async (
       ? new S504({ errors: [{ message: "Remote REST API timed out" }] })
       : new S502({ errors: [{ message: "Remote REST API call failed" }] });
     // An upload that its caller cut off fails here too: in /metrics, that one is the caller's.
-    if (
-      isMetricsEnabled() &&
-      fetchInit.body !== undefined &&
-      clientRequest.signal.aborted &&
-      !controller.signal.aborted
-    ) {
+    const cutOff =
+      fetchInit.body !== undefined && clientRequest.signal.aborted && !controller.signal.aborted;
+    if (!cutOff) {
+      logger("remote-rest").warn(
+        { remote: resolved.config.name, method: fetchInit.method, error: errorType(error) },
+        "remote REST API failed",
+      );
+    }
+    if (isMetricsEnabled() && cutOff) {
       markOperationError(answer, "client");
     }
     return answer;

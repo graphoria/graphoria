@@ -301,6 +301,11 @@ describe("AI tool deps", () => {
     expect(deps.incMetric).toBe(incMetric);
     expect(deps.observeMetric).toBe(observeMetric);
   });
+
+  it("hands the package the server's span wrapper", async () => {
+    const { withSpan } = await import("../observability/tracing");
+    expect(aiModule.makeAiToolDeps(env).withSpan).toBe(withSpan);
+  });
 });
 
 describe("AI discovery", () => {

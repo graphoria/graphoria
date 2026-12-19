@@ -80,10 +80,12 @@ export const EnvZod = z
     TRPC_ENABLED: z.stringbool().default(false),
     TRPC_ENDPOINT: z.string().default("/trpc"),
     TRPC_MAX_BATCH_SIZE: z.coerce.number().int().positive().default(10),
-    // Only the gate is graphoria's own. The rest are the standard OpenTelemetry
-    // names, so a cluster that already injects them into its pods needs to set
-    // nothing but TRACING_ENABLED.
+    // Only the gate and the two TRACING_KEEP_* settings are graphoria's own. The
+    // rest are the standard OpenTelemetry names, so a cluster that already injects
+    // them into its pods needs to set nothing but TRACING_ENABLED.
     TRACING_ENABLED: z.stringbool().default(false),
+    TRACING_KEEP_ERRORS: z.stringbool().default(true),
+    TRACING_KEEP_SLOW_MS: z.coerce.number().int().min(0).default(0),
     OTEL_EXPORTER_OTLP_ENDPOINT: z.string().default("http://localhost:4318"),
     OTEL_EXPORTER_OTLP_HEADERS: z.string().default(""),
     OTEL_SERVICE_NAME: z.string().default("graphoria"),
@@ -201,6 +203,8 @@ export const EnvZod = z
       headers: env.OTEL_EXPORTER_OTLP_HEADERS,
       serviceName: env.OTEL_SERVICE_NAME,
       sampleRatio: env.OTEL_TRACES_SAMPLER_ARG,
+      keepErrors: env.TRACING_KEEP_ERRORS,
+      keepSlowMs: env.TRACING_KEEP_SLOW_MS,
       // Optional: a caller's `tracing` option replaces this whole object, and may not have it.
       ...(env.OTEL_RESOURCE_ATTRIBUTES === undefined
         ? {}

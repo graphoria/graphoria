@@ -341,6 +341,50 @@ describe("createTRPCHandler stored procedure errors", () => {
     expect(error.data.reason).toBe("INTERNAL_ERROR");
   });
 
+  it("puts the trace ID in an error's data while tracing is on, and none while off", async () => {
+    const tracing = await import("../observability/tracing");
+    const fail = async () => {
+      throw new Error("boom");
+    };
+    const off = await errorOf(fail);
+
+    tracing.setTracer(
+      tracing.createTracer({
+        endpoint: "http://collector:4318",
+        serviceName: "graphoria",
+        serviceVersion: "1",
+        exportIntervalMs: 0,
+        send: async () => {},
+      }),
+    );
+    tracing.configureTracing({
+      enabled: true,
+      endpoint: "http://collector:4318",
+      headers: "",
+      serviceName: "graphoria",
+      sampleRatio: 1,
+    });
+
+    try {
+      const span = tracing.startSpan("trpc", { kind: "server", parent: null });
+      const on = await tracing.withActiveSpan(span, () => errorOf(fail));
+
+      expect(on.data.traceId).toBe(span!.context.traceId);
+      expect(on.data.traceId).toMatch(/^[0-9a-f]{32}$/);
+      expect(off.data.traceId).toBeUndefined();
+      expect("traceId" in off.data).toBe(false);
+    } finally {
+      tracing.setTracer(null);
+      tracing.configureTracing({
+        enabled: false,
+        endpoint: "http://collector:4318",
+        headers: "",
+        serviceName: "graphoria",
+        sampleRatio: 1,
+      });
+    }
+  });
+
   it("adds no reason to any other error", async () => {
     const error = await errorOf(async () => {
       throw new Error("boom");

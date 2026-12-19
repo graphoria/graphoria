@@ -7,12 +7,15 @@ import {
   activeSpanContext,
   configureTracing,
   createTracer,
+  exportedTraceId,
   flushSpans,
   formatTraceparent,
+  keepActiveTrace,
   parseResourceAttributes,
   parseTraceparent,
   setTracer,
   startSpan,
+  traced,
   withActiveSpan,
   withSpan,
 } from "./tracing";
@@ -265,6 +268,167 @@ describe("sampling", () => {
     });
 
     expect(await exported(tracer, sent)).toHaveLength(2);
+  });
+});
+
+describe("keeping unsampled traces", () => {
+  afterEach(() => {
+    setMetricsRegistry(null);
+    configureMetrics({ enabled: false });
+  });
+
+  it("exports every span of an unsampled trace in which one span failed", async () => {
+    const { tracer, sent } = tracerWith({ sampleRatio: 0, keepErrors: true });
+
+    await tracer.withSpan("root", {}, async () => {
+      tracer.startSpan("fine").end();
+      await tracer
+        .withSpan("broken", {}, () => {
+          throw new Error("no");
+        })
+        .catch(() => {});
+    });
+
+    const spans = await exported(tracer, sent);
+
+    expect(spans.map((span) => span.name).sort()).toEqual(["broken", "fine", "root"]);
+    expect(new Set(spans.map((span) => span.traceId)).size).toBe(1);
+  });
+
+  it("exports nothing of an unsampled trace that neither failed nor lasted keepSlowMs", async () => {
+    const { tracer, sent } = tracerWith({ sampleRatio: 0, keepErrors: true, keepSlowMs: 60_000 });
+
+    await tracer.withSpan("root", {}, () => {
+      tracer.startSpan("child").end();
+    });
+
+    expect(await exported(tracer, sent)).toEqual([]);
+  });
+
+  it("exports an unsampled trace whose local root lasted keepSlowMs or more", async () => {
+    const { tracer, sent } = tracerWith({ sampleRatio: 0, keepSlowMs: 20 });
+
+    await tracer.withSpan("root", {}, async () => {
+      tracer.startSpan("child").end();
+      await Bun.sleep(30);
+    });
+
+    const spans = await exported(tracer, sent);
+
+    expect(spans.map((span) => span.name).sort()).toEqual(["child", "root"]);
+  });
+
+  it("keeps a trace that continues an unsampled traceparent, under that parent", async () => {
+    const { tracer, sent } = tracerWith({ sampleRatio: 0, keepErrors: true });
+    const parent = { traceId: "c".repeat(32), spanId: "d".repeat(16), sampled: false };
+
+    await tracer.withSpan("root", { parent }, () => {
+      const child = tracer.startSpan("child");
+      child.setStatus("error");
+      child.end();
+    });
+
+    const spans = await exported(tracer, sent);
+    const root = spans.find((span) => span.name === "root");
+
+    expect(spans.map((span) => span.name).sort()).toEqual(["child", "root"]);
+    expect(root!.traceId).toBe(parent.traceId);
+    expect(root!.parentSpanId).toBe(parent.spanId);
+  });
+
+  it("holds nothing while both settings are off", async () => {
+    const { tracer, sent } = tracerWith({ sampleRatio: 0, keepErrors: false, keepSlowMs: 0 });
+
+    await tracer.withSpan("root", {}, () => {
+      const child = tracer.startSpan("child");
+      child.setStatus("error");
+      child.end();
+      expect(tracer.willExport(tracer.active()!)).toBe(false);
+    });
+
+    expect(await exported(tracer, sent)).toEqual([]);
+  });
+
+  it("answers willExport for a sampled trace, and for an unsampled one once a span of it failed", async () => {
+    const sampled = tracerWith({ sampleRatio: 1 }).tracer;
+    await sampled.withSpan("root", {}, () => {
+      expect(sampled.willExport(sampled.active()!)).toBe(true);
+    });
+
+    const { tracer } = tracerWith({ sampleRatio: 0, keepErrors: true });
+    const root = await tracer.withSpan("root", {}, () => {
+      const context = tracer.active()!;
+      expect(tracer.willExport(context)).toBe(false);
+      const child = tracer.startSpan("child");
+      child.setStatus("error");
+      expect(tracer.willExport(context)).toBe(true);
+      child.end();
+      return context;
+    });
+
+    // Decided while the root is open: once it ends, the trace is no longer held.
+    expect(tracer.willExport(root)).toBe(false);
+  });
+
+  it("drops the oldest held trace past maxHeld, counting its spans as dropped when it had failed", async () => {
+    const registry = createRegistry();
+    setMetricsRegistry(registry);
+    configureMetrics({ enabled: true });
+    const { tracer, sent } = tracerWith({ sampleRatio: 0, keepErrors: true, maxHeld: 2 });
+
+    const a = tracer.startSpan("a");
+    const failed = tracer.startSpan("a.child", { parent: a.context });
+    failed.setStatus("error");
+    failed.end();
+    const b = tracer.startSpan("b");
+    tracer.startSpan("b.first", { parent: b.context }).end();
+    tracer.startSpan("b.second", { parent: b.context }).end();
+    a.end();
+    // B had not failed: evicting it counts nothing.
+    const c = tracer.startSpan("c");
+    tracer.startSpan("c.first", { parent: c.context }).end();
+
+    expect(await exported(tracer, sent)).toEqual([]);
+    expect(registry.render()).toContain(
+      'graphoria_tracing_spans_dropped_total{reason="hold_full"} 1',
+    );
+  });
+
+  it("frees the bound held by a trace whose root never ends", async () => {
+    const { tracer, sent } = tracerWith({ sampleRatio: 0, keepErrors: true, maxHeld: 1 });
+    tracer.startSpan("abandoned");
+
+    await tracer.withSpan("root", {}, () => {
+      const child = tracer.startSpan("child");
+      child.setStatus("error");
+      child.end();
+    });
+
+    const spans = await exported(tracer, sent);
+
+    expect(spans.map((span) => span.name).sort()).toEqual(["child", "root"]);
+  });
+
+  it("drops a span that ends after its local root, and holds nothing for it", async () => {
+    // maxHeld 1: a late span counted as held would leave no room for the next trace.
+    const { tracer, sent } = tracerWith({ sampleRatio: 0, keepErrors: true, maxHeld: 1 });
+    const root = tracer.startSpan("root");
+    const late = tracer.startSpan("late", { parent: root.context });
+    root.end();
+    late.setStatus("error");
+    late.end();
+
+    expect(await exported(tracer, sent)).toEqual([]);
+
+    await tracer.withSpan("next", {}, () => {
+      const child = tracer.startSpan("child");
+      child.setStatus("error");
+      child.end();
+    });
+
+    const spans = await exported(tracer, sent);
+
+    expect(spans.map((span) => span.name).sort()).toEqual(["child", "next"]);
   });
 });
 
@@ -660,6 +824,46 @@ describe("the process tracer", () => {
     expect(await exported(tracer, sent)).toHaveLength(0);
   });
 
+  it("passes arguments, this and the result through a traced function", async () => {
+    const { tracer, sent } = tracerWith();
+    setTracer(tracer);
+    configureTracing({
+      enabled: true,
+      endpoint: "http://collector:4318",
+      headers: "",
+      serviceName: "graphoria",
+      sampleRatio: 1,
+    });
+    function scale(this: { factor: number }, value: number) {
+      return this.factor * value;
+    }
+
+    const owner = { factor: 3, run: traced("scale", {}, scale) };
+
+    expect(await owner.run(2)).toBe(6);
+    expect((await exported(tracer, sent)).map((span) => span.name)).toEqual(["scale"]);
+  });
+
+  it("marks the span of a traced function that throws, and rethrows", async () => {
+    const { tracer, sent } = tracerWith();
+    setTracer(tracer);
+    configureTracing({
+      enabled: true,
+      endpoint: "http://collector:4318",
+      headers: "",
+      serviceName: "graphoria",
+      sampleRatio: 1,
+    });
+    const failing = traced("fails", {}, () => {
+      throw new Error("no");
+    });
+
+    await expect(failing()).rejects.toThrow("no");
+
+    const [span] = await exported(tracer, sent);
+    expect(span!.status.code).toBe(2);
+  });
+
   it("runs the body outside any context when there is no span", () => {
     expect(withActiveSpan(undefined, () => activeSpanContext())).toBeUndefined();
   });
@@ -683,5 +887,102 @@ describe("the process tracer", () => {
     const spans = await exported(tracer, sent);
 
     expect(spans.map((span) => span.name).sort()).toEqual(["child", "root"]);
+  });
+
+  it("names the active trace for an answer only when that trace will be exported", async () => {
+    // The kept trace is posted by the process tracer, so the collector is a stub.
+    const fetched = spyOn(globalThis, "fetch").mockImplementation((async () => ({
+      ok: true,
+    })) as unknown as typeof fetch);
+    try {
+      configureTracing({
+        enabled: true,
+        endpoint: "http://collector:4318",
+        headers: "",
+        serviceName: "graphoria",
+        sampleRatio: 0,
+        keepErrors: true,
+      });
+
+      await withSpan("root", {}, () => {
+        expect(exportedTraceId()).toBeUndefined();
+        const child = startSpan("child");
+        child?.setStatus("error");
+        child?.end();
+        expect(exportedTraceId()).toBe(activeSpanContext()!.traceId);
+      });
+      await flushSpans();
+
+      configureTracing({
+        enabled: false,
+        endpoint: "http://collector:4318",
+        headers: "",
+        serviceName: "graphoria",
+        sampleRatio: 1,
+      });
+
+      expect(
+        exportedTraceId({ traceId: "a".repeat(32), spanId: "b".repeat(16), sampled: true }),
+      ).toBeUndefined();
+    } finally {
+      fetched.mockRestore();
+    }
+  });
+
+  describe("keepActiveTrace", () => {
+    const on = (keepErrors: boolean, sampleRatio = 0) =>
+      configureTracing({
+        enabled: true,
+        endpoint: "http://collector:4318",
+        headers: "",
+        serviceName: "graphoria",
+        sampleRatio,
+        keepErrors,
+      });
+
+    afterEach(() =>
+      configureTracing({
+        enabled: false,
+        endpoint: "http://collector:4318",
+        headers: "",
+        serviceName: "graphoria",
+        sampleRatio: 1,
+      }),
+    );
+
+    it("makes an unsampled trace exported, and changes no span", async () => {
+      const fetched = spyOn(globalThis, "fetch").mockImplementation((async () => ({
+        ok: true,
+      })) as unknown as typeof fetch);
+      try {
+        on(true);
+        await withSpan("root", {}, () => {
+          expect(exportedTraceId()).toBeUndefined();
+          keepActiveTrace();
+          expect(exportedTraceId()).toBe(activeSpanContext()!.traceId);
+        });
+        await flushSpans();
+      } finally {
+        fetched.mockRestore();
+      }
+    });
+
+    it("does nothing while keepErrors is off, or while tracing is off", async () => {
+      on(false);
+      await withSpan("root", {}, () => {
+        keepActiveTrace();
+        expect(exportedTraceId()).toBeUndefined();
+      });
+      configureTracing({
+        enabled: false,
+        endpoint: "http://collector:4318",
+        headers: "",
+        serviceName: "graphoria",
+        sampleRatio: 1,
+      });
+      expect(() =>
+        keepActiveTrace({ traceId: "a".repeat(32), spanId: "b".repeat(16), sampled: false }),
+      ).not.toThrow();
+    });
   });
 });

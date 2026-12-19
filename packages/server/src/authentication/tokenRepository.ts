@@ -5,7 +5,9 @@ import { MEMORY_STORE } from "../config/types/cache";
 import { logger } from "../logging";
 import { countTokenRefusal } from "../observability/metrics";
 import { redisStoreOf } from "../singletons/cache/stores";
-import { closeRedisClient, createRedisClient } from "../utils/redis";
+import { closeRedisClient, createRedisClient, redisCommand } from "../utils/redis";
+
+export type TokenState = "active" | "revoked" | "unavailable";
 
 export type TokenRepository = {
   saveJti(jti: string, expiresIn: string): Promise<void>;
@@ -13,11 +15,14 @@ export type TokenRepository = {
   /** `expiresIn` only applies to a JTI with no TTL of its own — see `revoke`. */
   revoke(jti: string, expiresIn: string): Promise<void>;
   isRevoked(jti: string): Promise<boolean>;
+  /** Tells a store that did not answer apart from a revoked JTI; `isRevoked` fails closed on both. */
+  revocationState(jti: string): Promise<TokenState>;
   /** Both flags in one round trip — the refresh rotation reads them together. */
-  checkRefresh(jti: string): Promise<{ isUsed: boolean; isRevoked: boolean }>;
+  checkRefresh(jti: string): Promise<{ isUsed: boolean; isRevoked: boolean; unavailable: boolean }>;
   /** One cutoff per user, so every refresh token issued at or before it is revoked at once. */
   revokeUserRefreshTokens(username: string, expiresIn: string): Promise<void>;
   isUserRefreshTokenRevoked(username: string, issuedAt: number): Promise<boolean>;
+  userRefreshState(username: string, issuedAt: number): Promise<TokenState>;
   /** Readiness: whether every connection the store holds answers. */
   ping(): Promise<boolean>;
   close(): void;
@@ -78,28 +83,34 @@ export const createTokenRepositoryWithClient = (
     }
   };
 
-  const isRevoked = async (jti: string): Promise<boolean> => {
+  const revocationState = async (jti: string): Promise<TokenState> => {
     try {
       const [isRevoked] = await client.hmget(`${prefix}${jti}`, ["isRevoked"]);
-      if (isRevoked === "true") countTokenRefusal("revoked");
-      return isRevoked === "true";
+      if (isRevoked !== "true") return "active";
+      countTokenRefusal("revoked");
+      return "revoked";
     } catch (error) {
       log.error({ err: error }, "failed to check revocation, failing closed");
       countTokenRefusal("store_unavailable");
-      return true;
+      return "unavailable";
     }
   };
 
-  const checkRefresh = async (jti: string): Promise<{ isUsed: boolean; isRevoked: boolean }> => {
+  const isRevoked = async (jti: string): Promise<boolean> =>
+    (await revocationState(jti)) !== "active";
+
+  const checkRefresh = async (
+    jti: string,
+  ): Promise<{ isUsed: boolean; isRevoked: boolean; unavailable: boolean }> => {
     try {
       const [isUsed, isRevoked] = await client.hmget(`${prefix}${jti}`, ["isUsed", "isRevoked"]);
       if (isRevoked === "true") countTokenRefusal("revoked");
       else if (isUsed === "true") countTokenRefusal("reused");
-      return { isUsed: isUsed === "true", isRevoked: isRevoked === "true" };
+      return { isUsed: isUsed === "true", isRevoked: isRevoked === "true", unavailable: false };
     } catch (error) {
       log.error({ err: error }, "failed to check JTI state, failing closed");
       countTokenRefusal("store_unavailable");
-      return { isUsed: true, isRevoked: true };
+      return { isUsed: true, isRevoked: true, unavailable: true };
     }
   };
 
@@ -114,32 +125,35 @@ export const createTokenRepositoryWithClient = (
     }
   };
 
-  const isUserRefreshTokenRevoked = async (
-    username: string,
-    issuedAt: number,
-  ): Promise<boolean> => {
+  const userRefreshState = async (username: string, issuedAt: number): Promise<TokenState> => {
     try {
       const [revokedBefore] = await client.hmget(`${prefix}user-refresh:${username}`, [
         "revokedBefore",
       ]);
       const revoked = revokedBefore !== null && issuedAt <= Number(revokedBefore);
-      if (revoked) countTokenRefusal("revoked");
-      return revoked;
+      if (!revoked) return "active";
+      countTokenRefusal("revoked");
+      return "revoked";
     } catch (error) {
       log.error({ err: error }, "failed to check user refresh revocation, failing closed");
       countTokenRefusal("store_unavailable");
-      return true;
+      return "unavailable";
     }
   };
+
+  const isUserRefreshTokenRevoked = async (username: string, issuedAt: number): Promise<boolean> =>
+    (await userRefreshState(username, issuedAt)) !== "active";
 
   return {
     saveJti,
     isTokenUsed,
     revoke,
     isRevoked,
+    revocationState,
     checkRefresh,
     revokeUserRefreshTokens,
     isUserRefreshTokenRevoked,
+    userRefreshState,
     ping: async () => (await client.ping()) === "PONG",
     close: () => closeRedisClient(client),
   };
@@ -192,7 +206,7 @@ export const retryAfterReconnect = (
   client: TokenRepositoryClient & { readonly connected: boolean },
   waitMs = TOKEN_STORE_RECONNECT_WAIT_MS,
 ): TokenRepositoryClient => {
-  const run = async <T>(command: () => Promise<T>): Promise<T> => {
+  const attempt = async <T>(command: () => Promise<T>): Promise<T> => {
     try {
       return await command();
     } catch (error) {
@@ -205,10 +219,13 @@ export const retryAfterReconnect = (
     }
   };
 
+  const run = <T>(name: string, command: () => Promise<T>): Promise<T> =>
+    redisCommand("token", name, () => attempt(command));
+
   return {
-    hset: (key, fields) => run(() => client.hset(key, fields)),
-    hmget: (key, fields) => run(() => client.hmget(key, fields)),
-    expire: (key, seconds) => run(() => client.expire(key, seconds)),
+    hset: (key, fields) => run("HSET", () => client.hset(key, fields)),
+    hmget: (key, fields) => run("HMGET", () => client.hmget(key, fields)),
+    expire: (key, seconds) => run("EXPIRE", () => client.expire(key, seconds)),
     ping: () => client.ping(),
     close: () => closeRedisClient(client),
   };

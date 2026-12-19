@@ -4,6 +4,8 @@ import { nanoid } from "nanoid";
 import type { Consumer, EachMessagePayload, Producer, SASLOptions } from "kafkajs";
 import type { KafkaConfig, QueueRuntimeContext } from "@graphoria/server";
 
+import { processMessage } from "./process";
+
 // ============================================================================
 // Reconnection Configuration
 // ============================================================================
@@ -71,22 +73,39 @@ export const startConsumer = async (
       // A failure is logged and counted, never rethrown: kafkajs then commits
       // the offset, so the message is not redelivered.
       try {
-        sendMessage(context, connectionName, name, payload);
+        await processMessage(
+          context,
+          {
+            broker: "kafka",
+            queue: connectionName,
+            consumer: name,
+            destination: topic,
+            headers: payload.message.headers,
+          },
+          async () => {
+            try {
+              sendMessage(context, connectionName, name, payload);
 
-        if (handler) {
-          let parsedMessage: unknown = payload.message.value?.toString() ?? "";
-          try {
-            parsedMessage = JSON.parse(parsedMessage as string);
-          } catch {
-            // message is not JSON, proceed with raw string
-          }
+              if (handler) {
+                let parsedMessage: unknown = payload.message.value?.toString() ?? "";
+                try {
+                  parsedMessage = JSON.parse(parsedMessage as string);
+                } catch {
+                  // message is not JSON, proceed with raw string
+                }
 
-          await handler(parsedMessage, { cache: context.cache });
-        }
+                await handler(parsedMessage, { cache: context.cache });
+              }
+            } catch (error) {
+              // Logged here, inside the span, so the line carries the trace it belongs to.
+              log.error({ err: error }, "message processing failed");
+              throw error;
+            }
+          },
+        );
         record("success");
-      } catch (error) {
+      } catch {
         record("error");
-        log.error({ err: error }, "message processing failed");
       }
     },
   });
@@ -193,7 +212,12 @@ export const createKafkaConnectionManager = (
                   // a message without one goes to the partitions in turn.
                   key: key || p.routingKey || undefined,
                   value: typeof message === "string" ? message : JSON.stringify(message),
-                  headers: p.options?.headers,
+                  headers: span
+                    ? {
+                        ...p.options?.headers,
+                        traceparent: context.formatTraceparent(span.context),
+                      }
+                    : p.options?.headers,
                 },
               ],
             });

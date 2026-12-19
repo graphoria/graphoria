@@ -3,7 +3,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { Logger } from "pino";
 
 import { version } from "../../package.json";
-import { logger } from "../logging";
+import { logger, setTraceLogFields } from "../logging";
 import { incMetric } from "./metrics";
 
 export type SpanKind = "internal" | "server" | "client" | "producer" | "consumer";
@@ -14,8 +14,12 @@ export type AttributeValue = string | number | boolean;
 
 export type Attributes = Record<string, AttributeValue | undefined>;
 
-/** What rides in the async context: three scalars, never the span itself. */
-export type SpanContext = { traceId: string; spanId: string; sampled: boolean };
+/**
+ * What rides in the async context: scalars, never the span itself. `rootId` is
+ * the span id of the local root, the span with no parent or with a parent
+ * parsed from a header; a parsed context has none.
+ */
+export type SpanContext = { traceId: string; spanId: string; sampled: boolean; rootId?: string };
 
 export type SpanOptions = {
   kind?: SpanKind;
@@ -50,6 +54,10 @@ export type Tracer = {
   /** Runs `fn` with `span` active, ends it, and marks it errored if `fn` throws. */
   withSpan<T>(name: string, options: SpanOptions, fn: (span: Span) => T | Promise<T>): Promise<T>;
   active(): SpanContext | undefined;
+  /** Sampled, or held for `keepErrors` (until its local root ends) with a span already failed. */
+  willExport(context: SpanContext): boolean;
+  /** Marks an unsampled trace failed, so `keepErrors` exports it; no other effect. */
+  keepTrace(context: SpanContext): void;
   flush(): Promise<void>;
 };
 
@@ -62,6 +70,12 @@ export type TracerOptions = {
   /** Sent on the resource after `service.name` and `service.version`, which they cannot replace. */
   resourceAttributes?: Record<string, string>;
   sampleRatio?: number;
+  /** Export an unsampled trace in which a span failed. */
+  keepErrors?: boolean;
+  /** Export an unsampled trace whose local root lasted this long, in ms. `0` is off. */
+  keepSlowMs?: number;
+  /** The most spans, and the most traces, held for those two. Defaults to `maxQueue`. */
+  maxHeld?: number;
   maxBatch?: number;
   maxQueue?: number;
   /** `0` starts no timer, which is how a test drives the exporter by hand. */
@@ -208,16 +222,16 @@ const defaultSend: NonNullable<TracerOptions["send"]> = async (url, init) => {
  * What failed, without its text: a database driver, GraphQL's type check and a
  * remote schema all quote the caller's values in a message.
  */
-const errorType = (error: unknown): string => {
+export const errorType = (error: unknown): string => {
   if (!(error instanceof Error)) return "_OTHER";
   const { code } = error as { code?: unknown };
   return typeof code === "string" ? code : error.name;
 };
 
 /**
- * One async context for every tracer in the process. It holds three scalars
- * rather than the span, so a retained context cannot pin a finished span's
- * attributes in memory.
+ * One async context for every tracer in the process. It holds scalars rather
+ * than the span, so a retained context cannot pin a finished span's attributes
+ * in memory.
  */
 const store = new AsyncLocalStorage<SpanContext>();
 
@@ -233,8 +247,11 @@ export const createTracer = ({
   serviceVersion,
   resourceAttributes = {},
   sampleRatio = 1,
+  keepErrors = false,
+  keepSlowMs = 0,
   maxBatch = MAX_BATCH,
   maxQueue = MAX_QUEUE,
+  maxHeld = maxQueue,
   exportIntervalMs = EXPORT_INTERVAL_MS,
   send = defaultSend,
   log = logger("tracing"),
@@ -289,6 +306,49 @@ export const createTracer = ({
     if (queue.length >= maxBatch) void flush();
   };
 
+  // An unsampled trace's ended spans wait here, under its local root's span id,
+  // until that root ends. Insertion order makes the first entry the oldest trace.
+  const holding = keepErrors || keepSlowMs > 0;
+  const held = new Map<string, { spans: FinishedSpan[]; failed: boolean }>();
+  let heldSpans = 0;
+
+  const evictPastBound = () => {
+    for (const [rootId, trace] of held) {
+      if (heldSpans <= maxHeld && held.size <= maxHeld) return;
+      held.delete(rootId);
+      heldSpans -= trace.spans.length;
+      if (trace.failed)
+        incMetric(
+          "graphoria_tracing_spans_dropped_total",
+          { reason: "hold_full" },
+          trace.spans.length,
+        );
+    }
+  };
+
+  const markFailed = (rootId: string) => {
+    if (!keepErrors) return;
+    const trace = held.get(rootId);
+    if (trace) trace.failed = true;
+  };
+
+  /** A held span's end: its local root exports the trace or drops it, any other span joins it. */
+  const settle = (rootId: string, span: FinishedSpan, lastedNs: number) => {
+    const trace = held.get(rootId);
+    if (!trace) return;
+    if (span.spanId !== rootId) {
+      trace.spans.push(span);
+      heldSpans += 1;
+      evictPastBound();
+      return;
+    }
+    held.delete(rootId);
+    heldSpans -= trace.spans.length;
+    if (!trace.failed && !(keepSlowMs > 0 && lastedNs >= keepSlowMs * 1_000_000)) return;
+    for (const kept of trace.spans) enqueue(kept);
+    enqueue(span);
+  };
+
   const shouldSample = (parent: SpanContext | undefined) => {
     if (parent) return parent.sampled;
     if (sampleRatio >= 1) return true;
@@ -299,11 +359,18 @@ export const createTracer = ({
   const startSpan = (name: string, options: SpanOptions = {}): Span => {
     const parent = options.parent === undefined ? store.getStore() : (options.parent ?? undefined);
     const sampled = shouldSample(parent);
+    const spanId = newSpanId();
+    const rootId = parent?.rootId ?? spanId;
     const context: SpanContext = {
       traceId: parent?.traceId ?? newTraceId(),
-      spanId: newSpanId(),
+      spanId,
       sampled,
+      rootId,
     };
+    if (!sampled && holding && rootId === spanId) {
+      held.set(spanId, { spans: [], failed: false });
+      evictPastBound();
+    }
 
     // Wall clock for the start, monotonic for the length, so a span's duration
     // does not drift with the system clock.
@@ -322,27 +389,32 @@ export const createTracer = ({
       setStatus: (next, message) => {
         status = next;
         statusMessage = message;
+        if (next === "error" && !sampled) markFailed(rootId);
       },
       recordError: (error) => {
         status = "error";
         attributes["error.type"] = errorType(error);
+        if (!sampled) markFailed(rootId);
       },
       end: () => {
         if (ended) return;
         ended = true;
-        if (!sampled) return;
-        enqueue({
+        if (!sampled && !held.has(rootId)) return;
+        const lastedNs = Bun.nanoseconds() - startedAt;
+        const finished: FinishedSpan = {
           traceId: context.traceId,
           spanId: context.spanId,
           ...(parent ? { parentSpanId: parent.spanId } : {}),
           name,
           kind: options.kind ?? "internal",
           startTimeUnixNano: String(startedAtNs),
-          endTimeUnixNano: String(startedAtNs + BigInt(Bun.nanoseconds() - startedAt)),
+          endTimeUnixNano: String(startedAtNs + BigInt(lastedNs)),
           attributes,
           status,
           ...(statusMessage ? { statusMessage } : {}),
-        });
+        };
+        if (sampled) enqueue(finished);
+        else settle(rootId, finished, lastedNs);
       },
     };
   };
@@ -361,6 +433,11 @@ export const createTracer = ({
       }
     },
     active: () => store.getStore(),
+    willExport: (context) =>
+      context.sampled || (!!context.rootId && held.get(context.rootId)?.failed === true),
+    keepTrace: (context) => {
+      if (!context.sampled && context.rootId) markFailed(context.rootId);
+    },
     flush,
   };
 };
@@ -409,6 +486,8 @@ export const configureTracing = (next: {
   serviceName: string;
   sampleRatio: number;
   resourceAttributes?: string;
+  keepErrors?: boolean;
+  keepSlowMs?: number;
 }): void => {
   enabled = next.enabled;
   settings = {
@@ -416,6 +495,8 @@ export const configureTracing = (next: {
     headers: next.headers,
     serviceName: next.serviceName,
     sampleRatio: next.sampleRatio,
+    keepErrors: next.keepErrors,
+    keepSlowMs: next.keepSlowMs,
     resourceAttributes: next.enabled
       ? {
           "service.instance.id": crypto.randomUUID(),
@@ -424,6 +505,13 @@ export const configureTracing = (next: {
       : {},
   };
   instance = null;
+  setTraceLogFields(next.enabled ? traceLogFields : null);
+};
+
+/** The active span's ids, for a log record: `{}` outside a span or while tracing is off. */
+export const traceLogFields = (): { trace_id?: string; span_id?: string } => {
+  const span = activeSpanContext();
+  return span ? { trace_id: span.traceId, span_id: span.spanId } : {};
 };
 
 /** Test seam: pass `null` to drop the process tracer and its queued spans. */
@@ -454,6 +542,16 @@ export const withSpan = async <T>(
   return tracer().withSpan(name, options, fn);
 };
 
+/** Wraps `run` so each call runs inside a span; a throw marks the span and rethrows. */
+export const traced = <F extends (...args: never[]) => unknown>(
+  name: string,
+  options: SpanOptions,
+  run: F,
+) =>
+  function (this: ThisParameterType<F>, ...args: Parameters<F>): Promise<Awaited<ReturnType<F>>> {
+    return withSpan(name, options, () => run.apply(this, args) as Awaited<ReturnType<F>>);
+  };
+
 /**
  * Runs `fn` with `span` active, leaving its lifetime to the caller. A span that
  * is never ended is never exported, which is how a websocket upgrade — a
@@ -465,6 +563,17 @@ export const withActiveSpan = <T>(span: Span | undefined, fn: () => T): T =>
 export const activeSpanContext = (): SpanContext | undefined => {
   if (!enabled) return undefined;
   return tracer().active();
+};
+
+/** The trace id an answer may show: only a trace that will be exported has one. */
+export const exportedTraceId = (
+  context: SpanContext | undefined = activeSpanContext(),
+): string | undefined =>
+  enabled && context && tracer().willExport(context) ? context.traceId : undefined;
+
+/** Keeps the trace whose answer is a server failure that no span reports; no span changes. */
+export const keepActiveTrace = (context: SpanContext | undefined = activeSpanContext()): void => {
+  if (enabled && context) tracer().keepTrace(context);
 };
 
 export const flushSpans = (): Promise<void> => {

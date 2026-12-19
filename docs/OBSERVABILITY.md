@@ -259,49 +259,50 @@ and counting it against a caller ceiling would drop samples.
 
 ### What is exported
 
-| Metric                                          | Type      | Labels                                   | Means                                                                                                                                                                                                                               |
-| ----------------------------------------------- | --------- | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `graphoria_http_requests_total`                 | counter   | `route`, `method`, `status`              | Requests answered by the API routes. `route` is one of `graphql`, `rest`, `trpc`                                                                                                                                                    |
-| `graphoria_http_request_duration_seconds`       | histogram | `route`, `method`                        | Time to answer one of those requests                                                                                                                                                                                                |
-| `graphoria_graphql_operations_total`            | counter   | `operation`, `type`, `role`, `outcome`   | Operations handled. `outcome` is `success` or `error`, see below                                                                                                                                                                    |
-| `graphoria_graphql_operation_duration_seconds`  | histogram | `operation`, `type`, `role`              | Time spent handling one, database time included                                                                                                                                                                                     |
-| `graphoria_handler_operations_total`            | counter   | `operation`, `type`, `role`, `outcome`   | Runs of an operation's `handler`. `outcome` is `success` or `error` (it threw)                                                                                                                                                      |
-| `graphoria_handler_operation_duration_seconds`  | histogram | `operation`, `type`, `role`              | Time spent in the `handler`; its hooks are not included                                                                                                                                                                             |
-| `graphoria_remote_requests_total`               | counter   | `kind`, `name`, `outcome`                | Calls to a remote schema (`graphql`) or remote REST API (`rest`). `error`: threw or HTTP 500 or more                                                                                                                                |
-| `graphoria_remote_request_duration_seconds`     | histogram | `kind`, `name`                           | Time until the answer arrived: a REST API's headers, a remote schema's whole body                                                                                                                                                   |
-| `graphoria_operation_errors_total`              | counter   | `class`, `operation`, `role`             | Operations that failed, by `class`, see below                                                                                                                                                                                       |
-| `graphoria_graphql_rejections_total`            | counter   | `reason`                                 | Operations refused before execution: `syntax`, `validation`, `depth` or `cost`                                                                                                                                                      |
-| `graphoria_graphql_document_cost`               | histogram |                                          | Estimated cost of accepted documents; scored even while `MAX_QUERY_COST` is `0`; edges are 10, 100, and so on up to 10 000 000                                                                                                      |
-| `graphoria_graphql_document_depth`              | histogram |                                          | Depth of the deepest operation of accepted documents; edges are 1 to 8, then 10, 12, 16 and 20                                                                                                                                      |
-| `graphoria_rate_limit_rejections_total`         | counter   | `role`                                   | Requests the rate limiter refused, by the role its ceiling came from                                                                                                                                                                |
-| `graphoria_rate_limit_fail_open_total`          | counter   |                                          | Requests let through because the rate limit store did not answer                                                                                                                                                                    |
-| `graphoria_cache_requests_total`                | counter   | `operation`, `result`                    | Reads of an operation's response cache, by `result`: `hit` (the store answered), `coalesced` (an identical request was already running the operation) or `miss` (this request ran it). REST and tRPC; a chain of stores counts once |
-| `graphoria_auth_token_rejections_total`         | counter   | `reason`                                 | Tokens refused, by `reason`, see below                                                                                                                                                                                              |
-| `graphoria_db_statement_duration_seconds`       | histogram | `database`, `kind`, `outcome`            | Database statements, from the executor's call to the driver's answer. `kind`: `query`, `procedure`, `check`, `commit` or `rollback`                                                                                                 |
-| `graphoria_db_statements_in_flight`             | gauge     | `database`                               | Statements started and not yet settled, those waiting for a connection included                                                                                                                                                     |
-| `graphoria_db_pool_max_connections`             | gauge     | `database`                               | The size of the database's connection pool; SQLite has none and reports no series                                                                                                                                                   |
-| `graphoria_cron_runs_total`                     | counter   | `job`, `outcome`                         | Cron ticks, by `outcome`, see below                                                                                                                                                                                                 |
-| `graphoria_cron_run_duration_seconds`           | histogram | `job`                                    | Time spent in a tick                                                                                                                                                                                                                |
-| `graphoria_cron_last_success_timestamp_seconds` | gauge     | `job`                                    | When the job last ended a tick successfully, in Unix seconds; until the first success, when it was scheduled. Every process runs every job, so read it with `max by (job)`                                                          |
-| `graphoria_cron_ticks_skipped_total`            | counter   | `job`                                    | Ticks not run because the previous tick still ran (`protect`). Present, from 0, for a job with `protect` only                                                                                                                       |
-| `graphoria_queue_messages_published_total`      | counter   | `broker`, `publisher`, `outcome`         | Messages handed to a broker. `outcome: "error"`: the publish answered `false`                                                                                                                                                       |
-| `graphoria_queue_messages_consumed_total`       | counter   | `broker`, `queue`, `consumer`, `outcome` | Messages delivered. `error`: the handler threw; only RabbitMQ nacks the message                                                                                                                                                     |
-| `graphoria_build_info`                          | gauge     | `version`, `bun_version`                 | Always `1`: the Graphoria and Bun versions this process runs                                                                                                                                                                        |
-| `graphoria_metrics_workers`                     | gauge     | `state`                                  | Workers in this scrape: `answered` in time, `stale` (previous numbers used) or `missing` (none yet). Present only when the CLI runs the server (`--workers`, `--cluster`, or the single worker it runs without them)                |
-| `graphoria_event_loop_lag_p99_seconds`          | gauge     |                                          | 99th percentile of the event-loop delay since the previous scrape                                                                                                                                                                   |
-| `graphoria_event_loop_lag_max_seconds`          | gauge     |                                          | Largest event-loop delay since the previous scrape                                                                                                                                                                                  |
-| `graphoria_http_requests_in_flight`             | gauge     | `route`                                  | Requests to the API routes not yet answered. The count drops when the handler returns its `Response`, before a streamed body ends                                                                                                   |
-| `graphoria_websockets_open`                     | gauge     |                                          | WebSocket connections open                                                                                                                                                                                                          |
-| `graphoria_subscriptions_active`                | gauge     |                                          | Subscriptions clients hold open, one per client and subscription                                                                                                                                                                    |
-| `graphoria_subscription_pollers`                | gauge     |                                          | Database pollers running for subscriptions, one per distinct subscription however many clients share it                                                                                                                             |
-| `graphoria_subscription_poll_errors_total`      | counter   |                                          | Subscription polls that threw, the first and the later ones                                                                                                                                                                         |
-| `graphoria_process_resident_memory_bytes`       | gauge     |                                          | Resident set size of the process                                                                                                                                                                                                    |
-| `graphoria_dependency_up`                       | gauge     | `kind`, `name`                           | 1 while the readiness check of a database, Redis store or broker passes, 0 otherwise; each process pings once per `METRICS_DEPENDENCY_INTERVAL_MS`, so the state can be one interval old                                            |
-| `graphoria_ai_request_duration_seconds`         | histogram | `model`, `outcome`, `provider`           | Calls to the LLM provider, `success` or `error` (a failure or a timeout); `provider` is `LLM_PROVIDER`, `model` the model in use, both `custom` under `setProvider`; edges run from 0.25 s to 300 s                                 |
-| `graphoria_ai_tokens_total`                     | counter   | `direction`, `model`, `provider`         | Tokens the provider reported, `input` or `output`; an OpenAI-compatible backend that sends no `usage` reports none, and a failed call counts none                                                                                   |
-| `graphoria_tracing_spans_dropped_total`         | counter   | `reason`                                 | Finished spans never exported: `queue_full` (the export queue was full) or `export_failed` (the collector did not take the batch); dropped, never retried. Present only while tracing is on                                         |
-| `graphoria_tracing_export_failures_total`       | counter   |                                          | Span export requests that failed. Present only while tracing is on                                                                                                                                                                  |
-| `graphoria_metrics_label_overflow_total`        | counter   | `metric`                                 | Values recorded as `operation="other"` because the label budget was spent, by metric                                                                                                                                                |
+| Metric                                                | Type      | Labels                                   | Means                                                                                                                                                                                                                                                                                                            |
+| ----------------------------------------------------- | --------- | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `graphoria_http_requests_total`                       | counter   | `route`, `method`, `status`              | Requests answered by the API routes. `route` is one of `graphql`, `rest`, `trpc`                                                                                                                                                                                                                                 |
+| `graphoria_http_request_duration_seconds`             | histogram | `route`, `method`                        | Time to answer one of those requests                                                                                                                                                                                                                                                                             |
+| `graphoria_graphql_operations_total`                  | counter   | `operation`, `type`, `role`, `outcome`   | Operations handled. `outcome` is `success` or `error`, see below                                                                                                                                                                                                                                                 |
+| `graphoria_graphql_operation_duration_seconds`        | histogram | `operation`, `type`, `role`              | Time spent handling one, database time included                                                                                                                                                                                                                                                                  |
+| `graphoria_handler_operations_total`                  | counter   | `operation`, `type`, `role`, `outcome`   | Runs of an operation's `handler`. `outcome` is `success` or `error` (it threw)                                                                                                                                                                                                                                   |
+| `graphoria_handler_operation_duration_seconds`        | histogram | `operation`, `type`, `role`              | Time spent in the `handler`; its hooks are not included                                                                                                                                                                                                                                                          |
+| `graphoria_remote_requests_total`                     | counter   | `kind`, `name`, `outcome`                | Calls to a remote schema (`graphql`) or remote REST API (`rest`). `error`: threw or HTTP 500 or more                                                                                                                                                                                                             |
+| `graphoria_remote_request_duration_seconds`           | histogram | `kind`, `name`                           | Time until the answer arrived: a REST API's headers, a remote schema's whole body                                                                                                                                                                                                                                |
+| `graphoria_operation_errors_total`                    | counter   | `class`, `operation`, `role`             | Operations that failed, by `class`, see below                                                                                                                                                                                                                                                                    |
+| `graphoria_graphql_rejections_total`                  | counter   | `reason`                                 | Operations refused before execution: `syntax`, `validation`, `depth` or `cost`                                                                                                                                                                                                                                   |
+| `graphoria_graphql_document_cost`                     | histogram |                                          | Estimated cost of accepted documents; scored even while `MAX_QUERY_COST` is `0`; edges are 10, 100, and so on up to 10 000 000                                                                                                                                                                                   |
+| `graphoria_graphql_document_depth`                    | histogram |                                          | Depth of the deepest operation of accepted documents; edges are 1 to 8, then 10, 12, 16 and 20                                                                                                                                                                                                                   |
+| `graphoria_rate_limit_rejections_total`               | counter   | `role`                                   | Requests the rate limiter refused, by the role its ceiling came from                                                                                                                                                                                                                                             |
+| `graphoria_rate_limit_fail_open_total`                | counter   |                                          | Requests let through because the rate limit store did not answer                                                                                                                                                                                                                                                 |
+| `graphoria_cache_requests_total`                      | counter   | `operation`, `result`                    | Reads of an operation's response cache, by `result`: `hit` (the store answered), `coalesced` (an identical request was already running the operation) or `miss` (this request ran it). REST and tRPC; a chain of stores counts once                                                                              |
+| `graphoria_auth_token_rejections_total`               | counter   | `reason`                                 | Tokens refused, by `reason`, see below                                                                                                                                                                                                                                                                           |
+| `graphoria_db_statement_duration_seconds`             | histogram | `database`, `kind`, `outcome`            | Database statements, from the executor's call to the driver's answer. `kind`: `query`, `procedure`, `check`, `commit` or `rollback`                                                                                                                                                                              |
+| `graphoria_db_statements_in_flight`                   | gauge     | `database`                               | Statements started and not yet settled, those waiting for a connection included                                                                                                                                                                                                                                  |
+| `graphoria_db_pool_max_connections`                   | gauge     | `database`                               | The size of the database's connection pool; SQLite has none and reports no series                                                                                                                                                                                                                                |
+| `graphoria_cron_runs_total`                           | counter   | `job`, `outcome`                         | Cron ticks, by `outcome`, see below                                                                                                                                                                                                                                                                              |
+| `graphoria_cron_run_duration_seconds`                 | histogram | `job`                                    | Time spent in a tick                                                                                                                                                                                                                                                                                             |
+| `graphoria_cron_last_success_timestamp_seconds`       | gauge     | `job`                                    | When the job last ended a tick successfully, in Unix seconds; until the first success, when it was scheduled. Every process runs every job, so read it with `max by (job)`                                                                                                                                       |
+| `graphoria_cron_ticks_skipped_total`                  | counter   | `job`                                    | Ticks not run because the previous tick still ran (`protect`). Present, from 0, for a job with `protect` only                                                                                                                                                                                                    |
+| `graphoria_queue_messages_published_total`            | counter   | `broker`, `publisher`, `outcome`         | Messages handed to a broker. `outcome: "error"`: the publish answered `false`                                                                                                                                                                                                                                    |
+| `graphoria_queue_messages_consumed_total`             | counter   | `broker`, `queue`, `consumer`, `outcome` | Messages delivered. `error`: the handler threw; only RabbitMQ nacks the message                                                                                                                                                                                                                                  |
+| `graphoria_queue_message_processing_duration_seconds` | histogram | `broker`, `queue`, `consumer`            | Time from taking a message to handing it back for its ack or commit, success or failure. Recorded whether tracing is on or not                                                                                                                                                                                   |
+| `graphoria_build_info`                                | gauge     | `version`, `bun_version`                 | Always `1`: the Graphoria and Bun versions this process runs                                                                                                                                                                                                                                                     |
+| `graphoria_metrics_workers`                           | gauge     | `state`                                  | Workers in this scrape: `answered` in time, `stale` (previous numbers used) or `missing` (none yet). Present only when the CLI runs the server (`--workers`, `--cluster`, or the single worker it runs without them)                                                                                             |
+| `graphoria_event_loop_lag_p99_seconds`                | gauge     |                                          | 99th percentile of the event-loop delay since the previous scrape                                                                                                                                                                                                                                                |
+| `graphoria_event_loop_lag_max_seconds`                | gauge     |                                          | Largest event-loop delay since the previous scrape                                                                                                                                                                                                                                                               |
+| `graphoria_http_requests_in_flight`                   | gauge     | `route`                                  | Requests to the API routes not yet answered. The count drops when the handler returns its `Response`, before a streamed body ends                                                                                                                                                                                |
+| `graphoria_websockets_open`                           | gauge     |                                          | WebSocket connections open                                                                                                                                                                                                                                                                                       |
+| `graphoria_subscriptions_active`                      | gauge     |                                          | Subscriptions clients hold open, one per client and subscription                                                                                                                                                                                                                                                 |
+| `graphoria_subscription_pollers`                      | gauge     |                                          | Database pollers running for subscriptions, one per distinct subscription however many clients share it                                                                                                                                                                                                          |
+| `graphoria_subscription_poll_errors_total`            | counter   |                                          | Subscription polls that threw, the first and the later ones                                                                                                                                                                                                                                                      |
+| `graphoria_process_resident_memory_bytes`             | gauge     |                                          | Resident set size of the process                                                                                                                                                                                                                                                                                 |
+| `graphoria_dependency_up`                             | gauge     | `kind`, `name`                           | 1 while the readiness check of a database, Redis store or broker passes, 0 otherwise; each process pings once per `METRICS_DEPENDENCY_INTERVAL_MS`, so the state can be one interval old                                                                                                                         |
+| `graphoria_ai_request_duration_seconds`               | histogram | `model`, `outcome`, `provider`           | Calls to the LLM provider, `success` or `error` (a failure or a timeout); `provider` is `LLM_PROVIDER`, `model` the model in use, both `custom` under `setProvider`; edges run from 0.25 s to 300 s                                                                                                              |
+| `graphoria_ai_tokens_total`                           | counter   | `direction`, `model`, `provider`         | Tokens the provider reported, `input` or `output`; an OpenAI-compatible backend that sends no `usage` reports none, and a failed call counts none                                                                                                                                                                |
+| `graphoria_tracing_spans_dropped_total`               | counter   | `reason`                                 | Finished spans never exported: `queue_full` (the export queue was full), `export_failed` (the collector did not take the batch) or `hold_full` (a failed trace that the bound on held traces dropped before its root ended, see [Sampling](#sampling)); dropped, never retried. Present only while tracing is on |
+| `graphoria_tracing_export_failures_total`             | counter   |                                          | Span export requests that failed. Present only while tracing is on                                                                                                                                                                                                                                               |
+| `graphoria_metrics_label_overflow_total`              | counter   | `metric`                                 | Values recorded as `operation="other"` because the label budget was spent, by metric                                                                                                                                                                                                                             |
 
 To read every operation, whatever implements it:
 
@@ -511,17 +512,20 @@ OTLP/HTTP to any OpenTelemetry collector. It ships **off**: set `TRACING_ENABLED
 on. While off, a span site costs about 80ns — the attributes its caller builds, then one boolean —
 and the async context is never entered.
 
-Everything but the gate reads the standard OpenTelemetry variable names, so a cluster whose operator
-already injects them into its pods sets one graphoria-specific variable and inherits the rest.
+Everything but the gate and the two `TRACING_KEEP_*` settings reads the standard OpenTelemetry
+variable names, so a cluster whose operator already injects them into its pods sets one
+graphoria-specific variable and inherits the rest.
 
-| Variable                      | Default                 | Means                                                                   |
-| ----------------------------- | ----------------------- | ----------------------------------------------------------------------- |
-| `TRACING_ENABLED`             | `false`                 | The gate                                                                |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://localhost:4318` | Base URL; spans are posted to `${endpoint}/v1/traces` as OTLP/HTTP JSON |
-| `OTEL_EXPORTER_OTLP_HEADERS`  | _(empty)_               | `k=v,k2=v2`, sent on every export — an API key for a hosted collector   |
-| `OTEL_SERVICE_NAME`           | `graphoria`             | The OTLP resource's `service.name`                                      |
-| `OTEL_TRACES_SAMPLER_ARG`     | `1`                     | Head-sampling ratio, `0`–`1`. See [Sampling](#sampling)                 |
-| `OTEL_RESOURCE_ATTRIBUTES`    | _(empty)_               | `k=v,k2=v2` added to the resource, values percent-decoded               |
+| Variable                      | Default                 | Means                                                                        |
+| ----------------------------- | ----------------------- | ---------------------------------------------------------------------------- |
+| `TRACING_ENABLED`             | `false`                 | The gate                                                                     |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://localhost:4318` | Base URL; spans are posted to `${endpoint}/v1/traces` as OTLP/HTTP JSON      |
+| `OTEL_EXPORTER_OTLP_HEADERS`  | _(empty)_               | `k=v,k2=v2`, sent on every export — an API key for a hosted collector        |
+| `OTEL_SERVICE_NAME`           | `graphoria`             | The OTLP resource's `service.name`                                           |
+| `OTEL_TRACES_SAMPLER_ARG`     | `1`                     | Head-sampling ratio, `0`–`1`. See [Sampling](#sampling)                      |
+| `TRACING_KEEP_ERRORS`         | `true`                  | Export an unsampled trace in which a span failed. See [Sampling](#sampling)  |
+| `TRACING_KEEP_SLOW_MS`        | `0`                     | Export an unsampled trace whose local root took this long, in ms. `0` is off |
+| `OTEL_RESOURCE_ATTRIBUTES`    | _(empty)_               | `k=v,k2=v2` added to the resource, values percent-decoded                    |
 
 The resource also carries `service.version`, taken from the running package's version, so a trace
 names the build it came from.
@@ -547,26 +551,46 @@ hand, the same way the Prometheus exposition above is.
 
 ### What is traced
 
-| Span                      | Kind     | Opened by                            | Attributes                                                                                                                                                             |
-| ------------------------- | -------- | ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `<METHOD> <route>`        | server   | The GraphQL, REST and tRPC routes    | `http.request.method`, `http.route`, `url.scheme`, `server.address`, `http.response.status_code`                                                                       |
-| `graphoria.analyze`       | internal | The GraphQL handler                  | `graphoria.analysis.cached`                                                                                                                                            |
-| `<type> <operation>`      | internal | The GraphQL handler                  | `graphql.operation.name`, `graphql.operation.type`, `graphoria.role`                                                                                                   |
-| `db.query`                | client   | Every statement through the executor | `db.system`, `db.name`, `db.statement`, plus the operation's name, type and role when it has one                                                                       |
-| `db.procedure`            | client   | A stored-procedure call              | `db.system`, `db.name`, `db.operation` — the dotted procedure name, and no statement; `graphoria.procedure.transactional`; on failure `graphoria.procedure.error_code` |
-| `db.commit`               | client   | A stored-procedure commit            | `db.system`, `db.name`, plus the operation's name, type and role; `graphoria.procedure.error_code` on a refused commit                                                 |
-| `db.rollback`             | client   | A stored-procedure rollback          | `db.system`, `db.name`, plus the operation's name, type and role                                                                                                       |
-| `db.check`                | client   | A PostgreSQL constraint check        | `db.system`, `db.name`, plus the operation's name, type and role; `graphoria.procedure.error_code` on a failed check                                                   |
-| `subscription.poll`       | internal | Each poll of a database subscription | `graphql.operation.name`, `graphql.operation.type`, `graphoria.role`                                                                                                   |
-| `cron.tick`               | internal | Each cron tick                       | `graphoria.cron.job`                                                                                                                                                   |
-| `queue.publish`           | producer | Each publish to a broker             | `messaging.system`, `messaging.destination.name`, `graphoria.queue.publisher`                                                                                          |
-| `graphoria.remote_schema` | client   | A remote GraphQL field               | `http.request.method`, `server.address`, `http.response.status_code`                                                                                                   |
-| `graphoria.remote_rest`   | client   | A remote REST proxy                  | `http.request.method`, `server.address`, `http.response.status_code`                                                                                                   |
+| Span                      | Kind     | Opened by                                                                            | Attributes                                                                                                                                                                                                                                                                           |
+| ------------------------- | -------- | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `<METHOD> <route>`        | server   | The GraphQL, REST, tRPC, AI, MCP and console API routes                              | `http.request.method`, `http.route`, `url.scheme`, `server.address`, `http.response.status_code`; status `error` from 500 up, with the status as `error.type`                                                                                                                        |
+| `graphoria.execute`       | internal | An in-process `execute`                                                              | `graphoria.role`                                                                                                                                                                                                                                                                     |
+| `graphoria.auth`          | internal | Resolving the caller on a route (not the rate limit)                                 | `graphoria.auth.method` (`admin_secret`, `token`, `refused` for an authorization or admin-secret header that gave `anonymous`, `none`), `graphoria.role`; never the token or the secret                                                                                              |
+| `<type> <operation>`      | internal | An operation's handler, on REST, tRPC and GraphQL                                    | `graphoria.operation`, `graphoria.operation.type`, `graphoria.role`; status `error` when the handler throws                                                                                                                                                                          |
+| `hook <name>`             | internal | An operation's `init`, `beforeRequest` or `afterRequest`                             | `graphoria.hook`, `graphoria.operation`, `graphoria.role`; status `error` when the hook throws                                                                                                                                                                                       |
+| `redis.command`           | client   | A token store, rate limiter or Redis cache call                                      | `db.system`, `db.operation` (the command, or a cache call's first: `HMGET`, `EVAL`, `GET`, …), `graphoria.redis.use` (`token`, `rate_limit`, `cache`); never a key, value, script argument or address                                                                                |
+| `graphoria.analyze`       | internal | The GraphQL handler                                                                  | `graphoria.analysis.cached`                                                                                                                                                                                                                                                          |
+| `<type> <operation>`      | internal | The GraphQL handler                                                                  | `graphql.operation.name`, `graphql.operation.type`, `graphoria.role`                                                                                                                                                                                                                 |
+| `db.query`                | client   | Every statement through the executor                                                 | `db.system`, `db.name`, `db.statement`, plus the operation's name, type and role when it has one                                                                                                                                                                                     |
+| `db.procedure`            | client   | A stored-procedure call                                                              | `db.system`, `db.name`, `db.operation` — the dotted procedure name, and no statement; `graphoria.procedure.transactional`; on failure `graphoria.procedure.error_code`                                                                                                               |
+| `db.commit`               | client   | A stored-procedure commit                                                            | `db.system`, `db.name`, plus the operation's name, type and role; `graphoria.procedure.error_code` on a refused commit                                                                                                                                                               |
+| `db.rollback`             | client   | A stored-procedure rollback                                                          | `db.system`, `db.name`, plus the operation's name, type and role                                                                                                                                                                                                                     |
+| `db.check`                | client   | A PostgreSQL constraint check                                                        | `db.system`, `db.name`, plus the operation's name, type and role; `graphoria.procedure.error_code` on a failed check                                                                                                                                                                 |
+| `subscription.poll`       | internal | Each poll of a database subscription                                                 | `graphql.operation.name`, `graphql.operation.type`, `graphoria.role`; status `error` on every failed poll                                                                                                                                                                            |
+| `cron.tick`               | internal | Each cron tick                                                                       | `graphoria.cron.job`                                                                                                                                                                                                                                                                 |
+| `invoke_agent`            | internal | One run of the AI agent                                                              | `gen_ai.operation.name`, `gen_ai.provider.name` and `gen_ai.request.model` (the `provider` and `model` labels of `graphoria_ai_request_duration_seconds`: `LLM_PROVIDER` and the model in use, `custom` for both when a provider was installed with `setProvider`), `graphoria.role` |
+| `chat <model>`            | client   | Each LLM call of a run                                                               | `gen_ai.operation.name`, `gen_ai.provider.name`, `gen_ai.request.model` as above; `gen_ai.usage.input_tokens` and `gen_ai.usage.output_tokens` when the provider reports them                                                                                                        |
+| `execute_tool <tool>`     | internal | Each tool call, of the agent and over MCP                                            | `gen_ai.operation.name`, `gen_ai.tool.name`, `graphoria.tool.via` (`agent` or `mcp`); status `error` when the tool throws or answers an error result                                                                                                                                 |
+| `queue.publish`           | producer | Each publish to a broker                                                             | `messaging.system`, `messaging.destination.name`, `graphoria.queue.publisher`                                                                                                                                                                                                        |
+| `queue.process`           | consumer | Each message a subscriber takes; the subscription push and the handler run inside it | `messaging.system`, `messaging.destination.name` (the broker's queue for RabbitMQ, the topic for Kafka), `messaging.operation.type` (`process`), `graphoria.queue.consumer` (`<queue>_<subscriber>`); status `error` when the push or the handler throws                             |
+| `graphoria.remote_schema` | client   | A remote GraphQL field                                                               | `http.request.method`, `server.address`, `http.response.status_code`                                                                                                                                                                                                                 |
+| `graphoria.remote_rest`   | client   | A remote REST proxy                                                                  | `http.request.method`, `server.address`, `http.response.status_code`; status `error` from 500 up, with the status as `error.type`                                                                                                                                                    |
 
-A request roots one trace; a cron tick and a subscription poll each root their own, because neither
-sits inside one. Query operations over REST, tRPC or GraphQL, cron queries, an operation hook's
-`gqlQuery`, a handler's `caller.gqlQuery` and MCP's `graphql_execute` all run through the GraphQL
-handler, so they get the operation span without anything further.
+The agent, LLM and tool spans never carry a prompt, a model's answer, a tool's arguments or a tool's
+result. A `redis.command` span is one command for the token store (with its retry) and for the
+rate limiter; a Redis cache store call's span covers all the commands of that call and is named for
+one of them (a `clear` spans its whole scan as `SSCAN`, a `keys` spans its script and scan as
+`EVALSHA`, a `delete` spans `ZREM`, `SREM` and `DEL` as `DEL`).
+
+A request roots one trace, `/rest/ai`, `/mcp` and the console's API included; a cron tick and a
+subscription poll each root their own, because neither sits inside one, and so does a queue message
+a consumer takes (`queue.process`, below). So does a Redis command outside any request: the token
+lookup of a WebSocket's `connection_init`, or the rate check of its upgrade, is a one-span trace. An
+in-process `execute` opens `graphoria.execute`: a child of the span it is called inside, or a root.
+The `/mcp` span lasts until its answer's stream ends, because a tool call writes its answer to that
+stream after the route has returned. Query operations over REST, tRPC or GraphQL, cron queries, an
+operation hook's `gqlQuery`, a handler's `caller.gqlQuery` and MCP's `graphql_execute` all run
+through the GraphQL handler, so they get the operation span without anything further.
 
 An operation is named the way the metrics label and the slow query log name one: its own name, or
 its root field names joined by a comma when the document is anonymous.
@@ -579,7 +603,8 @@ own span errored, with its code's fixed message when it has a code. When an answ
 the operation span and the `cron.tick` span are marked errored too, with the first entry's message.
 
 **Variable values are never recorded, on any span, ever. Neither is the GraphQL document, a queue
-message's body, or a remote URL's path and query string** — a remote span carries the host alone.
+message's body, a prompt, a model's answer, a tool's arguments or result, a Redis key or argument,
+or a remote URL's path and query string** — a remote span carries the host alone.
 `db.statement` holds the generated SQL in full because every literal in a document is hoisted into a
 bound parameter before it reaches the database, so the statement text carries no caller data. The
 document would carry those literals verbatim, which is why it never appears.
@@ -588,7 +613,7 @@ An error's message can quote a caller's value too, so it is not recorded either.
 inside a span gives it the status `error` and the attribute `error.type`: the error's code
 (`ERR_POSTGRES_SERVER_ERROR`, `ETIMEOUT`), or its class when it has no code. A failed `db.query` also
 has `db.response.status_code`, the database's own code for the failure (`22P02`). The server log has
-the whole error of a failed statement, cron tick or subscription poll.
+the whole error of a failed statement, cron tick, subscription poll or queue message.
 
 ### Propagation
 
@@ -600,22 +625,109 @@ service only when its `forwardHeaders` lists it.
 Outbound, a remote schema call and a remote REST proxy each carry a `traceparent` for the client
 span they opened, so a remote service's spans join the same trace.
 
+A message published to a queue carries the `traceparent` of its `queue.publish` span in its headers
+(RabbitMQ's message headers, Kafka's message headers), over one the publisher's `options.headers`
+sets. Each message a consumer takes runs in a `queue.process` span (kind `consumer`) that continues
+that `traceparent`: it is the `queue.publish` span's child, and the subscription push and the
+subscriber's `handler` run inside it. A message without a well-formed `traceparent`, or whose
+header is malformed, starts a fresh trace. Only `traceparent` is read from a message, and a message
+body never reaches a span.
+
 A caller can forge a trace id and cost your trace store an entry. That is the exposure every
 OTel-instrumented service accepts, and the sampler below bounds the volume.
 
+`TRACING_KEEP_ERRORS` loosens that bound: a trace in which a span failed is exported whatever the
+ratio, and that includes a failure that is the caller's own mistake — a constraint it broke, a
+handler that throws to refuse it — since a span does not know whose mistake it is. So a caller who
+sends failing requests raises the export volume. The export queue bounds what that costs this
+process, not what it costs your trace backend.
+
+### Correlation
+
+While tracing is on, every log record written inside a span carries `trace_id` (32 hex digits) and
+`span_id` (16), so a log line links to its trace. They are written whether or not the span is
+sampled: a sampled-out request still logs its trace id, and the id is the same one a caller's
+`traceparent` carried. There is no `trace_flags` field, because the sampling decision is not
+something a log line needs. With tracing off no field is added. A `mixin` in the options given to
+`configureLogging` keeps running and its fields win; a pino instance passed to `configureLogging`
+is used as given, so set `mixin: traceLogFields` on it (see the [API reference](./API_REFERENCE.md)).
+
+A failed answer that Graphoria builds carries the trace's ID, so a caller's error report leads to
+the trace:
+
+| Surface                                          | Failed answer                                                                           | Where the ID goes    |
+| ------------------------------------------------ | --------------------------------------------------------------------------------------- | -------------------- |
+| REST (`/rest/*`, `/rest/ai`) and the console API | A status of 400 or more                                                                 | `traceId`            |
+| GraphQL (`/graphql`)                             | A JSON answer of status 400 or more, and a `200` that reports a failed stored procedure | `extensions.traceId` |
+| tRPC                                             | Every error                                                                             | `error.data.traceId` |
+
+The ID appears only when the trace will be exported: it is sampled, or one of its spans has failed
+and `TRACING_KEEP_ERRORS` keeps it. An ID in an answer therefore always leads to a trace. A `400` with
+no failed span, in an unsampled trace, carries none, and neither does a trace kept for its length
+alone, which is decided after the answer. A remote REST API's own answer, MCP's messages and
+WebSocket messages never carry one, and no status changes. With tracing off no answer changes.
+
+These four failures write a log line, whether or not tracing is on:
+
+| Failure                                                          | Level   | Message                                  | Fields                                                                 |
+| ---------------------------------------------------------------- | ------- | ---------------------------------------- | ---------------------------------------------------------------------- |
+| A REST operation's handler or one of its hooks throws            | `error` | `rest operation failed`                  | `err`, `operation` (the configured key), `role`                        |
+| A remote REST API does not answer, or answers 500 or more        | `warn`  | `remote REST API failed`                 | `remote`, `method`, `status` when it answered, `error` when it did not |
+| A remote schema call fails                                       | `warn`  | `remote schema failed`                   | `remote`, `status` when it answered, `error`                           |
+| A bearer token is refused because the token store did not answer | `warn`  | `token refused: token store unavailable` | `jti`                                                                  |
+
+`token revoked` is written for a revoked token only. A remote's line names the error's type
+(its `code`, else its class), never the error: on Bun a failed `fetch` throws an error whose `path`
+is the whole URL, query string included, and a remote schema's message quotes the remote's text.
+A remote REST `4xx` and an upload its caller cut off write nothing; input a route refuses writes
+no `rest operation failed` either.
+
+From a number there is no link: `/metrics` speaks format `0.0.4`, which has no exemplars, and no
+series counts the traces kept beyond the ratio. Find the traces of a slow or failing operation by
+its operation name, its role and the time.
+
+There is no response header. The W3C `traceresponse` header is still a draft, a browser reads a
+header only when `Access-Control-Expose-Headers` lists it (Graphoria sets none), and clients that
+report an error read the body.
+
 ### Sampling
 
-The sampler is head-based and decides once, at the root of a trace; a child never re-samples, so a
-trace is never half-recorded. `OTEL_TRACES_SAMPLER_ARG` is the ratio, defaulting to `1` — whoever
+The sampler is head-based and decides once, at the root of a trace; a child never re-samples.
+`OTEL_TRACES_SAMPLER_ARG` is the ratio, defaulting to `1` — whoever
 turned tracing on wants the traces. Lower it on a busy deployment without touching collector config.
 
 When an inbound `traceparent` is present its sampled flag decides and the local ratio is not
-consulted, so an upstream service's decision holds for the whole trace.
+consulted. The two keep rules below can still export a trace whose flag is off.
+
+A trace the sampler leaves out can still be exported whole, under two rules:
+
+- `TRACING_KEEP_ERRORS`, on by default: one of its spans failed, with status `error`.
+- `TRACING_KEEP_SLOW_MS`, off at `0`: its local root lasted that many milliseconds or longer.
+
+While either is on, the spans of an unsampled trace are held until its **local root** ends. The
+local root is the trace's first span in this process — a request, a cron tick, a subscription
+poll, a queue message, an in-process `execute` — or a span whose parent came from another process.
+When it ends, the trace is exported whole if a rule holds, and dropped otherwise. A span that ends
+after its local root is dropped, even in a trace that was kept: the rest of a tRPC batch stream, a
+promise left running.
+
+What is held is bounded: at most 2048 spans and 2048 traces, the export queue's ceiling. Past
+either, the oldest held trace is dropped whole; when a failed span had already marked it for export,
+its held spans count in `graphoria_tracing_spans_dropped_total` as `hold_full`. So a long trace on a
+busy server can lose its held spans before its root ends.
+
+An inbound `traceparent` with the sampled flag off still makes the trace unsampled, whatever the
+ratio, and the same two rules then decide. A trace kept that way shows a parent that was never
+exported, and the services it called recorded nothing: they received the flag off.
 
 ### Cost
 
 A span costs roughly 3µs to start and end, and about the same again when it enters the async
 context, against 1–50ms for a database round trip.
+
+An unsampled span is discarded when it ends, unless `TRACING_KEEP_ERRORS` or `TRACING_KEEP_SLOW_MS`
+is on (the first is by default): then it is built and held like a sampled one until its local root
+ends. Only the traces kept are exported, so only they pay for the export.
 
 While `TRACING_ENABLED` is off a span site costs about 80ns, and that cost is the caller's, not the
 tracer's: the attributes are an argument expression, so they are built and allocated before
@@ -638,15 +750,23 @@ that exits any other way loses whatever was still queued.
 
 ### Not traced
 
-Deliberately: **cache lookups**. A hit on the in-process LRU is sub-microsecond, so a span per lookup
-is export volume for a number that is always about zero. Worth revisiting if the Redis cache store
-becomes the common path, where a lookup is real I/O.
+Deliberately: **lookups in the in-process LRU cache**. A hit is sub-microsecond, so a span per lookup
+is export volume for a number that is always about zero. The Redis cache store is traced: each of its
+calls that reaches Redis is a `redis.command` span.
 
 Not covered, which is a gap rather than a decision: statements that **bypass the executor** —
 whatever an operation handler runs itself against a raw pool from `databases` or `repository`, and
 the auth tables' own lookups. It is the same boundary the slow query log documents; closing it means
 wrapping the pools handed to operator code.
 
+A GraphQL subscription's own analysis, when it is set up, opens no span.
+
+A handler behind a GraphQL field that throws writes no log line: its message is in the answer. `/rest/ai`,
+`/mcp` and the console API get a span but no HTTP metrics. OpenTelemetry's generative-AI conventions
+(the `gen_ai.*` attributes and the `invoke_agent`, `chat` and `execute_tool` names) are still in
+development, so they may change.
+
 The rows a subscription pushes are covered, unlike in the metrics above: a poll is a unit of work
 with a start, an end and statements under it, so it roots a trace the way a cron tick does. The
-websocket upgrade itself answers no request, so it gets no span.
+websocket upgrade itself answers no request, so it gets no span; what the upgrade runs (the rate
+limit's Redis command) roots its own trace.

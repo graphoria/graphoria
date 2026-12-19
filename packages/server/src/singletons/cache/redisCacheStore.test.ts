@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, setSystemTime, spyOn } from "bun:test";
 
+import { installSpanSink, stringAttribute } from "../../__test/spanSink";
 import { logger } from "../../logging";
 import { RedisCacheStore } from "./redisCacheStore";
 import { closeCacheRedisClient } from "./redisClient";
@@ -95,5 +96,34 @@ describe("RedisCacheStore keys", () => {
       entries,
     ]);
     expect(sent[2]).toEqual(["MGET", `${entries}${hashed}`, `${entries}${hashed}:etag`]);
+  });
+});
+
+describe("RedisCacheStore spans", () => {
+  it("spans each call that reaches Redis", async () => {
+    const error = spyOn(logger("redis-cache"), "error").mockImplementation((() => {}) as never);
+    const sink = installSpanSink();
+    try {
+      const store = new RedisCacheStore("list", UNREACHABLE_URL);
+
+      await store.get("k");
+      await store.getWithEtag("k");
+      await store.set("k", "v");
+      await store.delete("k");
+
+      const spans = await sink.spans();
+      expect(spans.map((span) => stringAttribute(span, "db.operation"))).toEqual([
+        "GET",
+        "MGET",
+        "EVALSHA",
+        "DEL",
+      ]);
+      expect(spans.every((span) => stringAttribute(span, "graphoria.redis.use") === "cache")).toBe(
+        true,
+      );
+    } finally {
+      sink.restore();
+      error.mockRestore();
+    }
   });
 });

@@ -1,7 +1,8 @@
-import { afterEach, describe, expect, it, setSystemTime } from "bun:test";
+import { afterEach, describe, expect, it, mock, setSystemTime, spyOn } from "bun:test";
 
 import type { TokenRepository } from "./tokenRepository";
 
+import { logger } from "../logging";
 import { configureMetrics, createRegistry, setMetricsRegistry } from "../observability/metrics";
 import { EnvZod } from "../types/env";
 import { createJWTService } from "./jwt";
@@ -25,11 +26,18 @@ const createFakeRepo = (): FakeRepo => {
       revoked.add(jti);
     },
     isRevoked: async (jti) => revoked.has(jti),
-    checkRefresh: async (jti) => ({ isUsed: used.has(jti), isRevoked: revoked.has(jti) }),
+    revocationState: async (jti) => (revoked.has(jti) ? "revoked" : "active"),
+    checkRefresh: async (jti) => ({
+      isUsed: used.has(jti),
+      isRevoked: revoked.has(jti),
+      unavailable: false,
+    }),
     revokeUserRefreshTokens: async (name) => {
       cutoffs.set(name, Math.floor(Date.now() / 1000));
     },
     isUserRefreshTokenRevoked: async (name, issuedAt) => (cutoffs.get(name) ?? -1) >= issuedAt,
+    userRefreshState: async (name, issuedAt) =>
+      (cutoffs.get(name) ?? -1) >= issuedAt ? "revoked" : "active",
     ping: async () => true,
   };
   return repo;
@@ -165,6 +173,69 @@ describe("JWT Service", () => {
     await expect(svc.refreshAccessToken(pair.refresh_token)).rejects.toThrow("Token revoked");
     const other = await svc.createTokenPair({ sub: "bob", role: "editor" });
     expect(await svc.refreshAccessToken(other.refresh_token)).toHaveProperty("access_token");
+  });
+});
+
+describe("JWT Service - token store outage", () => {
+  const recorded = () => {
+    const warn = mock();
+    const child = spyOn(logger("auth"), "child").mockReturnValue({
+      warn,
+      debug: () => {},
+      error: () => {},
+    } as unknown as ReturnType<ReturnType<typeof logger>["child"]>);
+    return { warn, child };
+  };
+
+  afterEach(() => {
+    spyOn(logger("auth"), "child").mockRestore();
+  });
+
+  it("names a token store outage rather than a revocation", async () => {
+    const { warn } = recorded();
+    const repo = { ...createFakeRepo(), revocationState: async () => "unavailable" as const };
+    const svc = createJWTService(envMock, repo);
+    const pair = await svc.createTokenPair({ sub: "u", role: "r" });
+
+    const session = await svc.verifyTokenAndGetSession(`Bearer ${pair.access_token}`, null);
+
+    expect(session.role).toBe(anonymousRole);
+    expect(warn.mock.calls).toEqual([
+      [{ jti: expect.any(String) }, "token refused: token store unavailable"],
+    ]);
+  });
+
+  it("writes token revoked for a revoked token only", async () => {
+    const { warn } = recorded();
+    const repo = createFakeRepo();
+    const svc = createJWTService(envMock, repo);
+    const pair = await svc.createTokenPair({ sub: "u", role: "r" });
+    const { jti } = await svc.verifyToken(pair.access_token!, { audience: "access" });
+    await svc.revoke(jti);
+
+    await svc.verifyTokenAndGetSession(`Bearer ${pair.access_token}`, null);
+
+    expect(warn.mock.calls).toEqual([[{ jti }, "token revoked"]]);
+  });
+
+  it("refuses a refresh with Token store unavailable while the store cannot answer", async () => {
+    const down = createJWTService(envMock, {
+      ...createFakeRepo(),
+      checkRefresh: async () => ({ isUsed: true, isRevoked: true, unavailable: true }),
+    });
+    const pair = await down.createTokenPair({ sub: "u", role: "r" });
+    await expect(down.refreshAccessToken(pair.refresh_token)).rejects.toThrow(
+      "Token store unavailable",
+    );
+
+    const userDown = createJWTService(envMock, {
+      ...createFakeRepo(),
+      userRefreshState: async () => "unavailable" as const,
+    });
+    const other = await userDown.createTokenPair({ sub: "u", role: "r" });
+    await expect(userDown.refreshAccessToken(other.refresh_token)).rejects.toThrow(
+      "Token store unavailable",
+    );
   });
 });
 

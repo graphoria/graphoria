@@ -79,7 +79,29 @@ export const createMcpServer = (
     ...rest: unknown[]
   ) => {
     if (disabledToolSet.has(toolName)) return null;
-    return (server.registerTool as unknown as (...a: unknown[]) => unknown)(toolName, ...rest);
+    const callback = rest.pop() as (...args: unknown[]) => Promise<CallToolResult>;
+    const spanned = (...args: unknown[]) =>
+      deps.withSpan(
+        `execute_tool ${toolName}`,
+        {
+          kind: "internal",
+          attributes: {
+            "gen_ai.operation.name": "execute_tool",
+            "gen_ai.tool.name": toolName,
+            "graphoria.tool.via": "mcp",
+          },
+        },
+        async (span) => {
+          const result = await callback(...args);
+          if (result.isError) span?.setStatus("error");
+          return result;
+        },
+      );
+    return (server.registerTool as unknown as (...a: unknown[]) => unknown)(
+      toolName,
+      ...rest,
+      spanned,
+    );
   }) as typeof server.registerTool;
 
   const registerResourceIfEnabled: typeof server.registerResource = ((

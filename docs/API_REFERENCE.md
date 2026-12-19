@@ -166,6 +166,20 @@ const log = logger("my-feature"); // child logger bound to { component: "my-feat
 log.info("ready");
 ```
 
+#### `traceLogFields()`
+
+```typescript
+function traceLogFields(): { trace_id?: string; span_id?: string };
+```
+
+The ids of the active span, or `{}` outside a span or while tracing is off. The default root, and options given to `configureLogging`, already add them to every record; their own `mixin` keeps running and its fields win. A pino instance is used as given, so give it the fields as its `mixin`:
+
+```typescript
+import { configureLogging, traceLogFields } from "@graphoria/server";
+
+configureLogging(pino({ level: "info", mixin: traceLogFields }));
+```
+
 #### `Env.configuration`
 
 What the boot loads, in one of three forms:

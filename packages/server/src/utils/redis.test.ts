@@ -1,8 +1,9 @@
-import { describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it } from "bun:test";
 
 import type { RevivableRedisClient } from "./redis";
 
-import { closeRedisClient, createRedisClient, keepRedisConnected } from "./redis";
+import { installSpanSink, attributeOf, stringAttribute } from "../__test/spanSink";
+import { closeRedisClient, createRedisClient, keepRedisConnected, redisCommand } from "./redis";
 
 const createFakeClient = (outcomes: Array<"ok" | "fail">) => {
   const client: RevivableRedisClient & { connects: number } = {
@@ -198,5 +199,42 @@ describe("closeRedisClient", () => {
     await timers.runNext();
 
     expect(client.connects).toBe(0);
+  });
+});
+
+describe("redisCommand", () => {
+  let sink: ReturnType<typeof installSpanSink> | undefined;
+  afterEach(() => sink?.restore());
+
+  it("spans a command with its name and use, and nothing of its arguments", async () => {
+    sink = installSpanSink();
+
+    await redisCommand("rate_limit", "EVAL", async () => [1, "4"]);
+
+    const [span] = await sink.spans();
+    expect(span!.name).toBe("redis.command");
+    expect(span!.kind).toBe(3);
+    expect(span!.attributes.map((entry) => entry.key).sort()).toEqual([
+      "db.operation",
+      "db.system",
+      "graphoria.redis.use",
+    ]);
+    expect(stringAttribute(span!, "db.system")).toBe("redis");
+    expect(stringAttribute(span!, "db.operation")).toBe("EVAL");
+    expect(stringAttribute(span!, "graphoria.redis.use")).toBe("rate_limit");
+    expect(attributeOf(span!, "server.address")).toBeUndefined();
+  });
+
+  it("marks a failed command's span errored, and rethrows", async () => {
+    sink = installSpanSink();
+
+    await expect(
+      redisCommand("cache", "GET", async () => {
+        throw new Error("Connection closed");
+      }),
+    ).rejects.toThrow("Connection closed");
+
+    const [span] = await sink.spans();
+    expect(span!.status.code).toBe(2);
   });
 });

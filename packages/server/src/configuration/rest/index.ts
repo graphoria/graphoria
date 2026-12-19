@@ -10,6 +10,7 @@ import type { HandleGraphQLRequest } from "../gql/handleGraphQLRequestFactory";
 import { analyzeQuery } from "../../analyzeQuery";
 import { isMetricsEnabled, reserveOperationLabel } from "../../observability/metrics";
 import { countingHandlerErrors, timingHandler } from "../../observability/operationErrors";
+import { isTracingEnabled, traced, type SpanOptions } from "../../observability/tracing";
 import { buildCacheStore, registerCache } from "../../singletons/cache";
 
 export type AuthOperation = "login" | "logout" | "refresh" | "me";
@@ -27,27 +28,58 @@ export type OperationsEnhanced = {
   };
 };
 
-// The operation's own code, counted on whichever surface runs it.
+// `traced` hands back a function over `never` arguments. The wrapper takes the
+// same arguments and answers a promise of the same value, which is sound
+// because every slot it fills accepts `T | Promise<T>` and is awaited.
+const spanned = <F extends (...args: never[]) => unknown>(
+  name: string,
+  options: SpanOptions,
+  run: F,
+): F => traced(name, options, run) as unknown as F;
+
+// The operation's own code, counted while metrics are on and spanned while
+// tracing is on, on whichever surface runs it.
 const recordedCode = (
   { handler, hooks, type }: Operations[string],
   labels: { operation: string; role: string },
 ) => {
-  reserveOperationLabel(labels.operation);
+  const counting = isMetricsEnabled();
+  const tracing = isTracingEnabled();
+  if (counting) reserveOperationLabel(labels.operation);
+  const attributes = { "graphoria.operation": labels.operation, "graphoria.role": labels.role };
+  const hook = <TArgs extends unknown[], TResult>(
+    name: string,
+    run: (...args: TArgs) => TResult | Promise<TResult>,
+  ) => {
+    const counted = counting ? countingHandlerErrors(run, labels) : run;
+    return tracing
+      ? spanned(`hook ${name}`, { attributes: { "graphoria.hook": name, ...attributes } }, counted)
+      : counted;
+  };
+  const timed =
+    handler &&
+    (counting
+      ? timingHandler(countingHandlerErrors(handler, labels), { ...labels, type })
+      : handler);
+
   return {
     ...(handler && {
-      handler: timingHandler(countingHandlerErrors(handler, labels), { ...labels, type }),
+      handler:
+        tracing && timed
+          ? spanned(
+              `${type} ${labels.operation}`,
+              { attributes: { ...attributes, "graphoria.operation.type": type } },
+              timed,
+            )
+          : timed,
     }),
     ...(hooks && {
       hooks: {
         // A hook this list misses still runs, uncounted.
         ...hooks,
-        ...(hooks.init && { init: countingHandlerErrors(hooks.init, labels) }),
-        ...(hooks.beforeRequest && {
-          beforeRequest: countingHandlerErrors(hooks.beforeRequest, labels),
-        }),
-        ...(hooks.afterRequest && {
-          afterRequest: countingHandlerErrors(hooks.afterRequest, labels),
-        }),
+        ...(hooks.init && { init: hook("init", hooks.init) }),
+        ...(hooks.beforeRequest && { beforeRequest: hook("beforeRequest", hooks.beforeRequest) }),
+        ...(hooks.afterRequest && { afterRequest: hook("afterRequest", hooks.afterRequest) }),
       },
     }),
   };
@@ -121,7 +153,8 @@ export const buildApiRoutes = (
 
     operationsEnhanced[routeKey] = {
       ...routeConfig,
-      ...(isMetricsEnabled() && recordedCode(routeConfig, { operation: routeKey, role })),
+      ...((isMetricsEnabled() || isTracingEnabled()) &&
+        recordedCode(routeConfig, { operation: routeKey, role })),
       queryStructure,
       ...(routeConfig.rest && { testPath: match(routeConfig.rest.path) }),
       hasError,

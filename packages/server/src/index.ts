@@ -75,10 +75,10 @@ import {
   startAlertSeries,
   startTelemetrySeries,
 } from "./observability/metrics";
-import { configureTracing, flushSpans } from "./observability/tracing";
+import { configureTracing, exportedTraceId, flushSpans, withSpan } from "./observability/tracing";
 import { withHttpMetrics } from "./observability/httpMetrics";
 import { startRuntimeMetrics } from "./observability/runtimeMetrics";
-import { withHttpTracing } from "./observability/httpTracing";
+import { withHttpTracing, withTraceId } from "./observability/httpTracing";
 import { createMetricsRoute } from "./observability/metricsRoute";
 import { cliWorkerChannel, createWorkerMetrics } from "./observability/workerMetrics";
 import {
@@ -90,6 +90,7 @@ import {
 
 // Re-export for consumers
 export { configureLogging };
+export { traceLogFields } from "./observability/tracing";
 
 export type {
   QueueAdapter,
@@ -248,6 +249,8 @@ const bootAnalyzedConfiguration = async (
     serviceName: env.tracing.serviceName,
     sampleRatio: env.tracing.sampleRatio,
     resourceAttributes: env.tracing.resourceAttributes,
+    keepErrors: env.tracing.keepErrors,
+    keepSlowMs: env.tracing.keepSlowMs,
   });
 
   if (env.queryTimeoutMs === 0) {
@@ -523,17 +526,30 @@ const createGraphQLServer = async (env: Env) => {
       const adminSecretHeader = req.headers.get(env.admin.header);
       const grant = capability ? authorizeCapability(adminSecretHeader, capability) : null;
 
-      const session: SessionContext =
-        capability && grant && !grant.superset
-          ? {
-              sub: capability,
-              role: scopedCredentialRole(env, capability),
-              authMethod: "admin_secret",
-            }
-          : await getTokenService().verifyTokenAndGetSession(
-              req.headers.get(env.authorizationHeader),
-              adminSecretHeader,
-            );
+      const session: SessionContext = await withSpan("graphoria.auth", {}, async (span) => {
+        const authorization = req.headers.get(env.authorizationHeader);
+        const resolved: SessionContext =
+          capability && grant && !grant.superset
+            ? {
+                sub: capability,
+                role: scopedCredentialRole(env, capability),
+                authMethod: "admin_secret",
+              }
+            : await getTokenService().verifyTokenAndGetSession(authorization, adminSecretHeader);
+
+        span?.setAttribute(
+          "graphoria.auth.method",
+          resolved.authMethod === "admin_secret"
+            ? "admin_secret"
+            : resolved.jti
+              ? "token"
+              : (authorization || adminSecretHeader) && resolved.role === env.anonymousRole
+                ? "refused"
+                : "none",
+        );
+        span?.setAttribute("graphoria.role", resolved.role);
+        return resolved;
+      });
 
       const ip = resolveClientAddress(req, server, env.rateLimit.trustProxy);
 
@@ -672,18 +688,23 @@ const createGraphQLServer = async (env: Env) => {
       const consoleHandler = () => html(consoleHtml);
       routes[prefixes.console] = consoleHandler;
       routes[`${prefixes.console}/`] = consoleHandler;
-      Object.assign(
-        routes,
-        consoleRoutesFactory({
-          env,
-          consolePath: prefixes.console,
-          prefixes,
-          projectConfiguration,
-          analyzedConfiguration,
-          tokenService: getTokenService(),
-          rateLimiter,
-        }),
-      );
+      const consoleRoutes = consoleRoutesFactory({
+        env,
+        consolePath: prefixes.console,
+        prefixes,
+        projectConfiguration,
+        analyzedConfiguration,
+        tokenService: getTokenService(),
+        rateLimiter,
+      });
+      for (const [path, methods] of Object.entries(consoleRoutes)) {
+        routes[path] = Object.fromEntries(
+          Object.entries(methods).map(([method, handler]) => [
+            method,
+            method === "OPTIONS" ? handler : withHttpTracing("console", handler),
+          ]),
+        );
+      }
     }
 
     // GraphQL endpoint
@@ -710,6 +731,7 @@ const createGraphQLServer = async (env: Env) => {
               }
             }),
           ),
+          { traceIdAt: "extensions", rootUpgrades: true },
         ),
         POST: withHttpTracing(
           "graphql",
@@ -732,7 +754,14 @@ const createGraphQLServer = async (env: Env) => {
                   })),
                 });
 
-              return new S200(await gql.handler(query, variables, req, session, { operationName }));
+              const result = await gql.handler(query, variables, req, session, { operationName });
+              const traceId = exportedTraceId();
+
+              return new S200(
+                traceId && Array.isArray(result?.errors) && result.errors.length > 0
+                  ? withTraceId(result, traceId, "extensions")
+                  : result,
+              );
             } catch (error) {
               const message = (error as Error)?.message;
 
@@ -743,6 +772,7 @@ const createGraphQLServer = async (env: Env) => {
               }
             }
           }),
+          { traceIdAt: "extensions" },
         ),
       };
     }
@@ -752,7 +782,7 @@ const createGraphQLServer = async (env: Env) => {
       const aiPath = `${prefixes.rest}${projectConfiguration.ai.endpoint}`;
       routes[aiPath] = {
         ...(env.enableCors ? { OPTIONS: () => new S200(null) } : {}),
-        POST: async (req: BunRequest, server: Bun.Server<unknown>) => {
+        POST: withHttpTracing("ai", async (req: BunRequest, server: Bun.Server<unknown>) => {
           try {
             const { role, session, scope, limit } = await getRoleHandlers(req, server, "ai");
             if (limit && !limit.allowed) return new S429(limit.retryAfterMs);
@@ -770,7 +800,7 @@ const createGraphQLServer = async (env: Env) => {
           } catch (error) {
             return new S400({ errors: [{ message: (error as Error)?.message }] });
           }
-        },
+        }),
       };
     }
 
@@ -794,9 +824,10 @@ const createGraphQLServer = async (env: Env) => {
       });
 
       // POST spends the caller's own bucket inside resolveCaller; GET and DELETE
-      // answer 405 without resolving one, so they stay keyed by address.
+      // answer 405 without resolving one, so they stay keyed by address. A tool
+      // call writes its answer to the stream after the route returns.
       routes[mcpPath] = {
-        POST: mcpRoutes.POST,
+        POST: withHttpTracing("mcp", mcpRoutes.POST, { traceIdAt: false, untilBodyEnds: true }),
         GET: withRateLimit(mcpRoutes.GET),
         DELETE: withRateLimit(mcpRoutes.DELETE),
       };

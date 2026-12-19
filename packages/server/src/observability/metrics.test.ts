@@ -561,6 +561,7 @@ describe("telemetry series", () => {
 
     expect(text).toContain('graphoria_tracing_spans_dropped_total{reason="queue_full"} 0');
     expect(text).toContain('graphoria_tracing_spans_dropped_total{reason="export_failed"} 0');
+    expect(text).toContain('graphoria_tracing_spans_dropped_total{reason="hold_full"} 0');
     expect(text).toContain("graphoria_tracing_export_failures_total 0");
     for (const [name, definition] of Object.entries(METRICS))
       if ((definition.labelNames as readonly string[]).includes("operation"))

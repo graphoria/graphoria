@@ -2,6 +2,7 @@ import { LRUCache } from "lru-cache";
 
 import { logger } from "../logging";
 import { incMetric } from "../observability/metrics";
+import { redisCommand } from "./redis";
 
 export type ConsumeResult = { allowed: boolean; retryAfterMs: number };
 
@@ -94,15 +95,17 @@ export const createRedisRateLimitStore = (
       const nowMs = now();
 
       try {
-        const reply = (await client.send("EVAL", [
-          CONSUME_SCRIPT,
-          "1",
-          `${prefix}${key}`,
-          String(capacity),
-          String(refillPerMs),
-          String(nowMs),
-          String(ttlMs),
-        ])) as [number | string, string];
+        const reply = (await redisCommand("rate_limit", "EVAL", () =>
+          client.send("EVAL", [
+            CONSUME_SCRIPT,
+            "1",
+            `${prefix}${key}`,
+            String(capacity),
+            String(refillPerMs),
+            String(nowMs),
+            String(ttlMs),
+          ]),
+        )) as [number | string, string];
 
         const allowed = Number(reply[0]) === 1;
         const tokens = Number(reply[1]);

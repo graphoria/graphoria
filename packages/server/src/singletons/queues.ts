@@ -4,8 +4,8 @@ import type { QueueConfig } from "../types/zod/queue";
 
 import { queryEventEmitter } from "../configuration/gql/handleGraphQLSubscriptionFactory";
 import { logger } from "../logging";
-import { incMetric } from "../observability/metrics";
-import { startSpan } from "../observability/tracing";
+import { incMetric, observeMetric } from "../observability/metrics";
+import { formatTraceparent, parseTraceparent, startSpan, withSpan } from "../observability/tracing";
 import { runTeardown } from "../shutdown";
 import { InvalidationHelper } from "./cache/registry";
 
@@ -119,6 +119,10 @@ export const instantiateQueues = async (
     logger,
     incMetric,
     startSpan,
+    withSpan,
+    parseTraceparent,
+    formatTraceparent,
+    observeMetric,
   };
 
   const managers: QueueManager[] = [];

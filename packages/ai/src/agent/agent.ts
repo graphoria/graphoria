@@ -5,7 +5,7 @@ import type { Tool } from "../tools/agent";
 
 import { getProvider, providerLabels } from "./providers";
 
-export type AgentDeps = Pick<AiToolDeps, "logger" | "incMetric" | "observeMetric">;
+export type AgentDeps = Pick<AiToolDeps, "logger" | "incMetric" | "observeMetric" | "withSpan">;
 
 const MAX_ITERATIONS = 10;
 
@@ -104,7 +104,25 @@ async function chatWithin(
 
   let result: ChatResult;
   try {
-    result = await call(provider, messages, tools, timeoutMs);
+    result = await deps.withSpan(
+      `chat ${labels.model}`,
+      {
+        kind: "client",
+        attributes: {
+          "gen_ai.operation.name": "chat",
+          "gen_ai.provider.name": labels.provider,
+          "gen_ai.request.model": labels.model,
+        },
+      },
+      async (span) => {
+        const answered = await call(provider, messages, tools, timeoutMs);
+        if (answered.usage) {
+          span?.setAttribute("gen_ai.usage.input_tokens", answered.usage.inputTokens);
+          span?.setAttribute("gen_ai.usage.output_tokens", answered.usage.outputTokens);
+        }
+        return answered;
+      },
+    );
   } catch (err) {
     observe("error");
     throw err;
@@ -244,7 +262,24 @@ export async function ask(
             continue;
           }
 
-          const result = await tool.execute(parsedArgs);
+          const result = await deps.withSpan(
+            `execute_tool ${toolName}`,
+            {
+              kind: "internal",
+              attributes: {
+                "gen_ai.operation.name": "execute_tool",
+                "gen_ai.tool.name": toolName,
+                "graphoria.tool.via": "agent",
+              },
+            },
+            async (span) => {
+              const answered = await tool.execute(parsedArgs);
+              if (typeof answered === "object" && answered !== null && "error" in answered) {
+                span?.setStatus("error");
+              }
+              return answered;
+            },
+          );
           const resultStr = JSON.stringify(result);
           completedCalls.set(callKey, resultStr);
 

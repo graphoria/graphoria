@@ -18,14 +18,17 @@ export const BaseError = z
     code: z.string().describe("Machine-readable error code"),
     message: z.string().describe("Human-readable error message"),
     status: z.number().describe("HTTP status code"),
-    traceId: z.string().optional().describe("Correlation ID for debugging"),
+    traceId: z
+      .string()
+      .optional()
+      .describe("The request's W3C trace ID, while tracing is on and its trace is exported"),
   })
   .meta({
     example: {
       code: "ERROR_CODE",
       message: "Error message",
       status: 400,
-      traceId: "fee0f7ce-5f80-4649-af6f-0a4d2926f84e",
+      traceId: "4bf92f3577b34da6a3ce929d0e0e4736",
     },
   })
   .describe("Base error object");
@@ -46,7 +49,7 @@ export const ValidationError = BaseError.extend({
       code: "VALIDATION_ERROR",
       message: "Request validation failed",
       status: 400,
-      traceId: "fee0f7ce-5f80-4649-af6f-0a4d2926f84e",
+      traceId: "4bf92f3577b34da6a3ce929d0e0e4736",
       fields: [
         {
           field: "email",
@@ -67,7 +70,7 @@ export const UnauthorizedError = BaseError.meta({
     code: "UNAUTHORIZED",
     message: "Authentication required",
     status: 401,
-    traceId: "fee0f7ce-5f80-4649-af6f-0a4d2926f84e",
+    traceId: "4bf92f3577b34da6a3ce929d0e0e4736",
   },
 }).describe("Unauthorized error");
 
@@ -77,7 +80,7 @@ export const ForbiddenError = BaseError.meta({
     code: "FORBIDDEN",
     message: "Insufficient permissions",
     status: 403,
-    traceId: "fee0f7ce-5f80-4649-af6f-0a4d2926f84e",
+    traceId: "4bf92f3577b34da6a3ce929d0e0e4736",
   },
 }).describe("Forbidden error");
 
@@ -87,7 +90,7 @@ export const NotFoundError = BaseError.meta({
     code: "NOT_FOUND",
     message: "Resource not found",
     status: 404,
-    traceId: "fee0f7ce-5f80-4649-af6f-0a4d2926f84e",
+    traceId: "4bf92f3577b34da6a3ce929d0e0e4736",
   },
 }).describe("Not found error");
 

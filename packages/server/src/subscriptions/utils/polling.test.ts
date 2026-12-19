@@ -133,6 +133,34 @@ describe("createDatabasePoller — tracing", () => {
     expect(new Set(polls.map((span) => span.traceId)).size).toBe(polls.length);
   });
 
+  it("marks the span of every failed poll errored, not only the first", async () => {
+    let created: Awaited<ReturnType<typeof poller>> | undefined;
+    const thirdPoll = Promise.withResolvers<void>();
+    let hashQueries = 0;
+    stub("execute", (async () => {
+      hashQueries++;
+      if (hashQueries === 1) return [{ ResultHash: hash }];
+      if (hashQueries === 3) {
+        created?.stop();
+        thirdPoll.resolve();
+      }
+      throw new Error("down");
+    }) as never);
+
+    created = await poller();
+    created.start();
+    await thirdPoll.promise;
+    await Bun.sleep(10);
+
+    const polls = (await sink.spans()).filter((span) => span.name === "subscription.poll");
+
+    expect(polls.map((span) => [span.status.code, stringAttribute(span, "error.type")])).toEqual([
+      [0, undefined],
+      [2, "Error"],
+      [2, "Error"],
+    ]);
+  });
+
   it("binds each statement to the definitions it references", async () => {
     // The request numbers its variables once; each statement gets the subset it
     // actually uses, renumbered — the request-wide list is what made PostgreSQL

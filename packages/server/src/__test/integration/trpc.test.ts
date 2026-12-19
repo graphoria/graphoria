@@ -142,6 +142,8 @@ describe.skipIf(!integrationEnabled)("tRPC surface", () => {
           headers: "",
           serviceName: "graphoria",
           sampleRatio: 1,
+          keepErrors: true,
+          keepSlowMs: 0,
         },
       },
     });

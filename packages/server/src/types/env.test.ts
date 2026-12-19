@@ -420,6 +420,8 @@ describe("EnvZod tracing", () => {
       headers: "",
       serviceName: "graphoria",
       sampleRatio: 1,
+      keepErrors: true,
+      keepSlowMs: 0,
     });
   });
 
@@ -440,6 +442,8 @@ describe("EnvZod tracing", () => {
       headers: "api-key=abc",
       serviceName: "graphoria-eu",
       sampleRatio: 0.25,
+      keepErrors: true,
+      keepSlowMs: 0,
       resourceAttributes: "k8s.pod.name=api-1",
     });
   });
@@ -450,6 +454,22 @@ describe("EnvZod tracing", () => {
 
   it.each(["-0.1", "1.5"])("rejects a sampler ratio outside 0..1 (%s)", (ratio) => {
     expect(() => EnvZod.parse({ ...baseEnv, OTEL_TRACES_SAMPLER_ARG: ratio })).toThrow();
+  });
+
+  it("keeps TRACING_KEEP_ERRORS=false off rather than coercing it on", () => {
+    expect(EnvZod.parse({ ...baseEnv, TRACING_KEEP_ERRORS: "false" }).tracing.keepErrors).toBe(
+      false,
+    );
+  });
+
+  it("reads TRACING_KEEP_SLOW_MS as milliseconds", () => {
+    expect(EnvZod.parse({ ...baseEnv, TRACING_KEEP_SLOW_MS: "1000" }).tracing.keepSlowMs).toBe(
+      1000,
+    );
+  });
+
+  it.each(["-1", "1.5"])("rejects a TRACING_KEEP_SLOW_MS that is not a whole count (%s)", (ms) => {
+    expect(() => EnvZod.parse({ ...baseEnv, TRACING_KEEP_SLOW_MS: ms })).toThrow();
   });
 });
 

@@ -1,6 +1,8 @@
 import type { SessionContext } from "../../utils/sessionVariables";
 import type { HandleGraphQLRequest } from "./handleGraphQLRequestFactory";
 
+import { withSpan } from "../../observability/tracing";
+
 export type ExecuteOptions = {
   role?: string;
   session?: SessionContext;
@@ -25,29 +27,32 @@ export const buildExecute = (roles: RolesWithGqlHandler, defaultRole: string) =>
     opts: ExecuteOptions = {},
   ) => {
     const role = opts.role ?? defaultRole;
-    const roleSchema = roles[role];
 
-    if (!roleSchema) {
-      throw new Error(`Unknown role: ${role}`);
-    }
+    return withSpan("graphoria.execute", { attributes: { "graphoria.role": role } }, async () => {
+      const roleSchema = roles[role];
 
-    const { gql } = roleSchema.handlers;
+      if (!roleSchema) {
+        throw new Error(`Unknown role: ${role}`);
+      }
 
-    if (gql.isNoDataQuery(query)) return gql.noDataResult;
+      const { gql } = roleSchema.handlers;
 
-    const { hasErrors, validationErrors } = gql.hasErrors(query, { variables });
+      if (gql.isNoDataQuery(query)) return gql.noDataResult;
 
-    if (hasErrors) {
-      return {
-        errors: validationErrors.map((error) => ({
-          message: error.message,
-          locations: error.locations,
-        })),
-      };
-    }
+      const { hasErrors, validationErrors } = gql.hasErrors(query, { variables });
 
-    // No BunRequest in-process: request-dependent features (header-derived
-    // session variables) won't run.
-    return gql.handler(query, variables, undefined, opts.session);
+      if (hasErrors) {
+        return {
+          errors: validationErrors.map((error) => ({
+            message: error.message,
+            locations: error.locations,
+          })),
+        };
+      }
+
+      // No BunRequest in-process: request-dependent features (header-derived
+      // session variables) won't run.
+      return gql.handler(query, variables, undefined, opts.session);
+    });
   };
 };

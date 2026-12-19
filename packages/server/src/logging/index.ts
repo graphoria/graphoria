@@ -7,6 +7,22 @@ const DEFAULT_LEVEL =
 // Bun's test runner cannot construct one (thread-stream crashes on import).
 const isDev = process.env.NODE_ENV !== "production" && process.env.NODE_ENV !== "test";
 
+let traceFields: (() => object) | null = null;
+
+/**
+ * Where the tracer says which span is active. Read at log time, so it works
+ * whether `configureLogging` or `configureTracing` ran first, and it never
+ * builds a logger.
+ */
+export const setTraceLogFields = (source: (() => object) | null): void => {
+  traceFields = source;
+};
+
+const withTraceFields = (options: pino.LoggerOptions): pino.LoggerOptions => ({
+  ...options,
+  mixin: (merge, level, log) => ({ ...traceFields?.(), ...options.mixin?.(merge, level, log) }),
+});
+
 const DEFAULT_OPTIONS: pino.LoggerOptions = {
   level: DEFAULT_LEVEL,
   ...(isDev
@@ -31,7 +47,7 @@ const isPinoInstance = (v: unknown): v is pino.Logger =>
 
 const getRootLogger = (): pino.Logger => {
   if (!_rootLogger) {
-    _rootLogger = pino(DEFAULT_OPTIONS);
+    _rootLogger = pino(withTraceFields(DEFAULT_OPTIONS));
     rootIsDefault = true;
   }
   return _rootLogger;
@@ -61,7 +77,7 @@ export const configureLogging = (loggerOrOptions: pino.Logger | pino.LoggerOptio
   if (isPinoInstance(loggerOrOptions)) {
     _rootLogger = loggerOrOptions;
   } else {
-    _rootLogger = pino(loggerOrOptions);
+    _rootLogger = pino(withTraceFields(loggerOrOptions));
   }
 };
 

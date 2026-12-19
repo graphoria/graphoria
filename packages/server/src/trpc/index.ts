@@ -75,7 +75,10 @@ export type TRPCRouterOf<TConfig> = TRPCBuiltRouter<
     ctx: object;
     meta: object;
     // `data.reason`: the code of the stored procedure whose failure the error reports.
-    errorShape: TRPCDefaultErrorShape & { data: { reason?: ProcedureErrorCode } };
+    // `data.traceId`: the request's trace, while tracing is on and the trace is exported.
+    errorShape: TRPCDefaultErrorShape & {
+      data: { reason?: ProcedureErrorCode; traceId?: string };
+    };
     transformer: false;
   },
   {

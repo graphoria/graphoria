@@ -1,5 +1,9 @@
-import { describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
+import type { SpanContext } from "../../observability/tracing";
+
+import { installSpanSink, stringAttribute } from "../../__test/spanSink";
+import { activeSpanContext } from "../../observability/tracing";
 import { buildExecute } from "./buildExecute";
 
 type HandlerCall = {
@@ -140,5 +144,39 @@ describe("buildExecute", () => {
     await expect(execute("{ hello }", {}, { role: "ghost" })).rejects.toThrow(
       "Unknown role: ghost",
     );
+  });
+});
+
+describe("buildExecute — tracing", () => {
+  let sink: ReturnType<typeof installSpanSink>;
+
+  beforeEach(() => {
+    sink = installSpanSink();
+  });
+
+  afterEach(() => {
+    sink.restore();
+  });
+
+  it("roots one span for an in-process call, under which the document runs", async () => {
+    let active: SpanContext | undefined;
+    const gql = {
+      ...makeGql([]),
+      handler: async () => {
+        active = activeSpanContext();
+        return { data: { a: 1 } };
+      },
+    };
+    const execute = buildExecute(makeRoles({ superadmin: gql }), "superadmin");
+
+    await execute("{ a }");
+
+    const spans = await sink.spans();
+
+    expect(spans.map((span) => span.name)).toEqual(["graphoria.execute"]);
+    expect(spans[0]!.parentSpanId).toBeUndefined();
+    expect(spans[0]!.kind).toBe(1);
+    expect(stringAttribute(spans[0]!, "graphoria.role")).toBe("superadmin");
+    expect(active?.spanId).toBe(spans[0]!.spanId);
   });
 });

@@ -3,9 +3,10 @@ import { assertName } from "graphql";
 import type { SelectionAnalysis } from "../analyzeQuery/types";
 import type { RemoteSchemaResolved } from "./types";
 
+import { logger } from "../logging";
 import { isMetricsEnabled, recordRemoteCall } from "../observability/metrics";
 import { markOperationError } from "../observability/operationErrors";
-import { formatTraceparent, startSpan } from "../observability/tracing";
+import { errorType, formatTraceparent, startSpan } from "../observability/tracing";
 
 type CallerValues = Record<string, unknown>;
 
@@ -181,6 +182,7 @@ export const proxyRemoteField = async (
 
   const started = isMetricsEnabled() ? Bun.nanoseconds() : 0;
   let outcome: "success" | "error" = "success";
+  let status: number | undefined;
   try {
     const response = await fetch(remoteSchema.config.url, {
       method: "POST",
@@ -188,6 +190,7 @@ export const proxyRemoteField = async (
       body: JSON.stringify({ query: fullQuery }),
       signal: controller.signal,
     });
+    status = response.status;
     span?.setAttribute("http.response.status_code", response.status);
 
     if (!response.ok) {
@@ -215,6 +218,10 @@ export const proxyRemoteField = async (
     outcome = "error";
     markOperationError(error, "remote");
     span?.recordError(error);
+    logger("remote-schema").warn(
+      { remote: remoteSchema.config.name, status, error: errorType(error) },
+      "remote schema failed",
+    );
     throw error;
   } finally {
     if (isMetricsEnabled()) {

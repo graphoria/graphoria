@@ -1,6 +1,28 @@
 import { RedisClient as ValkeyClient } from "bun";
 
 import { logger } from "../logging";
+import { withSpan } from "../observability/tracing";
+
+export type RedisUse = "token" | "rate_limit" | "cache";
+
+/** No key, value, script argument or address goes on the span: a URL can carry a password. */
+export const redisCommand = <T>(
+  use: RedisUse,
+  command: string,
+  run: () => Promise<T>,
+): Promise<T> =>
+  withSpan(
+    "redis.command",
+    {
+      kind: "client",
+      attributes: {
+        "db.system": "redis",
+        "db.operation": command,
+        "graphoria.redis.use": use,
+      },
+    },
+    run,
+  );
 
 const RECONNECT_INITIAL_DELAY = 1000;
 const RECONNECT_MAX_DELAY = 30000;
