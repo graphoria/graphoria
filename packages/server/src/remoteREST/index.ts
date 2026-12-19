@@ -4,6 +4,7 @@ import type { RemoteRESTResolved } from "./types";
 import { parseRemoteOpenAPI } from "./parse";
 import { transformRemoteREST } from "./transform";
 import { logger } from "../logging";
+import { remoteFailure } from "../utils/remoteFailure";
 
 /**
  * Resolve a single remote REST API: parse spec → transform → produce RemoteRESTResolved
@@ -34,7 +35,7 @@ export const resolveRemoteRESTApis = async (
       resolved.push(result.value);
     } else {
       logger("remote-rest").warn(
-        { api: enabled[i].name, err: result.reason },
+        { api: enabled[i].name, error: remoteFailure(result.reason) },
         "failed to resolve remote REST API",
       );
     }

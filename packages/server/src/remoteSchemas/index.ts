@@ -4,6 +4,7 @@ import type { RemoteSchemaResolved } from "./types";
 import { introspectRemoteSchema } from "./introspect";
 import { transformRemoteSchema } from "./transform";
 import { logger } from "../logging";
+import { remoteFailure } from "../utils/remoteFailure";
 
 /**
  * Resolve a single remote schema: introspect → transform → produce RemoteSchemaResolved
@@ -36,7 +37,7 @@ export const resolveRemoteSchemas = async (
       resolved.push(result.value);
     } else {
       logger("remote-schemas").warn(
-        { schema: enabled[i].name, err: result.reason },
+        { schema: enabled[i].name, error: remoteFailure(result.reason) },
         "failed to introspect remote schema",
       );
     }
