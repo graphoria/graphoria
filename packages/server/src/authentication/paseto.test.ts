@@ -562,6 +562,32 @@ describe("PASETO Service - v4.local - metrics", () => {
       'graphoria_operation_errors_total{class="client",operation="Refresh",role="user"} 2',
     ]);
   });
+
+  it("counts a refresh the token store could not answer as internal, not the caller's", async () => {
+    const registry = createRegistry();
+    setMetricsRegistry(registry);
+    configureMetrics({ enabled: true });
+    const outages: Partial<TokenRepository>[] = [
+      { checkRefresh: async () => ({ isUsed: true, isRevoked: true, unavailable: true }) },
+      { userRefreshState: async () => "unavailable" },
+    ];
+
+    for (const outage of outages) {
+      const service = createPASETOService(
+        EnvZod.parse({ ...baseEnv, PASETO_LOCAL_KEY: localKey }),
+        "local",
+        { ...createFakeRepo(), ...outage },
+      );
+      const { refresh_token } = await service.createTokenPair({ sub: "u", role: "user" });
+      await countingErrors({ operation: "Refresh", role: "user" }, () =>
+        service.refreshAccessToken(refresh_token),
+      ).catch(() => {});
+    }
+
+    expect(registry.render().match(/^graphoria_operation_errors_total.*$/gm)).toEqual([
+      'graphoria_operation_errors_total{class="internal",operation="Refresh",role="user"} 2',
+    ]);
+  });
 });
 
 describe("PASETO Service - v4.public - metrics", () => {

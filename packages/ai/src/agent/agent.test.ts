@@ -98,6 +98,45 @@ describe("ask — LLM call timeout", () => {
   });
 });
 
+describe("ask — the log", () => {
+  afterEach(() => setProvider(null));
+
+  it("names the tool the model calls, never its arguments", async () => {
+    const lines: unknown[][] = [];
+    const recording = (() => ({
+      ...logger("ai-agent"),
+      debug: (...line: unknown[]) => void lines.push(line),
+    })) as unknown as AiToolDeps["logger"];
+    let turn = 0;
+    setProvider({
+      chat: async () =>
+        turn++ === 0
+          ? {
+              content: "",
+              finishReason: "tool_calls",
+              toolCalls: [
+                {
+                  id: "1",
+                  function: { name: "query_data", arguments: { email: "ana@acme.test" } },
+                },
+              ],
+            }
+          : { content: "done", finishReason: "stop", toolCalls: [] },
+    });
+    const queryData = {
+      name: "query_data",
+      description: "",
+      schema: z.object({ email: z.string() }),
+      execute: async () => ({ data: [] }),
+    };
+
+    await ask({ ...deps, logger: recording }, "q", [queryData], "system", (prompt) => prompt, 0);
+
+    expect(lines).toContainEqual([{ tool: "query_data" }, "calling tool"]);
+    expect(JSON.stringify(lines)).not.toContain("ana@acme.test");
+  });
+});
+
 describe("ask — empty answers", () => {
   afterEach(() => setProvider(null));
 
