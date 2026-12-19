@@ -382,7 +382,7 @@ What each one does not show:
 - Under the CLI the pool gauges are summed, so one saturated worker among idle ones never reaches 1 and a pool-use alert stays quiet.
 - Statements a handler runs on a raw pool, and the auth tables' own lookups, are neither timed nor in flight, so pool use under-reads when handlers use the raw pool.
 
-### Upgrading from 0.8
+### Upgrading from 0.8.1
 
 Documents that run without a session move from `role="anonymous"` to `role="superadmin"`, or
 whichever role they run as. They are a cron job's `query`, and the `gqlQuery` of a cron job, a handler
