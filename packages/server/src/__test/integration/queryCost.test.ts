@@ -80,6 +80,20 @@ describe.skipIf(!integrationEnabled)("integration query cost", () => {
     expect(response.errors?.[0]?.message).toContain("exceeds the maximum allowed cost");
   });
 
+  it("counts a limit that is the default of its variable", async () => {
+    const query = (limit: number) => `
+      query Defaults ($n: Int = ${limit}) {
+        rows: ${organizationsField}(limit: $n) { id ${projectsField}(limit: $n) { id } }
+      }
+    `;
+
+    const dear = await gql(query(1000));
+    const cheap = await gql(query(10));
+
+    expect(dear.errors?.[0]?.message).toContain("Estimated query cost of 1002001 exceeds");
+    expect(cheap.errors ?? []).toEqual([]);
+  });
+
   it("counts a fan-out moved into a fragment", async () => {
     const response = await gql(`
       query Hidden {

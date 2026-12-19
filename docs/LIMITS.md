@@ -267,8 +267,10 @@ cost(field) = 1 + multiplier(field) × Σ cost(child)
 ```
 
 `multiplier` is the page size a list field asks for — its `limit`, resolved through the request's
-variables, falling back to `DEFAULT_PAGE_SIZE` — and `1` for anything returning a single row. A
-negative `limit` counts as `DEFAULT_PAGE_SIZE`, so it cannot lower the estimate.
+variables and the defaults the query declares for them, falling back to `DEFAULT_PAGE_SIZE` — and
+`1` for anything returning a single row. A negative `limit` counts as `DEFAULT_PAGE_SIZE`, so it
+cannot lower the estimate. Where operations of one document declare different defaults for the same
+variable, the largest counts.
 Fragment spreads are expanded, so moving a fan-out into a fragment does not hide it, and a document
 with several operations is scored by its most expensive one.
 

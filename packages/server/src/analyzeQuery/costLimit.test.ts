@@ -67,6 +67,29 @@ describe("estimateQueryCost", () => {
     expect(cost(`query ($n: Int) { tasks(limit: $n) { id } }`)).toBe(101);
   });
 
+  it("charges a limit variable the request leaves out the default its query declares", () => {
+    const query = `query ($n: Int = 1000) { tasks(limit: $n) { id } }`;
+
+    expect(cost(query)).toBe(1001);
+    expect(cost(query, { n: 5 })).toBe(6);
+    expect(cost(query, { n: null })).toBe(101);
+    expect(cost(`query ($n: Int = -1000) { tasks(limit: $n) { id } }`)).toBe(101);
+    expect(cost(`query ($n: Int = null) { tasks(limit: $n) { id } }`)).toBe(101);
+  });
+
+  it("never prices a fragment below what one of its operations asks for", () => {
+    const fragment = `fragment F on Query { tasks(limit: $n) { id } }`;
+    const cheap = `query Cheap ($n: Int = 1) { ...F }`;
+
+    for (const [dear, expected] of [
+      [`query Dear ($n: Int = 1000) { ...F }`, 1001],
+      [`query Dear ($n: Int = null) { ...F }`, 101],
+    ] as const) {
+      expect(cost(`${cheap} ${dear} ${fragment}`)).toBe(expected);
+      expect(cost(`${dear} ${cheap} ${fragment}`)).toBe(expected);
+    }
+  });
+
   // A negative multiplier subtracted from the estimate, so one such field paid
   // for the rest of the document.
   it("charges a negative limit the default page size, literal or variable, at any depth", () => {
