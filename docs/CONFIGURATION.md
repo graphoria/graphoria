@@ -310,7 +310,7 @@ The estimate is a walk of the parsed document against the role's schema:
 cost(field) = 1 + multiplier(field) × Σ cost(child)
 ```
 
-`multiplier` is the page size the field asks for — its `limit` argument, resolved through the request's variables, falling back to `DEFAULT_PAGE_SIZE` when there is none — for a list field, and `1` for anything returning a single row: a scalar, a to-one relationship, a `_single` field. A relationship carries no extra weight of its own; the multiplier already encodes the fan-out a join causes. Fragment spreads are expanded, so moving a fan-out into a fragment does not hide it. Introspection meta-fields are skipped. A document carrying several operations is scored by its most expensive one.
+`multiplier` is the page size the field asks for — its `limit` argument, resolved through the request's variables and the defaults the query declares for them, falling back to `DEFAULT_PAGE_SIZE` when there is none or it is negative — for a list field, and `1` for anything returning a single row: a scalar, a to-one relationship, a `_single` field. A relationship carries no extra weight of its own; the multiplier already encodes the fan-out a join causes. Fragment spreads are expanded, so moving a fan-out into a fragment does not hide it. Introspection meta-fields are skipped. A document carrying several operations is scored by its most expensive one.
 
 At the default `DEFAULT_PAGE_SIZE` of `100`:
 

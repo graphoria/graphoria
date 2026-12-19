@@ -107,6 +107,15 @@ Asking for more than the ceiling is a rejection, not a silent truncation — a c
 Requested page size of 5000 exceeds the maximum allowed page size of 1000 (field: "public_users"). Raise MAX_PAGE_SIZE to allow larger pages.
 ```
 
+A negative `limit` is rejected the same way, at any level and with `MAX_PAGE_SIZE=0` too: SQLite
+reads `LIMIT -1` as no limit at all. So is a value that is not a whole number:
+
+```
+Requested page size of -1 is not a whole number of 0 or more (field: "public_users").
+```
+
+A `limit` of `null`, literal or variable, asks for no limit and gets the default page.
+
 The override is per field: pass `limit` up to the ceiling.
 
 ```graphql
@@ -123,6 +132,16 @@ query {
 **One gap.** `_aggregate { items }` returns before pagination is applied, so `items` inside a grouped
 aggregate is unbounded regardless of `MAX_PAGE_SIZE`. Open, availability only; see
 [Security Model](./SECURITY_MODEL.md#_aggregate--items--takes-no-page-bound).
+
+### Upgrading from 0.8
+
+A `limit` variable that is `null` now gets the default page. On PostgreSQL it returned every row, on
+MySQL none, and SQLite and SQL Server answered an error. A client that sent `null` to read a whole
+table must page through it with `limit` and `offset`, or run it as an
+[operation](./OPERATIONS.md), which page limits do not apply to.
+
+A `limit` that is negative or not a whole number is refused, where PostgreSQL rounded `1.5`, and one
+sent as a string, such as `"5000"`, is held to `MAX_PAGE_SIZE`.
 
 ## Statement timeout
 
@@ -248,7 +267,10 @@ cost(field) = 1 + multiplier(field) × Σ cost(child)
 ```
 
 `multiplier` is the page size a list field asks for — its `limit`, resolved through the request's
-variables, falling back to `DEFAULT_PAGE_SIZE` — and `1` for anything returning a single row.
+variables and the defaults the query declares for them, falling back to `DEFAULT_PAGE_SIZE` — and
+`1` for anything returning a single row. A negative `limit` counts as `DEFAULT_PAGE_SIZE`, so it
+cannot lower the estimate. Where operations of one document declare different defaults for the same
+variable, the largest counts.
 Fragment spreads are expanded, so moving a fan-out into a fragment does not hide it, and a document
 with several operations is scored by its most expensive one.
 

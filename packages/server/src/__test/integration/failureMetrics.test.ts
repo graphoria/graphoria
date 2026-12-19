@@ -78,7 +78,7 @@ describe.skipIf(!integrationEnabled).each(["pg", "mysql", "mssql", "sqlite"] as 
         "{ budget @divide(by: 0) }",
         "{ name @truncate(length: -1) }",
         "{ name @pad(length: 2000000000) }",
-        "(limit: -1) { id }",
+        "(offset: -1) { id }",
       ]) {
         await ask(`query Mistake { ${projects}${selection} }`);
       }

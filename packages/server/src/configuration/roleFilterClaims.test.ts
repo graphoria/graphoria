@@ -129,3 +129,19 @@ describe("a role filter's claims", () => {
     expect(await idsAs("orgOrNine", 'where: { owner: { in: ["$session.sub"] } }')).toEqual([4]);
   });
 });
+
+// The caller's list and the claim's take one parameter per element: two requests
+// with the same text can number as many and split them differently.
+it("keeps a role filter on its own claims when another session sent the same text", async () => {
+  const ask = async (ids: number[], orgs: number[]) => {
+    const { data } = (await engine.execute(
+      "query Shared($ids: [Int!]) { main_items(where: { id: { in: $ids } }) { id } }",
+      { ids },
+      { role: "inClaim", session: { sub: "ana", role: "inClaim", claims: { orgs } } },
+    )) as { data: { main_items: { id: number }[] } };
+    return data.main_items.map(({ id }) => id);
+  };
+
+  expect(await ask([2], [1, 2])).toEqual([2]);
+  expect(await ask([2, 2], [1])).toEqual([]);
+});

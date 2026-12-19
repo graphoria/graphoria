@@ -5,6 +5,7 @@ import type { SelectionAnalysis, VariableDefinition } from "../analyzeQuery/type
 import type { MergedEntities } from "../configuration/getSchemas/mergeEntities";
 import type { DatabaseType, RelationshipCondition, VirtualColumn } from "../types/configuration";
 
+import { limitValueOf } from "../analyzeQuery/limitValue";
 import { isTypename } from "../analyzeQuery/metaFields";
 import { FILTER_OPERATORS } from "../config/types/auth";
 import { isAscii } from "../utils/isAscii";
@@ -46,6 +47,30 @@ const OPERATORS = new Set<string>(FILTER_OPERATORS);
 const isOperatorObject = (obj: object): boolean =>
   Object.keys(obj).some((key) => OPERATORS.has(key));
 
+let valueReads: Map<string, unknown> | undefined;
+
+// A variable's value is bound, never read, except where a builder branches on it.
+// Each such read goes through here, so that `recordValueReads` sees it.
+const readValue = (variables: Record<string, unknown>, name: string): unknown => {
+  const value = variables[name];
+  valueReads?.set(name, value);
+  return value;
+};
+
+/**
+ * Runs a synchronous SQL build and returns the variable values its text depends
+ * on, by name: SQL kept for another request is right only where they are the same.
+ */
+export const recordValueReads = <T>(build: () => T): { built: T; reads: Map<string, unknown> } => {
+  const reads = new Map<string, unknown>();
+  valueReads = reads;
+  try {
+    return { built: build(), reads };
+  } finally {
+    valueReads = undefined;
+  }
+};
+
 // These operators branch on the operand instead of binding it. Every literal in a
 // query document is hoisted into a generated variable (analyzeQuery/valueExtractors),
 // so the operand arrives as "$name" — testing that string for truthiness would make
@@ -60,11 +85,12 @@ const resolveBooleanOperand = (
   if (!isString(operand) || !operand.startsWith("$")) return Boolean(operand);
 
   const name = operand.substring(1);
+  const value = readValue(variables, name);
 
   // The hash-key path passes the request variables without the generated defaults,
   // so fall back to the definition's defaultValue for hoisted literals.
   return name in variables
-    ? Boolean(variables[name])
+    ? Boolean(value)
     : Boolean(variablesDefinition.find((v) => v.name === name)?.defaultValue);
 };
 
@@ -295,7 +321,7 @@ export const sqlColumnName = (
 // Helper to resolve variable values
 const resolveVariable = <T>(value: unknown, variables: Record<string, unknown>): T => {
   if (isString(value) && value.startsWith("$")) {
-    return variables[value.substring(1)] as T;
+    return readValue(variables, value.substring(1)) as T;
   }
   return value as T;
 };
@@ -1039,14 +1065,15 @@ export type PageLimits = {
 };
 
 // Resolve the requested limit to a number, following a $ref into the runtime
-// values. Returns undefined when there is no limit or it cannot be resolved.
+// values. Returns undefined when there is no limit.
 const resolveLimitValue = (
   value: unknown,
   variables: Record<string, unknown>,
 ): number | undefined => {
-  const resolved = isString(value) && value.startsWith("$") ? variables[value.substring(1)] : value;
+  const resolved =
+    isString(value) && value.startsWith("$") ? readValue(variables, value.substring(1)) : value;
 
-  return typeof resolved === "number" ? resolved : undefined;
+  return limitValueOf(resolved);
 };
 
 // Factory function for pagination clause builders
@@ -1062,29 +1089,39 @@ export const buildPaginationClauseFp =
 
     const requested = resolveLimitValue(args?.["limit"], variables);
 
-    if (pageLimits && pageLimits.maxPageSize > 0 && requested !== undefined) {
-      if (requested > pageLimits.maxPageSize) {
+    if (pageLimits && requested !== undefined) {
+      // Checked with the cap opted out too: SQLite reads a negative limit as none.
+      if (!Number.isInteger(requested) || requested < 0) {
+        throw new Error(
+          `Requested page size of ${requested} is not a whole number of 0 or more (field: "${field.alias || field.name}").`,
+        );
+      }
+
+      if (pageLimits.maxPageSize > 0 && requested > pageLimits.maxPageSize) {
         throw new Error(
           `Requested page size of ${requested} exceeds the maximum allowed page size of ${pageLimits.maxPageSize} (field: "${field.alias || field.name}"). Raise MAX_PAGE_SIZE to allow larger pages.`,
         );
       }
     }
 
-    // Convert limit variable reference to positional placeholder
-    const limitPlaceholder =
-      args?.["limit"] === undefined
-        ? null
-        : toPositionalPlaceholder(args["limit"], variablesDefinition, dbType);
-
     // An unbounded list field reads the whole table. Supply the default page
     // size as a literal: minting a variable here would have to push onto the
     // same definition list the driver binds positionally from, and that order
     // is load-bearing. The value is an env-validated integer, never caller text.
-    const limitClause =
-      limitPlaceholder ??
-      (field.isArray && pageLimits && pageLimits.defaultPageSize > 0
+    const defaultPage =
+      field.isArray && pageLimits && pageLimits.defaultPageSize > 0
         ? String(pageLimits.defaultPageSize)
-        : null);
+        : null;
+
+    // Convert limit variable reference to positional placeholder. A variable that
+    // holds null asks for no limit and takes the default page: bound, PostgreSQL
+    // reads it as every row.
+    const limitPlaceholder =
+      args?.["limit"] === undefined || (requested === undefined && defaultPage)
+        ? null
+        : toPositionalPlaceholder(args["limit"], variablesDefinition, dbType);
+
+    const limitClause = limitPlaceholder ?? defaultPage;
 
     if (!limitClause) {
       return "";

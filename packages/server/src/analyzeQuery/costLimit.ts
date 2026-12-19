@@ -11,6 +11,7 @@ import type {
 } from "graphql";
 
 import { collectFragments } from "./fragments";
+import { limitValueOf } from "./limitValue";
 import { getFieldType, unwrapType } from "./typeUtils";
 
 /**
@@ -35,8 +36,8 @@ type WalkContext = {
 };
 
 // Resolve an argument to a number, following a variable into the runtime values.
-// Mirrors `resolveLimitValue` in databases/common.ts so the estimate and the
-// page-size cap agree on what "resolves to a number" means.
+// Reads it with `limitValueOf`, as `resolveLimitValue` in databases/common.ts
+// does, so the estimate and the page-size cap agree on the number.
 const resolveIntValue = (
   value: ValueNode | undefined,
   variables: Record<string, unknown>,
@@ -45,13 +46,15 @@ const resolveIntValue = (
 
   if (value.kind === Kind.INT) return Number.parseInt(value.value, 10);
 
-  if (value.kind === Kind.VARIABLE) {
-    const resolved = variables[value.name.value];
-    return typeof resolved === "number" ? resolved : undefined;
-  }
+  if (value.kind === Kind.VARIABLE) return limitValueOf(variables[value.name.value]);
 
   return undefined;
 };
+
+// A negative multiplier would pay for the rest of the document. Execution refuses
+// one on a table; a field of a remote schema still has to cost something.
+const pricedLimit = (requested: number | undefined, { defaultPageSize }: CostPageLimits): number =>
+  requested !== undefined && requested >= 0 ? requested : defaultPageSize;
 
 // How many rows a field's children are paid for. Only a list field multiplies:
 // a to-one relationship, a single-row field and a scalar each cost their subtree
@@ -61,7 +64,7 @@ const multiplierFor = (field: FieldNode, isArray: boolean, ctx: WalkContext): nu
 
   const limit = field.arguments?.find((argument) => argument.name.value === "limit")?.value;
 
-  return resolveIntValue(limit, ctx.variables) ?? ctx.pageLimits.defaultPageSize;
+  return pricedLimit(resolveIntValue(limit, ctx.variables), ctx.pageLimits);
 };
 
 const objectTypeNamed = (schema: GraphQLSchema, name: string): GraphQLObjectType | undefined => {
@@ -156,6 +159,33 @@ const rootTypeFor = (
   }
 };
 
+/**
+ * What a request that leaves a limit variable out is served: the default its
+ * operation declares, as `pricedLimit` reads it. One value per name covers the
+ * whole document, so a fragment is still priced once however many operations
+ * spread it. Where operations disagree it is the largest: never too low.
+ */
+const declaredLimits = (
+  document: DocumentNode,
+  pageLimits: CostPageLimits,
+): Record<string, number> => {
+  const limits = new Map<string, number>();
+
+  for (const definition of document.definitions) {
+    if (definition.kind !== Kind.OPERATION_DEFINITION) continue;
+
+    for (const { variable, defaultValue } of definition.variableDefinitions ?? []) {
+      if (!defaultValue) continue;
+
+      const name = variable.name.value;
+      const priced = pricedLimit(resolveIntValue(defaultValue, {}), pageLimits);
+      limits.set(name, Math.max(priced, limits.get(name) ?? 0));
+    }
+  }
+
+  return Object.fromEntries(limits);
+};
+
 const costliestOperation = (
   document: DocumentNode,
   schema: GraphQLSchema,
@@ -164,7 +194,7 @@ const costliestOperation = (
 ): { cost: number; operation: OperationDefinitionNode | undefined } => {
   const ctx: WalkContext = {
     schema,
-    variables,
+    variables: { ...declaredLimits(document, pageLimits), ...variables },
     pageLimits,
     fragments: collectFragments(document),
     fragmentCosts: new Map(),
@@ -198,9 +228,10 @@ const costliestOperation = (
  *
  * Every field costs 1 for itself plus the cost of its children multiplied by the
  * page size it requests — the `limit` argument for a list field, resolved through
- * `variables`, falling back to `defaultPageSize`; 1 for anything that returns a
- * single row. Fragment spreads are expanded, so moving a fan-out into a fragment
- * does not hide it.
+ * `variables` and the defaults the document declares for them, falling back to
+ * `defaultPageSize` when there is none or it is negative; 1 for anything that
+ * returns a single row. Fragment spreads are expanded, so moving a fan-out into a
+ * fragment does not hide it.
  *
  * A document carrying several operations is scored by its most expensive one:
  * a request executes one of them.
