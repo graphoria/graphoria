@@ -1,7 +1,9 @@
+import { SQL } from "bun";
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 
 import type { StartedServer } from "./harness";
 
+import { CONNECTIONS } from "./config";
 import { integrationEnabled, startServer } from "./harness";
 
 /**
@@ -42,6 +44,58 @@ describe.skipIf(!integrationEnabled)("subscription · table", () => {
 
   afterAll(async () => {
     await started?.stop();
+  });
+
+  it("answers a refused limit to every client that asks, not only the first", async () => {
+    const query = `subscription { app_users(limit: 5000) { id } }`;
+    const first = await started.context.subscribe(query, { id: "first" });
+    const second = await started.context.subscribe(query, { id: "second" });
+
+    try {
+      const payload = [{ message: expect.stringMatching(/5000.*1000.*MAX_PAGE_SIZE/s) }];
+      expect(await first.next(5_000)).toEqual({ id: "first", type: "error", payload });
+      expect(await second.next(5_000)).toEqual({ id: "second", type: "error", payload });
+    } finally {
+      first.close();
+      second.close();
+    }
+  });
+
+  it("answers a failed first query to the client that joined while it ran", async () => {
+    const query = `subscription { app_users(orderBy: [{ id: ASC }]) { id display_name is_active } }`;
+    const { host, port, user, password, database } = CONNECTIONS.pg;
+    const admin = new SQL({ hostname: host, port, username: user, password, database, max: 1 });
+    const clients: Awaited<ReturnType<typeof started.context.subscribe>>[] = [];
+
+    try {
+      // The rename locks the table until it commits, so the first query waits on
+      // it, the second client joins meanwhile, and the query then fails.
+      await admin.begin(async (tx) => {
+        await tx.unsafe(`ALTER TABLE app.users RENAME COLUMN display_name TO renamed`);
+        clients.push(await started.context.subscribe(query, { id: "first" }));
+        clients.push(await started.context.subscribe(query, { id: "second" }));
+        expect(clients.flatMap(({ received }) => received.map(({ type }) => type))).toEqual([
+          "connection_ack",
+          "pong",
+          "connection_ack",
+          "pong",
+        ]);
+      });
+
+      const payload = [{ message: "Internal server error" }];
+      expect(await clients[0]!.next(5_000)).toEqual({ id: "first", type: "error", payload });
+      expect(await clients[1]!.next(5_000)).toEqual({ id: "second", type: "error", payload });
+
+      await admin.unsafe(`ALTER TABLE app.users RENAME COLUMN renamed TO display_name`);
+
+      const later = await started.context.subscribe(query, { id: "later" });
+      clients.push(later);
+      const { app_users } = await later.nextData<{ app_users: { id: number }[] }>(5_000);
+      expect(app_users).toHaveLength(6);
+    } finally {
+      for (const client of clients) client.close();
+      await admin.close();
+    }
   });
 
   it("pushes a fresh snapshot when a row changes", async () => {

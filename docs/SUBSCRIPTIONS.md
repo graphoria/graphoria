@@ -97,6 +97,8 @@ The handshake follows the standard graphql-ws sequence:
 
 `payload.Authorization` and the admin secret in `payload.headers` are inspected during `connection_init`. The admin secret's key is the header name set by `ADMIN_SECRET_HEADER` (default `x-admin-secret`), matched without regard to case, as an HTTP header is. Clients that omit both are treated as the anonymous role; the subscription's RBAC permissions are evaluated against that role at subscribe time.
 
+A subscription that cannot start answers `{ type: "error", id, payload: [{ message }] }`, and the socket stays open. The message gives the reason when Graphoria refuses the request, such as a `limit` over `MAX_PAGE_SIZE`. When the first query fails in the database it is `Internal server error`, and the reason is in the server log.
+
 ## Pings and keepalives
 
 Both ends can send `{ type: "ping" }`; Graphoria responds with `{ type: "pong" }`. Many proxies (NGINX, AWS ALB) close idle WebSockets after 60 seconds, so most clients ping every 20–30 seconds. The Apollo Client `keepAlive` option does this automatically.
