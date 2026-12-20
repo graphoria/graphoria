@@ -609,6 +609,27 @@ describe("batching", () => {
     expect(spansOf(sent[0]!.body)).toHaveLength(2);
   });
 
+  it("sends each local root ahead of the spans under it", async () => {
+    const { tracer, sent } = tracerWith();
+    const remote = parseTraceparent(`00-${"a".repeat(32)}-${"b".repeat(16)}-01`);
+    for (const parent of [null, remote!]) {
+      await tracer.withSpan("root", { parent }, () =>
+        tracer.withSpan("child", {}, () => tracer.startSpan("grandchild").end()),
+      );
+    }
+
+    const spans = await exported(tracer, sent);
+
+    expect(spans.map((span) => span.name)).toEqual([
+      "root",
+      "root",
+      "grandchild",
+      "child",
+      "grandchild",
+      "child",
+    ]);
+  });
+
   it("posts nothing when there is nothing queued", async () => {
     const { tracer, sent } = tracerWith();
 

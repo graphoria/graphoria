@@ -288,7 +288,13 @@ export const createTracer = ({
 
   const flush = async () => {
     if (queue.length === 0) return;
-    const batch = queue;
+    // Grafana's Jaeger search names a trace after its earliest span and, among
+    // spans that start in the same microsecond, after the one Jaeger received
+    // first. A span is queued when it ends, after the spans under it, so the
+    // spans whose parent is not in the batch go first.
+    const ids = new Set(queue.map((span) => span.spanId));
+    const under = (span: FinishedSpan) => !!span.parentSpanId && ids.has(span.parentSpanId);
+    const batch = [...queue.filter((span) => !under(span)), ...queue.filter(under)];
     queue = [];
     if (dropped > 0) {
       log.warn({ dropped }, "span queue full, oldest spans dropped");
