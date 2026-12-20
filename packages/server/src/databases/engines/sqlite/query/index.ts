@@ -70,6 +70,7 @@ const buildGroupedQuery = (
   dottedQuotedName: string,
   tableAlias: string,
   whereClause: string,
+  paginationClause: string,
 ): string => {
   const { groupByFields, aggregations, hasItems, keyResolved, hasKey, keys, cteAlias, typenames } =
     groupByInfo;
@@ -146,8 +147,14 @@ const buildGroupedQuery = (
 
   const orderByClause = buildOrderByClauseSQLite(entities, field, cteAlias);
 
+  // An engine collapses the groups into one row, so a LIMIT beside the aggregate
+  // would trim nothing: page them in a derived table under the CTE's own name.
+  const groups = paginationClause
+    ? `(SELECT * FROM ${cteAlias} ${orderByClause} ${paginationClause}) ${cteAlias}`
+    : cteAlias;
+
   return `SELECT json_group_array(json_object(${selectClauses.join(",\n    ")}) ${orderByClause})
-    FROM ${cteAlias}`;
+    FROM ${groups}`;
 };
 
 export const generateSQL = (
@@ -273,6 +280,13 @@ export const buildSQLForField = (
     ancestors,
   );
 
+  const paginationClause = buildPaginationClauseSQLite(
+    field,
+    variablesDefinition,
+    variables,
+    pageLimits,
+  );
+
   const groupByInfo = extractAggregationInfo(entities, field, tableAlias, variables);
 
   if (groupByInfo) {
@@ -284,6 +298,7 @@ export const buildSQLForField = (
       dottedQuotedName,
       tableAlias,
       whereClause,
+      paginationClause,
     );
 
     return `COALESCE(json((${mainQuery})), json('[]'))`;
@@ -316,12 +331,6 @@ export const buildSQLForField = (
   const fromClause = `FROM ${dottedQuotedName} ${tableAlias}`;
 
   const orderByClause = buildOrderByClauseSQLite(entities, field, tableAlias);
-  const paginationClause = buildPaginationClauseSQLite(
-    field,
-    variablesDefinition,
-    variables,
-    pageLimits,
-  );
 
   const isArraySelection = !!field.isArray && !withoutArrayWrapper;
 

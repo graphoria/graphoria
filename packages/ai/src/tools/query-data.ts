@@ -50,8 +50,7 @@ export const queryDataSchema = z.object({
     .int()
     .min(0)
     .optional()
-    .default(100)
-    .describe("Max rows to return (default 100)."),
+    .describe("Max rows to return (default 100), or max groups of an aggregate (default all)."),
   offset: z.number().int().min(0).optional().describe("Rows to skip (list only)."),
   orderBy: z
     .array(
@@ -135,7 +134,7 @@ export const buildStructuredQuery = (
     }
     const groupByArg = `groupBy: [${groupCols}]`;
     const aggArgs = [groupByArg];
-    if (safeLimit > 0) aggArgs.push(`limit: ${safeLimit}`);
+    if (limit) aggArgs.push(`limit: ${limit}`);
     if (filters && Object.keys(filters).length > 0) aggArgs.push(`where: ${gqlLiteral(filters)}`);
 
     const keyCols = groupCols.map((c) => c).join(" ");

@@ -18,6 +18,9 @@ const engines = [
     generate: generatePG,
     column: (column: string) => `"${column}"`,
     sums: `'sum', json_build_object('order_id', t1_agg.sum_order_id, 'amount', t1_agg.sum_total_amount)`,
+    limited: `FROM (SELECT * FROM t1_agg LIMIT $1 OFFSET 0) t1_agg`,
+    paged: `FROM (SELECT * FROM t1_agg ORDER BY t1_agg."customer_id" DESC LIMIT $1 OFFSET $2) t1_agg`,
+    skipped: `FROM (SELECT * FROM t1_agg ORDER BY t1_agg."customer_id" DESC LIMIT ALL OFFSET $1) t1_agg`,
   },
   {
     name: "MySQL",
@@ -25,6 +28,9 @@ const engines = [
     generate: generateMySQL,
     column: (column: string) => `\`${column}\``,
     sums: `'sum', JSON_OBJECT('order_id', t1_agg.sum_order_id, 'amount', t1_agg.sum_total_amount)`,
+    limited: `FROM (SELECT * FROM t1_agg LIMIT $1 OFFSET 0) t1_agg`,
+    paged: `FROM (SELECT * FROM t1_agg ORDER BY t1_agg.\`customer_id\` DESC LIMIT $1 OFFSET $2) t1_agg`,
+    skipped: `FROM (SELECT * FROM t1_agg ORDER BY t1_agg.\`customer_id\` DESC LIMIT 18446744073709551615 OFFSET $1) t1_agg`,
   },
   {
     name: "SQL Server",
@@ -32,6 +38,9 @@ const engines = [
     generate: generateMSSQL,
     column: (column: string) => `[${column}]`,
     sums: `JSON_QUERY((SELECT t1_agg.sum_order_id AS [order_id], t1_agg.sum_total_amount AS [amount] FOR JSON PATH, WITHOUT_ARRAY_WRAPPER, INCLUDE_NULL_VALUES)) AS [sum]`,
+    limited: `FROM t1_agg ORDER BY (SELECT NULL) OFFSET 0 ROWS FETCH NEXT @1 ROWS ONLY FOR JSON PATH`,
+    paged: `FROM t1_agg ORDER BY t1_agg.[customer_id] DESC OFFSET @2 ROWS FETCH NEXT @1 ROWS ONLY FOR JSON PATH`,
+    skipped: `FROM t1_agg ORDER BY t1_agg.[customer_id] DESC OFFSET @1 ROWS FOR JSON PATH`,
   },
   {
     name: "SQLite",
@@ -39,12 +48,15 @@ const engines = [
     generate: generateSQLite,
     column: (column: string) => `"${column}"`,
     sums: `'sum', json_object('order_id', t1_agg.sum_order_id, 'amount', t1_agg.sum_total_amount)`,
+    limited: `FROM (SELECT * FROM t1_agg LIMIT $1 OFFSET 0) t1_agg`,
+    paged: `FROM (SELECT * FROM t1_agg ORDER BY t1_agg."customer_id" DESC LIMIT $1 OFFSET $2) t1_agg`,
+    skipped: `FROM (SELECT * FROM t1_agg ORDER BY t1_agg."customer_id" DESC LIMIT -1 OFFSET $1) t1_agg`,
   },
 ];
 
 const pageLimits: PageLimits = { defaultPageSize: 100, maxPageSize: 1000 };
 
-for (const { name, entities, generate, column, sums } of engines) {
+for (const { name, entities, generate, column, sums, limited, paged, skipped } of engines) {
   const resolve = (query: string, variables: Record<string, unknown> = {}) => {
     const [operation] = analyzeQuery(query, entities).operations;
     return resolveVariables(operation!, variables);
@@ -161,4 +173,59 @@ for (const { name, entities, generate, column, sums } of engines) {
       expect([...reads.values()]).toContain("customer_id");
     });
   });
+
+  describe(`${name}: aggregate pages`, () => {
+    const ordered = "groupBy: [customer_id], orderBy: [{ customer_id: DESC }]";
+
+    it("limits the groups", () => {
+      expect(sql(aggregate("groupBy: [customer_id], limit: 1"))).toContain(limited);
+    });
+
+    it("skips groups, in the order asked for", () => {
+      expect(sql(aggregate(`${ordered}, limit: 1, offset: 2`))).toContain(paged);
+    });
+
+    it("skips groups without a limit", () => {
+      expect(sql(aggregate(`${ordered}, offset: 2`))).toContain(skipped);
+    });
+
+    it("gives no default page, so no group goes missing from a total", () => {
+      const query = `query ($l: Int, $o: Int) { dbo_orders_aggregate(groupBy: [customer_id], limit: $l, offset: $o) { count } }`;
+
+      for (const text of [
+        sql(aggregate("groupBy: [customer_id]")),
+        sql(aggregate("groupBy: [customer_id], limit: null, offset: null")),
+        sql(query, { l: null, o: null }),
+      ]) {
+        expect(text).not.toMatch(/LIMIT|OFFSET/);
+      }
+    });
+
+    it("holds a limit to the page cap, as on a list", () => {
+      expect(() => sql(aggregate("groupBy: [customer_id], limit: 5000"))).toThrow(
+        "exceeds the maximum allowed page size of 1000",
+      );
+      expect(() => sql(aggregate("groupBy: [customer_id], limit: -1"))).toThrow(
+        "is not a whole number of 0 or more",
+      );
+    });
+  });
 }
+
+describe("aggregates without a group", () => {
+  const ORDERED = `{ dbo_orders_aggregate(groupBy: [customer_id], orderBy: [{ customer_id: ASC }]) { count } }`;
+
+  it("MySQL: orders the groups in a derived table, since JSON_ARRAYAGG takes no ORDER BY", () => {
+    const [operation] = analyzeQuery(ORDERED, StoreMySQL).operations;
+    const text = generateMySQL(StoreMySQL, operation!, {}, false, null).replace(/\s+/g, " ");
+
+    expect(text).toContain("FROM (SELECT * FROM t1_agg ORDER BY t1_agg.`customer_id` ASC ) t1_agg");
+    expect(text).toContain("SELECT /*+ NO_MERGE(t1_agg) */ JSON_ARRAYAGG(");
+  });
+
+  it("SQL Server: answers an empty list, not null", () => {
+    const [operation] = analyzeQuery(ORDERED, StoreMSSQL).operations;
+
+    expect(generateMSSQL(StoreMSSQL, operation!, {}, false, null)).toContain("ISNULL((SELECT");
+  });
+});

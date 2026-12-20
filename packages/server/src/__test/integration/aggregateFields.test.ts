@@ -159,6 +159,67 @@ describe.skipIf(!integrationEnabled)("integration aggregates", () => {
           );
         });
       });
+
+      describe("limit and offset", () => {
+        const descending = "groupBy: [project_id], orderBy: [{ project_id: DESC }]";
+
+        it("answers every group without a limit, past the default page", async () => {
+          expect(projectsOf(await groups(`{ ${aggregate(descending)} }`))).toEqual([3, 2, 1]);
+        });
+
+        it("limits the groups", async () => {
+          expect(await groups(`{ ${aggregate("groupBy: [project_id], limit: 1")} }`)).toHaveLength(
+            1,
+          );
+          expect(projectsOf(await groups(`{ ${aggregate(`${descending}, limit: 2`)} }`))).toEqual([
+            3, 2,
+          ]);
+        });
+
+        it("skips groups, with a limit and without", async () => {
+          expect(
+            projectsOf(await groups(`{ ${aggregate(`${descending}, limit: 1, offset: 1`)} }`)),
+          ).toEqual([2]);
+          expect(projectsOf(await groups(`{ ${aggregate(`${descending}, offset: 1`)} }`))).toEqual([
+            2, 1,
+          ]);
+        });
+
+        it("answers an empty list past the last group", async () => {
+          expect(await groups(`{ ${aggregate(`${descending}, limit: 1, offset: 9`)} }`)).toEqual(
+            [],
+          );
+        });
+
+        it("pages from variables, where null asks for none", async () => {
+          const query = `query ($l: Int, $o: Int) { ${aggregate(
+            `${descending}, limit: $l, offset: $o`,
+          )} }`;
+
+          expect(projectsOf(await groups(query, { l: 1, o: 2 }))).toEqual([1]);
+          expect(projectsOf(await groups(query, { l: 2, o: 0 }))).toEqual([3, 2]);
+          expect(projectsOf(await groups(query, { l: null, o: null }))).toEqual([3, 2, 1]);
+          expect(projectsOf(await groups(query, { l: null, o: 1 }))).toEqual([2, 1]);
+        });
+
+        it("keeps each group's own rows on a page", async () => {
+          const [group] = await groups<{ items: { id: number }[]; count: number }>(
+            `{ ${aggregate(
+              `where: { priority: { gte: 2 } }, ${descending}, limit: 1, offset: 1`,
+              "count items { id }",
+            )} }`,
+          );
+
+          expect(group!.count).toBe(2);
+          expect(group!.items.map(({ id }) => id).sort()).toEqual([5, 6]);
+        });
+
+        it("refuses a limit over the page cap", async () => {
+          const { errors } = await gql(`{ ${aggregate("groupBy: [project_id], limit: 5000")} }`);
+
+          expect(errors?.[0]?.message).toContain("exceeds the maximum allowed page size of 1000");
+        });
+      });
     });
   }
 });

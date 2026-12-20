@@ -93,6 +93,7 @@ const buildGroupedQuery = (
   dottedQuotedName: string,
   tableAlias: string,
   whereClause: string,
+  paginationClause: string,
 ): string => {
   const { groupByFields, aggregations, hasItems, keyResolved, hasKey, keys, cteAlias, typenames } =
     groupByInfo;
@@ -180,7 +181,7 @@ const buildGroupedQuery = (
   const orderByClause = buildOrderByClauseMSSQL(entities, field, cteAlias);
 
   return `SELECT ${selectClauses.join(",\n    ")}
-    FROM ${cteAlias} ${orderByClause}
+    FROM ${cteAlias} ${orderByClause} ${paginationClause}
     FOR JSON PATH, INCLUDE_NULL_VALUES`;
 };
 
@@ -319,6 +320,13 @@ export const buildSQLForField = (
     ancestors,
   );
 
+  const paginationClause = buildPaginationClauseMSSQL(
+    field,
+    variablesDefinition,
+    variables,
+    pageLimits,
+  );
+
   // Check if this is a GROUP BY query
   const groupByInfo = extractAggregationInfo(entities, field, tableAlias, variables);
 
@@ -332,9 +340,10 @@ export const buildSQLForField = (
       dottedQuotedName,
       tableAlias,
       whereClause,
+      paginationClause,
     );
 
-    return mainQuery;
+    return `JSON_QUERY(ISNULL((${mainQuery}), '[]'))`;
   }
 
   // Original logic for non-aggregation queries
@@ -365,12 +374,6 @@ export const buildSQLForField = (
   const fromClause = `FROM ${dottedQuotedName} ${tableAlias}`;
 
   const orderByClause = buildOrderByClauseMSSQL(entities, field, tableAlias);
-  const paginationClause = buildPaginationClauseMSSQL(
-    field,
-    variablesDefinition,
-    variables,
-    pageLimits,
-  );
 
   const isArray = field.isArray;
   const forJson =

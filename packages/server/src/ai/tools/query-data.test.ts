@@ -101,6 +101,21 @@ describe("buildStructuredQuery", () => {
     expect(errorsOf(query)).toEqual([]);
   });
 
+  // The default is a list's: on an aggregate it would drop groups no one is told about.
+  it("limits an aggregate's groups only when asked to", () => {
+    const aggregate = {
+      entity: table.resolverName,
+      operation: "aggregate" as const,
+      groupBy: [field],
+    };
+
+    expect(buildStructuredQuery(aggregate)).not.toContain("limit");
+    expect(buildStructuredQuery({ ...aggregate, limit: 5 })).toContain("limit: 5");
+    expect(
+      buildStructuredQuery({ entity: table.resolverName, operation: "list", columns: [field] }),
+    ).toContain("limit: 100");
+  });
+
   // JSON, as a tool call carries it: a literal `__proto__` key would set the prototype instead.
   it.each([
     ["__proto__ at the top", `{ "__proto__": { "eq": 1 }, "${field}": { "eq": 2 } }`],

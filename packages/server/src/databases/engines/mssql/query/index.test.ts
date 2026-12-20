@@ -855,7 +855,7 @@ describe("MSSQL: Common", () => {
               t1.[customer_id]
           )
         SELECT
-          (
+          (JSON_QUERY(ISNULL((
             SELECT
               t1_agg.count AS [count],
               JSON_QUERY (
@@ -893,7 +893,7 @@ describe("MSSQL: Common", () => {
             FROM
               t1_agg FOR JSON PATH,
               INCLUDE_NULL_VALUES
-          ) as [orders] FOR JSON PATH,
+          ), '[]'))) as [orders] FOR JSON PATH,
           INCLUDE_NULL_VALUES,
           WITHOUT_ARRAY_WRAPPER
       `),
@@ -924,7 +924,7 @@ describe("MSSQL: Common", () => {
               t1.[customer_id]
           )
         SELECT
-          (
+          (JSON_QUERY(ISNULL((
             SELECT
               t1_agg.count AS [count],
               JSON_QUERY (
@@ -953,7 +953,7 @@ describe("MSSQL: Common", () => {
             FROM
               t1_agg FOR JSON PATH,
               INCLUDE_NULL_VALUES
-          ) as [dbo_orders_aggregate] FOR JSON PATH,
+          ), '[]'))) as [dbo_orders_aggregate] FOR JSON PATH,
           INCLUDE_NULL_VALUES,
           WITHOUT_ARRAY_WRAPPER
       `),
@@ -984,13 +984,13 @@ describe("MSSQL: Common", () => {
               t1.[customer_id]
           )
         SELECT
-          (
+          (JSON_QUERY(ISNULL((
             SELECT
               t1_agg.count AS [count]
             FROM
               t1_agg FOR JSON PATH,
               INCLUDE_NULL_VALUES
-          ) as [dbo_orders_aggregate] FOR JSON PATH,
+          ), '[]'))) as [dbo_orders_aggregate] FOR JSON PATH,
           INCLUDE_NULL_VALUES,
           WITHOUT_ARRAY_WRAPPER
       `),
@@ -1011,7 +1011,7 @@ describe("MSSQL: Common", () => {
               t1.[created_at]
           )
         SELECT
-          (
+          (JSON_QUERY(ISNULL((
             SELECT
               JSON_QUERY(
                 (
@@ -1040,7 +1040,7 @@ describe("MSSQL: Common", () => {
             FROM
               t1_agg FOR JSON PATH,
               INCLUDE_NULL_VALUES
-          ) as [orders] FOR JSON PATH,
+          ), '[]'))) as [orders] FOR JSON PATH,
           INCLUDE_NULL_VALUES,
           WITHOUT_ARRAY_WRAPPER
       `),

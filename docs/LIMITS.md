@@ -129,9 +129,37 @@ query {
 }
 ```
 
-**One gap.** `_aggregate { items }` returns before pagination is applied, so `items` inside a grouped
-aggregate is unbounded regardless of `MAX_PAGE_SIZE`. Open, availability only; see
+On an `_aggregate` field, `limit` and `offset` page the groups, and `MAX_PAGE_SIZE` applies.
+`DEFAULT_PAGE_SIZE` does not: without a `limit` every group comes back, since a total added up from
+one page of groups would be wrong with nothing to say so. Order the groups by a `groupBy` column when
+you page through them.
+
+```graphql
+query {
+  public_orders_aggregate(
+    groupBy: [customer_id]
+    orderBy: [{ customer_id: ASC }]
+    limit: 50
+    offset: 100
+  ) {
+    key {
+      customer_id
+    }
+    count
+  }
+}
+```
+
+**One gap.** `items` inside a grouped aggregate takes no `limit`, so the rows of a group are
+unbounded regardless of `MAX_PAGE_SIZE`, and so are the groups of a query that sets no `limit`. Open,
+availability only; see
 [Security Model](./SECURITY_MODEL.md#_aggregate--items--takes-no-page-bound).
+
+### Upgrading from 0.8.2
+
+`limit` and `offset` on an `_aggregate` field were ignored and every group came back. They now page
+the groups, and a `limit` over `MAX_PAGE_SIZE`, negative or not a whole number is refused. A query
+that passes a `limit` and reads every group must drop it.
 
 ### Upgrading from 0.8.1
 

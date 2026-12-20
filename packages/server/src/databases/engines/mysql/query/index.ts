@@ -77,6 +77,7 @@ const buildGroupedQuery = (
   dottedQuotedName: string,
   tableAlias: string,
   whereClause: string,
+  paginationClause: string,
 ): string => {
   const { groupByFields, aggregations, hasItems, keyResolved, hasKey, keys, cteAlias, typenames } =
     groupByInfo;
@@ -160,7 +161,15 @@ const buildGroupedQuery = (
 
   const orderByClause = buildOrderByClauseMySQL(entities, field, cteAlias);
 
-  return `SELECT JSON_ARRAYAGG(JSON_OBJECT(${selectClauses.join(",\n    ")}) ${orderByClause})
+  // JSON_ARRAYAGG takes no ORDER BY and collapses the groups before a LIMIT can
+  // trim them, so both go in a derived table, under the CTE's own name. NO_MERGE
+  // keeps its order, as in buildSQLForField.
+  if (orderByClause || paginationClause) {
+    return `SELECT /*+ NO_MERGE(${cteAlias}) */ JSON_ARRAYAGG(JSON_OBJECT(${selectClauses.join(",\n    ")}))
+    FROM (SELECT * FROM ${cteAlias} ${orderByClause} ${paginationClause}) ${cteAlias}`;
+  }
+
+  return `SELECT JSON_ARRAYAGG(JSON_OBJECT(${selectClauses.join(",\n    ")}))
     FROM ${cteAlias}`;
 };
 
@@ -297,6 +306,13 @@ export const buildSQLForField = (
     ancestors,
   );
 
+  const paginationClause = buildPaginationClauseMySQL(
+    field,
+    variablesDefinition,
+    variables,
+    pageLimits,
+  );
+
   // Check if this is a GROUP BY query
   const groupByInfo = extractAggregationInfo(entities, field, tableAlias, variables);
 
@@ -310,6 +326,7 @@ export const buildSQLForField = (
       dottedQuotedName,
       tableAlias,
       whereClause,
+      paginationClause,
     );
 
     return `COALESCE((${mainQuery}), JSON_ARRAY())`;
@@ -343,12 +360,6 @@ export const buildSQLForField = (
   const fromClause = `FROM ${dottedQuotedName} ${tableAlias}`;
 
   const orderByClause = buildOrderByClauseMySQL(entities, field, tableAlias);
-  const paginationClause = buildPaginationClauseMySQL(
-    field,
-    variablesDefinition,
-    variables,
-    pageLimits,
-  );
 
   const isArraySelection = !!field.isArray && !withoutArrayWrapper;
 

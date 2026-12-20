@@ -1132,6 +1132,9 @@ const resolveLimitValue = (
   return limitValueOf(resolved);
 };
 
+// How each engine spells an offset without a limit.
+const NO_LIMIT = { pg: "ALL", mysql: "18446744073709551615", sqlite: "-1" };
+
 // Factory function for pagination clause builders
 export const buildPaginationClauseFp =
   (dbType: DatabaseType = "pg") =>
@@ -1164,8 +1167,11 @@ export const buildPaginationClauseFp =
     // size as a literal: minting a variable here would have to push onto the
     // same definition list the driver binds positionally from, and that order
     // is load-bearing. The value is an env-validated integer, never caller text.
+    // A grouped aggregate gets none: the groups past the page would be missing
+    // from a total, with nothing to say so.
+    const grouped = args?.["groupBy"] !== undefined;
     const defaultPage =
-      field.isArray && pageLimits && pageLimits.defaultPageSize > 0
+      field.isArray && !grouped && pageLimits && pageLimits.defaultPageSize > 0
         ? String(pageLimits.defaultPageSize)
         : null;
 
@@ -1173,23 +1179,28 @@ export const buildPaginationClauseFp =
     // holds null asks for no limit and takes the default page: bound, PostgreSQL
     // reads it as every row.
     const limitPlaceholder =
-      args?.["limit"] === undefined || (requested === undefined && defaultPage)
+      args?.["limit"] === undefined || (requested === undefined && (defaultPage || grouped))
         ? null
         : toPositionalPlaceholder(args["limit"], variablesDefinition, dbType);
 
     const limitClause = limitPlaceholder ?? defaultPage;
 
-    if (!limitClause) {
+    // An aggregate, which may have no limit at all, skips groups without one.
+    const hasOffset = grouped
+      ? resolveLimitValue(args?.["offset"], variables) !== undefined
+      : Boolean(args?.["offset"]);
+
+    if (!limitClause && !(grouped && hasOffset)) {
       return "";
     }
 
     // Convert offset variable reference to positional placeholder (default to 0 if not provided)
-    const offsetPlaceholder = args?.["offset"]
-      ? toPositionalPlaceholder(args["offset"], variablesDefinition, dbType)
+    const offsetPlaceholder = hasOffset
+      ? toPositionalPlaceholder(args?.["offset"], variablesDefinition, dbType)
       : "0";
 
     if (dbType !== "mssql") {
-      return `LIMIT ${limitClause} OFFSET ${offsetPlaceholder}`;
+      return `LIMIT ${limitClause ?? NO_LIMIT[dbType]} OFFSET ${offsetPlaceholder}`;
     }
 
     // T-SQL only accepts OFFSET/FETCH after an ORDER BY. Dropping the limit when
@@ -1197,7 +1208,9 @@ export const buildPaginationClauseFp =
     // order-agnostic ORDER BY that T-SQL accepts for exactly this case.
     const orderByFallback = args?.["orderBy"] === undefined ? "ORDER BY (SELECT NULL) " : "";
 
-    return `${orderByFallback}OFFSET ${offsetPlaceholder} ROWS FETCH NEXT ${limitClause} ROWS ONLY`;
+    const fetchClause = limitClause ? ` FETCH NEXT ${limitClause} ROWS ONLY` : "";
+
+    return `${orderByFallback}OFFSET ${offsetPlaceholder} ROWS${fetchClause}`;
   };
 
 export const buildPaginationClausePG = buildPaginationClauseFp("pg");
