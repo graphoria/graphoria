@@ -178,7 +178,11 @@ export const flattenObjectVariables = (
     if (varDef.name.startsWith("static_")) continue;
     if (PRIMITIVE_GRAPHQL_TYPES.has(varDef.type)) continue;
 
-    const value = runtimeVars[varDef.name];
+    // A variable the request leaves out takes the default written in the document,
+    // whose values are the caller's too. Own properties only: one may be named
+    // `constructor`.
+    const sent = Object.hasOwn(runtimeVars, varDef.name) ? runtimeVars[varDef.name] : undefined;
+    const value = sent === undefined ? varDef.defaultValue : sent;
     if (value === undefined || typeof value !== "object" || value === null) {
       continue;
     }

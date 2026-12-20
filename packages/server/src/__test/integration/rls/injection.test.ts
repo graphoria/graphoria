@@ -164,6 +164,24 @@ describe.skipIf(!integrationEnabled)("rls · injection", () => {
         await assertSchemaIntact();
       });
 
+      it("survives metacharacters in a variable's default", async () => {
+        for (const payload of PAYLOADS) {
+          const filter = `{ eq: ${JSON.stringify(payload)} }`;
+
+          for (const query of [
+            `query Inject($w: ${tasks}WhereInput = { title: ${filter} }) { ${tasks}(where: $w) { id } }`,
+            `query Inject($title: StringCondition = ${filter}) { ${tasks}(where: { title: $title }) { id } }`,
+          ]) {
+            const response = await asAdmin<Record<string, Rows>>(query);
+
+            expect(response.errors, `payload ${JSON.stringify(payload)}`).toBeUndefined();
+            expect(response.data?.[tasks], `payload ${JSON.stringify(payload)}`).toEqual([]);
+          }
+        }
+
+        await assertSchemaIntact();
+      });
+
       it("survives metacharacters in a like pattern", async () => {
         for (const payload of PAYLOADS) {
           const response = await asAdmin<Record<string, Rows>>(
