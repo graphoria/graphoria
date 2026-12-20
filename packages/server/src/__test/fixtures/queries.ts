@@ -1,4 +1,7 @@
+import type { AnalysisResult } from "../../analyzeQuery/types";
+
 import { analyzeQuery } from "../../analyzeQuery";
+import { resolveVariables } from "../../analyzeQuery/resolveVariables";
 import { StoreMSSQL } from "../dataset/store";
 
 // ============================================================================
@@ -232,7 +235,7 @@ export const ordGroupByNestedWhereQuery = analyzeQuery(
 );
 
 // Analyzed as a role whose filter on orders goes through a relationship.
-export const ordGroupByRoleFilterQuery = analyzeQuery(
+const ordGroupByRoleFilter = analyzeQuery(
   `
     {
       dbo_orders_aggregate(groupBy: [customer_id]) {
@@ -251,6 +254,14 @@ export const ordGroupByRoleFilterQuery = analyzeQuery(
     },
   },
 );
+
+export const ordGroupByRoleFilterQuery: AnalysisResult = {
+  ...ordGroupByRoleFilter,
+  operations: ordGroupByRoleFilter.operations.map((operation) => {
+    const { fields, variables } = resolveVariables(operation, {});
+    return { ...operation, fields, variables };
+  }),
+};
 
 // ============================================================================
 // Directive Queries

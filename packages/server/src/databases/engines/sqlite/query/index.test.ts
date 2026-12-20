@@ -123,7 +123,7 @@ describe("SQLite: generateSQL", () => {
 
   it("joins a group to the relationship a role filter goes through", () => {
     expect(flatSql(ordGroupByRoleFilterQuery)).toContain(
-      `COUNT(*) AS count FROM "dbo"."orders" t1 WHERE EXISTS ( SELECT 1 FROM "dbo"."customers" t2 WHERE t1."customer_id" = t2."customer_id" AND (t2."customer_id" = 3) ) GROUP BY t1."customer_id" )`,
+      `COUNT(*) AS count FROM "dbo"."orders" t1 WHERE EXISTS ( SELECT 1 FROM "dbo"."customers" t2 WHERE t1."customer_id" = t2."customer_id" AND (t2."customer_id" = $1) ) GROUP BY t1."customer_id" )`,
     );
   });
 
