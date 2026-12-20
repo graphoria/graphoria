@@ -10,7 +10,11 @@ import type { Paint } from "./paint";
 
 import { analyzeConfiguration, assertDistinctRoles, loadConfiguration } from "../configuration";
 import { logger } from "../logging";
-import { disconnectDatabases, instantiateDatabasesConnections } from "../singletons/databases";
+import {
+  connectFailureReason,
+  disconnectDatabases,
+  instantiateDatabasesConnections,
+} from "../singletons/databases";
 import { env } from "../singletons/env";
 import { ConfigurationZod } from "../types/zod/configuration";
 import { formatSchema, schemaFileName } from "../utils/writeSchema";
@@ -223,7 +227,7 @@ export const failureLines = (error: unknown, paint: Paint = PLAIN_PAINT): string
 };
 
 const retryLine = ({ database, at, retryInMs, error }: ConnectRetry, paint: Paint) => {
-  const [reason] = (error instanceof Error ? error.message : String(error)).split("\n");
+  const [reason] = connectFailureReason(error, at).split("\n");
   return paint.dim(
     `Waiting for database "${database}" at ${at}: ${reason}, retrying in ${formatDuration(retryInMs)}`,
   );

@@ -47,6 +47,10 @@ const warnRetry = ({ database, at, attempt, retryInMs, error }: ConnectRetry) =>
     "database connect failed, retrying",
   );
 
+/** Why a connect failed, without the address a driver may repeat: it is printed right after `at`. */
+export const connectFailureReason = (error: unknown, at: string) =>
+  (error instanceof Error ? error.message : String(error)).replace(` to ${at}`, "");
+
 /**
  * Keeps calling `connect` until it resolves or `deadline` passes, backing off
  * 1 s → 30 s. The last wait is cut short so one final attempt runs at the
@@ -108,7 +112,7 @@ export const instantiateDatabasesConnections = async (
         connection = await getPoolSQLite(db);
       }
     } catch (error) {
-      const reason = error instanceof Error ? error.message : String(error);
+      const reason = connectFailureReason(error, target.at);
       throw new Error(`Could not connect to database "${db.name}" at ${target.at}: ${reason}`, {
         cause: error,
       });
