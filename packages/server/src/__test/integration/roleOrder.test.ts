@@ -17,6 +17,7 @@ describe.skipIf(!integrationEnabled)("integration role order", () => {
   for (const engine of ENGINES) {
     describe(engine, () => {
       const tasks = fieldName(engine, "app", "tasks");
+      const tags = fieldName(engine, "app", "tags");
       let started: StartedServer;
 
       beforeAll(async () => {
@@ -32,6 +33,10 @@ describe.skipIf(!integrationEnabled)("integration role order", () => {
                     [tasks]: {
                       columns: "ALL",
                       orderBy: [{ column: "priority", direction: "DESC" }],
+                    },
+                    [tags]: {
+                      columns: "ALL",
+                      orderBy: [{ column: "NAME", direction: "DESC" }],
                     },
                   },
                 },
@@ -79,6 +84,17 @@ describe.skipIf(!integrationEnabled)("integration role order", () => {
             ),
           );
         }
+      });
+
+      it("finds the role's column in whatever case the role names it", async () => {
+        const tagsBy = (orderBy: string) =>
+          rowsOf<{ id: number }>(`${tags}(orderBy: ${orderBy}) { id }`);
+
+        const ids = (await tagsBy("{ id: ASC }")).map(({ id }) => id);
+        expect(ids).toEqual(ids.toSorted((a, b) => a - b));
+        expect(await tagsBy("{ name: ASC }")).toEqual(
+          (await tagsBy("{ name: DESC }")).toReversed(),
+        );
       });
 
       it("orders groups by the role's column if they have it", async () => {

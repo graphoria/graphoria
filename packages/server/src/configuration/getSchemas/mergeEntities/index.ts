@@ -223,6 +223,32 @@ export const mergeEntities = (
      */
     columnSqlName: (table: string, fieldName: string): string =>
       queriesMap[table]?.columns.find((c) => columnFieldName(c) === fieldName)?.name ?? fieldName,
+    /**
+     * The name the two lookups above know a column by, from one a role's filter
+     * or orderBy wrote: those come in any case, as the boot check takes them, and
+     * may name a column the role cannot read. A name that could mean no column,
+     * or more than one, stays as it is for the database to refuse: a filter on
+     * the wrong column would show the role other rows.
+     */
+    resolveColumnName: (table: string, name: string): string => {
+      const { columns, allColumns = columns } = queriesMap[table] ?? { columns: [] };
+
+      if (
+        columns.some((c) => columnFieldName(c) === name) ||
+        allColumns.some((c) => c.name === name)
+      ) {
+        return name;
+      }
+
+      const wanted = name.toLowerCase();
+      const [match, ...others] = allColumns.filter(
+        (c) => columnFieldName(c).toLowerCase() === wanted || c.name.toLowerCase() === wanted,
+      );
+
+      if (!match || others.length > 0) return name;
+
+      return columns.includes(match) ? columnFieldName(match) : match.name;
+    },
   };
 };
 

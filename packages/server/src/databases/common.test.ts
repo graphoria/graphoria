@@ -31,6 +31,7 @@ const stubEntities = (overrides: Partial<MergedEntities> = {}): MergedEntities =
     }),
     isVirtualColumn: () => undefined,
     columnSqlName: (_table: string, fieldName: string) => fieldName,
+    resolveColumnName: (_table: string, name: string) => name,
     ...overrides,
   }) as unknown as MergedEntities;
 

@@ -323,11 +323,12 @@ const columnTargetFp =
     colName: string,
     tableAlias: string,
   ): string => {
-    const virtualColumn = tableName ? entities.isVirtualColumn(tableName, colName) : undefined;
+    const name = tableName ? entities.resolveColumnName(tableName, colName) : colName;
+    const virtualColumn = tableName ? entities.isVirtualColumn(tableName, name) : undefined;
 
     return virtualColumn
       ? renderVirtualColumn(virtualColumn as VirtualColumn)
-      : `${tableAlias}.${wrapIdentifierFp(dbType)(sqlColumnName(entities, tableName, colName))}`;
+      : `${tableAlias}.${wrapIdentifierFp(dbType)(sqlColumnName(entities, tableName, name))}`;
   };
 
 /**
