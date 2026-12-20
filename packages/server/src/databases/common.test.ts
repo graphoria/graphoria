@@ -378,6 +378,81 @@ describe("buildWhereClauseFp", () => {
     });
   });
 
+  // Resolving the variables binds every value a filter holds. One that still
+  // reaches the builder is a miss upstream: it must fail, not become SQL text or
+  // a dropped condition.
+  describe("values that are not bound", () => {
+    const build = (
+      where: unknown,
+      definitions: VariableDefinition[] = [],
+      variables: Record<string, unknown> = {},
+    ) =>
+      buildWhereClauseFp("pg")(
+        stubEntities(),
+        definitions,
+        variables,
+        field({ where }),
+        "t1",
+        null,
+        null,
+        0,
+        {},
+      );
+
+    it.each([
+      ["a string", { eq: "'x' OR 1=1" }],
+      ["a number", { gt: 1 }],
+      ["a boolean", { eq: true }],
+      ["undefined", { eq: undefined }],
+      ["an object", { eq: { a: 1 } }],
+      ["a list's item", { in: ["$v", "'x') OR (1=1"] }],
+      ["a range's bound", { between: ["$v", "1 OR 1=1"] }],
+      ["a list's only operand", { in: "1) OR (1=1" }],
+    ])("throws on %s", (_case, filter) => {
+      expect(() => build({ name: filter }, vars("v"), { v: 1 })).toThrow(
+        'Filter on column "name" holds a value that is not bound',
+      );
+    });
+
+    it("throws on those of a where read from a variable", () => {
+      const where = { name: { eq: "'x' OR 1=1" } };
+
+      expect(() => build("$w", vars("w"), { w: where })).toThrow(
+        'Filter on column "name" holds a value that is not bound',
+      );
+    });
+
+    it("leaves the value out of the message", () => {
+      expect(() => build({ name: { eq: "s3cret" } })).toThrow(
+        expect.not.stringContaining("s3cret") as never,
+      );
+    });
+
+    it("throws on a column's filter still held by a variable", () => {
+      expect(() => build({ name: "$c" }, vars("c"), { c: { eq: "x" } })).toThrow(
+        'Filter on column "name" was not read from $c',
+      );
+    });
+
+    it("takes a column's filter that a variable sets to null as none", () => {
+      expect(build({ name: "$c" }, vars("c"), { c: null })).toBe("");
+    });
+
+    // What a role filter merged over `where: $w` leaves: the text, one character
+    // per key, and the filter.
+    it("still applies a role filter merged over a where variable", () => {
+      const where = { 0: "$", 1: "$static_0", tenant: { eq: "$static_1" } };
+
+      expect(build(where, vars("static_0", "static_1"), { static_0: "w", static_1: "a" })).toBe(
+        'WHERE t1."tenant" = $2',
+      );
+    });
+
+    it("compares with a null as SQL does", () => {
+      expect(build({ name: { eq: null } })).toBe('WHERE t1."name" = null');
+    });
+  });
+
   describe("empty input", () => {
     it("returns '' when no where args and no parent join", () => {
       const sql = buildWhereClauseFp("pg")(
