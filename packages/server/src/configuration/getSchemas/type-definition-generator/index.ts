@@ -269,6 +269,18 @@ export const generateAuthTypes = (hasRoles: boolean = false) =>
   `
     : "";
 
+// The fields a table has on Query, and on Subscription, which polls the same ones.
+const tableRootFields = (mergedEntities: MergedEntities) =>
+  lj(
+    mergedEntities.tables,
+    ({ resolverName }) =>
+      `
+        ${resolverName}(where: ${resolverName}WhereInput, orderBy: [${resolverName}OrderByInput], limit: Int, offset: Int): [${resolverName}!]!
+        ${resolverName}_single(where: ${resolverName}WhereInput): ${resolverName}!
+        ${resolverName}_aggregate(where: ${resolverName}WhereInput, orderBy: [${resolverName}OrderByInput], groupBy: [${resolverName}GroupByKeys]!, limit: Int, offset: Int): [${resolverName}GroupBy!]!
+      `,
+  );
+
 export const generateQueryType = (mergedEntities: MergedEntities, hasRoles: boolean = false) => {
   const hasRemoteQueries = mergedEntities.remoteSchemas.some((rs) => rs.queryFields.length > 0);
 
@@ -279,15 +291,7 @@ export const generateQueryType = (mergedEntities: MergedEntities, hasRoles: bool
 
   return `
     type Query {
-      ${lj(
-        mergedEntities.tables,
-        ({ resolverName }) =>
-          `
-            ${resolverName}(where: ${resolverName}WhereInput, orderBy: [${resolverName}OrderByInput], limit: Int, offset: Int): [${resolverName}!]!
-            ${resolverName}_single(where: ${resolverName}WhereInput): ${resolverName}!
-            ${resolverName}_aggregate(where: ${resolverName}WhereInput, orderBy: [${resolverName}OrderByInput], groupBy: [${resolverName}GroupByKeys]!, limit: Int, offset: Int): [${resolverName}GroupBy!]!
-          `,
-      )}
+      ${tableRootFields(mergedEntities)}
       ${
         hasRoles
           ? `
@@ -313,15 +317,7 @@ export const generateSubscriptionType = (mergedEntities: MergedEntities) => {
         }
 
         type Subscription {
-          ${lj(
-            mergedEntities.tables,
-            ({ resolverName }) =>
-              `
-                ${resolverName}(where: ${resolverName}WhereInput, orderBy: [${resolverName}OrderByInput], limit: Int, offset: Int): [${resolverName}!]!
-                ${resolverName}_single(where: ${resolverName}WhereInput): ${resolverName}!
-                ${resolverName}_aggregate(where: ${resolverName}WhereInput, orderBy: [${resolverName}OrderByInput], groupBy: [${resolverName}GroupByKeys], limit: Int, offset: Int): [${resolverName}!]!
-              `,
-          )}
+          ${tableRootFields(mergedEntities)}
           ${lj(mergedEntities.queues, (queue) => queue.queues.map((q) => `${queue.name}_${q.name}: QueueMutationResponse!`).join("\n"))}
         }
     `

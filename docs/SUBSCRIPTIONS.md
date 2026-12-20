@@ -37,6 +37,28 @@ subscription {
 
 `message` is the message body as a string; parse it client-side as needed. `id` identifies the delivery: on RabbitMQ it is the delivery tag, which counts from 1 again on every connection, so it is unique per connection only; on Kafka it is `<partition>-<offset>`. A subscriber's `handler` runs after the event is sent and cannot change what clients receive.
 
+Every table a role can read is subscribable too, under the fields it has on `Query` and with the same arguments: `<table>`, `<table>_single` and `<table>_aggregate`. An aggregate subscription pushes every group again when one of them changes:
+
+```graphql
+subscription {
+  public_orders_aggregate(groupBy: [status], where: { shipped_at: { is_null: true } }) {
+    key {
+      status
+    }
+    count
+    sum {
+      total
+    }
+  }
+}
+```
+
+Each poll runs the whole `GROUP BY` again, so give it a `where` an index serves, or [an index for the aggregate](./PERFORMANCE.md#indexes-for-aggregates).
+
+#### Upgrading from 0.8.2
+
+`<table>_aggregate` on `Subscription` returned plain rows, as `<table>` does, and failed with a `groupBy`. It now returns groups, as on `Query`, and requires `groupBy`. A client that read rows from it must subscribe to `<table>`.
+
 ## Connecting from the client
 
 The protocol is `graphql-ws` (sometimes called the "new" protocol; not the legacy `subscriptions-transport-ws`). Most modern clients support it out of the box: Apollo Client, urql, `graphql-ws` itself, Relay.

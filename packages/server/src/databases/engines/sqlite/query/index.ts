@@ -157,6 +157,46 @@ const buildGroupedQuery = (
     FROM ${groups}`;
 };
 
+// The CTE of each field that groups, before the statement that reads them.
+const buildCTEClause = (
+  entities: MergedEntities,
+  operation: OperationAnalysis,
+  variables: Record<string, unknown>,
+  fields: SelectionAnalysis[],
+): string => {
+  const ctes = fields.flatMap((field, index) => {
+    const tableAlias = generateTableAlias(index + 1);
+    const groupByInfo = extractAggregationInfo(entities, field, tableAlias, variables);
+
+    if (!groupByInfo) return [];
+
+    const { dottedQuotedName, resolverName } = entities.queriesMap[field.name]!;
+
+    const whereClause = buildWhereClauseSQLite(
+      entities,
+      operation.variables ?? [],
+      variables,
+      field,
+      tableAlias,
+      null,
+      null,
+      index + 1,
+      { [tableAlias]: resolverName },
+    );
+
+    return buildAggregationCTE(
+      entities,
+      field.name,
+      groupByInfo,
+      dottedQuotedName,
+      tableAlias,
+      whereClause,
+    );
+  });
+
+  return ctes.length > 0 ? `WITH\n${ctes.join(",\n")}\n` : "";
+};
+
 export const generateSQL = (
   entities: MergedEntities,
   operation: OperationAnalysis,
@@ -167,7 +207,10 @@ export const generateSQL = (
   // SQLite has no md5(). The poller only compares hashes, so the result text
   // itself serves: it changes exactly when a hash of it would.
   if (forHashMethod) {
-    return `SELECT (${buildSQLForField(entities, operation.variables ?? [], variables, operation.fields[0], null, null, 1, {}, pageLimits)}) AS "ResultHash"`;
+    const [field] = operation.fields;
+    const cteClause = buildCTEClause(entities, operation, variables, [field]);
+
+    return `${cteClause}SELECT (${buildSQLForField(entities, operation.variables ?? [], variables, field, null, null, 1, {}, pageLimits)}) AS "ResultHash"`;
   }
 
   const variablesWithDefault = {
@@ -184,40 +227,9 @@ export const generateSQL = (
     filterBasedOnDirective(f, operation.variables ?? [], variablesWithDefault),
   );
 
-  const ctes: string[] = [];
   const fieldQueries: string[] = [];
 
   filteredFields?.forEach((field, index) => {
-    const tableAlias = generateTableAlias(index + 1);
-    const groupByInfo = extractAggregationInfo(entities, field, tableAlias, variablesWithDefault);
-
-    if (groupByInfo) {
-      const { dottedQuotedName, resolverName } = entities.queriesMap[field.name]!;
-
-      const whereClause = buildWhereClauseSQLite(
-        entities,
-        operation.variables ?? [],
-        variablesWithDefault,
-        field,
-        tableAlias,
-        null,
-        null,
-        index + 1,
-        { [tableAlias]: resolverName },
-      );
-
-      ctes.push(
-        buildAggregationCTE(
-          entities,
-          field.name,
-          groupByInfo,
-          dottedQuotedName,
-          tableAlias,
-          whereClause,
-        ),
-      );
-    }
-
     const fieldSQL = buildSQLForField(
       entities,
       operation.variables ?? [],
@@ -233,7 +245,7 @@ export const generateSQL = (
     fieldQueries.push(`'${field.alias || field.name}', ${fieldSQL}`);
   });
 
-  const cteClause = ctes.length > 0 ? `WITH\n${ctes.join(",\n")}\n` : "";
+  const cteClause = buildCTEClause(entities, operation, variablesWithDefault, filteredFields);
 
   return `
     ${cteClause}SELECT json_object(

@@ -185,6 +185,46 @@ const buildGroupedQuery = (
     FOR JSON PATH, INCLUDE_NULL_VALUES`;
 };
 
+// The CTE of each field that groups, before the statement that reads them.
+const buildCTEClause = (
+  entities: MergedEntities,
+  operation: OperationAnalysis,
+  variables: Record<string, unknown>,
+  fields: SelectionAnalysis[],
+): string => {
+  const ctes = fields.flatMap((field, index) => {
+    const tableAlias = generateTableAlias(index + 1);
+    const groupByInfo = extractAggregationInfo(entities, field, tableAlias, variables);
+
+    if (!groupByInfo) return [];
+
+    const { dottedQuotedName, resolverName } = entities.queriesMap[field.name]!;
+
+    const whereClause = buildWhereClauseMSSQL(
+      entities,
+      operation.variables ?? [],
+      variables,
+      field,
+      tableAlias,
+      null,
+      null,
+      index + 1,
+      { [tableAlias]: resolverName },
+    );
+
+    return buildAggregationCTE(
+      entities,
+      field.name,
+      groupByInfo,
+      dottedQuotedName,
+      tableAlias,
+      whereClause,
+    );
+  });
+
+  return ctes.length > 0 ? `WITH\n${ctes.join(",\n")}\n` : "";
+};
+
 export const generateSQL = (
   entities: MergedEntities,
   operation: OperationAnalysis,
@@ -193,12 +233,15 @@ export const generateSQL = (
   pageLimits: PageLimits | null = null,
 ): string => {
   if (forHashMethod) {
-    return `SELECT HASHBYTES('MD5', (
+    const [field] = operation.fields;
+    const cteClause = buildCTEClause(entities, operation, variables, [field]);
+
+    return `${cteClause}SELECT HASHBYTES('MD5', (
         ${buildSQLForField(
           entities,
           operation.variables ?? [],
           variables,
-          operation.fields[0],
+          field,
           null,
           null,
           1,
@@ -218,45 +261,13 @@ export const generateSQL = (
     ...variables,
   };
 
-  // Check if any field requires CTEs (has groupBy)
   const filteredFields = operation.fields?.filter((f) =>
     filterBasedOnDirective(f, operation.variables ?? [], variablesWithDefault),
   );
 
-  const ctes: string[] = [];
   const fieldQueries: string[] = [];
 
   filteredFields?.forEach((field, index) => {
-    const tableAlias = generateTableAlias(index + 1);
-    const groupByInfo = extractAggregationInfo(entities, field, tableAlias, variablesWithDefault);
-
-    if (groupByInfo) {
-      // This field requires a CTE
-      const { dottedQuotedName, resolverName } = entities.queriesMap[field.name]!;
-
-      const whereClause = buildWhereClauseMSSQL(
-        entities,
-        operation.variables ?? [],
-        variablesWithDefault,
-        field,
-        tableAlias,
-        null,
-        null,
-        index + 1,
-        { [tableAlias]: resolverName },
-      );
-
-      const cte = buildAggregationCTE(
-        entities,
-        field.name,
-        groupByInfo,
-        dottedQuotedName,
-        tableAlias,
-        whereClause,
-      );
-      ctes.push(cte);
-    }
-
     const fieldSQL = buildSQLForField(
       entities,
       operation.variables ?? [],
@@ -272,7 +283,7 @@ export const generateSQL = (
     fieldQueries.push(`(${fieldSQL}) as ${wrapIdentifierMSSQL(field.alias || field.name)}`);
   });
 
-  const cteClause = ctes.length > 0 ? `WITH\n${ctes.join(",\n")}\n` : "";
+  const cteClause = buildCTEClause(entities, operation, variablesWithDefault, filteredFields);
 
   return `
     ${cteClause}SELECT

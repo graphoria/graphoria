@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 
+import type { GraphQLField } from "graphql";
 import type { PageLimits } from "./common";
 
 import { StoreMSSQL, StoreMySQL, StorePG, StoreSQLite } from "../__test/dataset/store";
@@ -208,6 +209,44 @@ for (const { name, entities, generate, column, sums, limited, paged, skipped } o
       expect(() => sql(aggregate("groupBy: [customer_id], limit: -1"))).toThrow(
         "is not a whole number of 0 or more",
       );
+    });
+  });
+
+  describe(`${name}: aggregate subscriptions`, () => {
+    const query = (args: string) =>
+      `subscription { dbo_orders_aggregate(${args}) { key { customer_id } count } }`;
+
+    const hashed = (args: string) => {
+      const resolved = resolve(query(args));
+      return generate(
+        entities,
+        { operation: "subscription", name: null, ...resolved } as never,
+        resolved.allVariables,
+        true,
+        pageLimits,
+      ).replace(/\s+/g, " ");
+    };
+
+    it("takes the arguments and answers the groups the query field does", () => {
+      const schema = entities.schema;
+      const fieldOf = (type?: { getFields: () => Record<string, object> } | null) =>
+        type?.getFields()["dbo_orders_aggregate"];
+      const signature = (field: ReturnType<typeof fieldOf>) => {
+        const { type, args } = field as GraphQLField<unknown, unknown>;
+        return [String(type), ...args.map((arg) => `${arg.name}: ${String(arg.type)}`)];
+      };
+
+      expect(signature(fieldOf(schema.getSubscriptionType()))).toEqual(
+        signature(fieldOf(schema.getQueryType())),
+      );
+    });
+
+    it("hashes the groups, from the statement that computes them", () => {
+      const text = hashed("where: { status_id: { eq: 1 } }, groupBy: [customer_id], limit: 1");
+
+      expect(text).toMatch(/^ ?WITH t1_agg AS \( SELECT /);
+      expect(text).toContain(`GROUP BY t1.${column("customer_id")} ) SELECT`);
+      expect(text).toMatch(/AS "?ResultHash"?$/);
     });
   });
 }

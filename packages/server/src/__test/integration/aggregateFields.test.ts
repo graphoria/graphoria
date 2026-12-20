@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 
 import type { IntegrationContext, StartedServer } from "./harness";
 
-import { ENGINES, fieldName } from "./config";
+import { ENGINES, SCHEMAS, fieldName } from "./config";
 import { integrationEnabled, startServer } from "./harness";
 
 /**
@@ -218,6 +218,69 @@ describe.skipIf(!integrationEnabled)("integration aggregates", () => {
           const { errors } = await gql(`{ ${aggregate("groupBy: [project_id], limit: 5000")} }`);
 
           expect(errors?.[0]?.message).toContain("exceeds the maximum allowed page size of 1000");
+        });
+      });
+
+      describe("subscriptions", () => {
+        const prioritiesOf = (rows: Group[]) =>
+          rows.map(({ key, sum }) => [key.project_id, Number(sum["priority"])]);
+
+        it("pushes the groups, and again when one of them changes", async () => {
+          const { subscribe, sql } = started.context;
+          const setPriority = (priority: number) =>
+            sql(`UPDATE ${SCHEMAS[engine].app}.tasks SET priority = ${priority} WHERE id = 6`);
+
+          const client = await subscribe(
+            `subscription ($g: [${keys}]!) { ${aggregate(
+              "groupBy: $g, orderBy: [{ project_id: ASC }], limit: 2",
+              "key { project_id } count sum { priority id }",
+            )} }`,
+            { variables: { g: ["project_id"] } },
+          );
+
+          try {
+            const initial = await client.nextData<{ groups: Group[] }>(10_000);
+            expect(prioritiesOf(initial.groups)).toEqual([
+              [1, 13],
+              [2, 7],
+            ]);
+            expect(Number(initial.groups[1]!.sum["id"])).toBe(11);
+
+            await setPriority(1);
+
+            const updated = await client.nextData<{ groups: Group[] }>(10_000);
+            expect(prioritiesOf(updated.groups)).toEqual([
+              [1, 13],
+              [2, 3],
+            ]);
+          } finally {
+            client.close();
+            await setPriority(5);
+          }
+        });
+
+        // Both select the same shape and bind the same values.
+        it("serves each subscription its own arguments", async () => {
+          const { subscribe } = started.context;
+          const asks = [
+            [aggregate("groupBy: [project_id]", "count"), [2, 4, 4]],
+            [aggregate("groupBy: [completed]", "count"), [3, 7]],
+            [aggregate("where: { id: { eq: 2 } }, groupBy: [completed]", "count"), [1]],
+            [aggregate("where: { project_id: { eq: 2 } }, groupBy: [completed]", "count"), [1, 1]],
+          ] as const;
+
+          const clients = [];
+          try {
+            for (const [field, expected] of asks) {
+              const client = await subscribe(`subscription { ${field} }`);
+              clients.push(client);
+              const { groups: rows } = await client.nextData<{ groups: Group[] }>(10_000);
+
+              expect(rows.map(({ count }) => count).sort((a, b) => a - b)).toEqual([...expected]);
+            }
+          } finally {
+            for (const client of clients) client.close();
+          }
         });
       });
     });
