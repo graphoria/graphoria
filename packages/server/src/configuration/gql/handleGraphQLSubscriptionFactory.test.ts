@@ -489,6 +489,80 @@ describe("websocketHandlerFactory table subscriptions on two sockets", () => {
     },
     10_000,
   );
+
+  const errorFor = (id: string) => ({
+    id,
+    type: "error",
+    payload: [{ message: "Internal server error" }],
+  });
+
+  // A refused limit fails before any query runs, the missing column in the first query.
+  describe.each([
+    ["the limit is refused", "subscription { main_items(limit: 5000) { id } }", false],
+    ["the first query fails", "subscription { main_items { id name } }", true],
+  ])("when %s", (_label, query, breaksTable) => {
+    beforeEach(() => {
+      if (breaksTable) db.run("ALTER TABLE items RENAME COLUMN name TO renamed");
+    });
+
+    afterEach(() => {
+      if (breaksTable) db.run("ALTER TABLE items RENAME COLUMN renamed TO name");
+    });
+
+    it("answers the error to the next client that asks the same", async () => {
+      const a = await connect();
+      const b = await connect();
+      try {
+        await a.send({ id: "1", type: "subscribe", payload: { query } });
+        await b.send({ id: "2", type: "subscribe", payload: { query } });
+
+        expect(sent(a.socket).slice(1)).toEqual([errorFor("1")]);
+        expect(sent(b.socket).slice(1)).toEqual([errorFor("2")]);
+      } finally {
+        a.close();
+        b.close();
+      }
+    });
+
+    // Not awaited one by one: the others join while the first one's setup runs.
+    it("answers the error to every client that joined during the setup", async () => {
+      const a = await connect();
+      const b = await connect();
+      const open = queryEventEmitter.subscriptionCount();
+      try {
+        await Promise.all([
+          a.send({ id: "1", type: "subscribe", payload: { query } }),
+          b.send({ id: "2", type: "subscribe", payload: { query } }),
+          b.send({ id: "3", type: "subscribe", payload: { query } }),
+        ]);
+
+        expect(sent(a.socket).slice(1)).toEqual([errorFor("1")]);
+        expect(sent(b.socket).slice(1)).toEqual([errorFor("2"), errorFor("3")]);
+        expect(queryEventEmitter.subscriptionCount()).toBe(open);
+      } finally {
+        a.close();
+        b.close();
+      }
+    });
+  });
+
+  it("starts over for the next client once the query works again", async () => {
+    const a = await connect();
+    const b = await connect();
+    const query = "subscription { main_items { id name } }";
+    try {
+      db.run("ALTER TABLE items RENAME COLUMN name TO renamed");
+      await a.send({ id: "1", type: "subscribe", payload: { query } });
+      db.run("ALTER TABLE items RENAME COLUMN renamed TO name");
+      await b.send({ id: "1", type: "subscribe", payload: { query } });
+      db.run("INSERT INTO items (name) VALUES ('after a failed setup')");
+
+      expect(await receives(b.socket, "after a failed setup")).toBe(true);
+    } finally {
+      a.close();
+      b.close();
+    }
+  }, 10_000);
 });
 
 describe("websocketHandlerFactory closeAll", () => {

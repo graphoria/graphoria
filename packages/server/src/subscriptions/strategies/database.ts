@@ -8,6 +8,9 @@ import { EntitySource } from "../../types/resolver";
 import { claimsDigestOf } from "../../utils/sessionVariables";
 import { createDatabasePoller } from "../utils/polling";
 
+// The setups still running, by subscription key.
+const setups = new Map<string, Promise<DatabasePoller>>();
+
 /**
  * Database subscription strategy - polls database for changes using hash comparison
  *
@@ -57,6 +60,8 @@ export const createDatabaseSubscriptionStrategy = (): SubscriptionStrategy => ({
     if (eventEmitter.hasConnection(subscriptionKey)) {
       eventEmitter.sendDataByQueryNameToSingleClient(subscriptionKey, ws, subscriptionId);
       eventEmitter.addConnection(subscriptionKey, subscriptionId, ws);
+      // A setup that fails is this client's failure too: it rejects here.
+      await setups.get(subscriptionKey);
       return { alreadyExists: true };
     }
 
@@ -74,7 +79,7 @@ export const createDatabaseSubscriptionStrategy = (): SubscriptionStrategy => ({
       },
     });
 
-    poller = await createDatabasePoller({
+    const setup = createDatabasePoller({
       analysis,
       variables,
       schemaEntity,
@@ -83,6 +88,19 @@ export const createDatabaseSubscriptionStrategy = (): SubscriptionStrategy => ({
       pollIntervalMs: 1000,
       role: session.role,
     });
+    setups.set(subscriptionKey, setup);
+
+    try {
+      poller = await setup;
+    } catch (error) {
+      // Without a poller the group would answer nobody, so the next client has
+      // to start over. A stopped one is gone already, and its key may belong to
+      // a newer group.
+      if (!stopped) eventEmitter.removeGroup(subscriptionKey);
+      throw error;
+    } finally {
+      if (setups.get(subscriptionKey) === setup) setups.delete(subscriptionKey);
+    }
 
     if (!stopped) poller.start();
 

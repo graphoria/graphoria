@@ -41,20 +41,23 @@ export const createQueryEventEmitter = () => {
     connections.get(queryName)!.clients.set(ws, id);
   };
 
+  /** Stops the group's poller and forgets the group, its clients included. */
+  const removeGroup = (queryName: string) => {
+    connections.get(queryName)?.poll?.stop();
+    connections.delete(queryName);
+    // Clean up fieldIndex entries pointing to this subscriptionKey
+    for (const [fieldKey, keys] of fieldIndex.entries()) {
+      keys.delete(queryName);
+      if (keys.size === 0) fieldIndex.delete(fieldKey);
+    }
+  };
+
   const removeConnection = (ws: ServerWebSocket<unknown>) => {
     connections.entries().forEach(([queryName, con]) => {
       if (con.clients.has(ws)) {
         con.clients.delete(ws);
 
-        if (con.clients.size === 0) {
-          con.poll?.stop();
-          connections.delete(queryName);
-          // Clean up fieldIndex entries pointing to this subscriptionKey
-          for (const [fieldKey, keys] of fieldIndex.entries()) {
-            keys.delete(queryName);
-            if (keys.size === 0) fieldIndex.delete(fieldKey);
-          }
-        }
+        if (con.clients.size === 0) removeGroup(queryName);
       }
     });
   };
@@ -179,15 +182,7 @@ export const createQueryEventEmitter = () => {
           ws,
         );
 
-        if (con.clients.size === 0) {
-          con.poll?.stop();
-          connections.delete(queryName);
-          // Clean up fieldIndex entries pointing to this subscriptionKey
-          for (const [fieldKey, keys] of fieldIndex.entries()) {
-            keys.delete(queryName);
-            if (keys.size === 0) fieldIndex.delete(fieldKey);
-          }
-        }
+        if (con.clients.size === 0) removeGroup(queryName);
         break;
       }
     }
@@ -203,6 +198,7 @@ export const createQueryEventEmitter = () => {
     subscriptionCount,
     addConnection,
     removeConnection,
+    removeGroup,
     sendDataByQueryNameToSingleClient,
     sendDataUpdate,
     hasConnection,

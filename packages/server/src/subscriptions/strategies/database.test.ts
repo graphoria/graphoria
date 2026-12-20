@@ -2,12 +2,16 @@
 // process.env at import time.
 process.env.ADMIN_SECRET ??= "test-admin";
 
-import { describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
 import type { SubscriptionContext } from "../types";
 
+import { dbPostgreSQL } from "../../__test/dbMocks";
+import { createQueryEventEmitter } from "../../utils/event-emitter";
+
 // Dynamic, so the assignment above lands before the env singleton parses.
 const { createDatabaseSubscriptionStrategy } = await import("./database");
+const { databaseAdapters } = await import("../../databases/core/function-mapping");
 
 /**
  * The subscription key decides who shares a poller, and every client sharing a
@@ -114,5 +118,82 @@ describe("database subscription key", () => {
 
   it("falls back to the field name for an anonymous operation", () => {
     expect(keyFor({ operationName: null })).toContain("app_tasks");
+  });
+});
+
+// The first group's only client leaves while its setup runs, and another client
+// asks the same: the key now belongs to a second group, with a setup of its own.
+describe("database subscription whose setup fails after its clients left", () => {
+  const original = { ...databaseAdapters.pg };
+  let firstQueries: PromiseWithResolvers<{ ResultHash: string }[]>[];
+
+  beforeEach(() => {
+    firstQueries = [];
+    databaseAdapters.pg.query = (() => "SELECT 1") as never;
+    databaseAdapters.pg.execute = (() => {
+      const query = Promise.withResolvers<{ ResultHash: string }[]>();
+      firstQueries.push(query);
+      return query.promise;
+    }) as never;
+    databaseAdapters.pg.executeJson = (async () => ({ app_tasks: [] })) as never;
+  });
+
+  afterEach(() => {
+    Object.assign(databaseAdapters.pg, original);
+  });
+
+  const twoGroups = async () => {
+    const eventEmitter = createQueryEventEmitter();
+    const subscribe = () => {
+      const messages: { type: string }[] = [];
+      const ws = { send: (message: string) => messages.push(JSON.parse(message)) };
+      const context = {
+        ...contextFor(),
+        analysis: {
+          operations: [{ name: "Mine", variables: [], fields: [{ name: "app_tasks" }] }],
+        },
+        schemaEntity: { queriesMap: { app_tasks: { db: dbPostgreSQL } } },
+        eventEmitter,
+        subscriptionId: "1",
+        ws,
+      } as unknown as SubscriptionContext;
+      const outcome = strategy.subscribe(context).then(
+        () => "subscribed",
+        (error: Error) => error.message,
+      );
+      return { messages, outcome, leave: () => eventEmitter.removeSubscription(context.ws, "1") };
+    };
+
+    const gone = subscribe();
+    gone.leave();
+    const stays = subscribe();
+    firstQueries[0]!.reject(new Error("first setup"));
+    expect(await gone.outcome).toBe("first setup");
+
+    return { stays, subscribe };
+  };
+
+  it("leaves the second group its clients", async () => {
+    const { stays } = await twoGroups();
+
+    firstQueries[1]!.resolve([{ ResultHash: "hash" }]);
+
+    expect(await stays.outcome).toBe("subscribed");
+    expect(stays.messages).toEqual([
+      { id: "1", type: "next", payload: { data: { app_tasks: [] } } },
+    ] as never);
+    stays.leave();
+  });
+
+  it("still answers the second setup's failure to a client that joins it", async () => {
+    const { stays, subscribe } = await twoGroups();
+    const joined = subscribe();
+
+    firstQueries[1]!.reject(new Error("second setup"));
+
+    expect(await Promise.all([stays.outcome, joined.outcome])).toEqual([
+      "second setup",
+      "second setup",
+    ]);
   });
 });
