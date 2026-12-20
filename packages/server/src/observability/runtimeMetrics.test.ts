@@ -33,6 +33,36 @@ describe("startRuntimeMetrics", () => {
     stop();
   });
 
+  it("shows a block that starts right after a scrape", async () => {
+    const stop = startRuntimeMetrics();
+    try {
+      await Bun.sleep(30);
+      renderMetrics();
+      const until = Date.now() + 250;
+      while (Date.now() < until) continue;
+      await Bun.sleep(30);
+
+      expect(valueOf(renderMetrics(), "graphoria_event_loop_lag_max_seconds")).toBeGreaterThan(0.2);
+    } finally {
+      stop();
+    }
+  });
+
+  it("reads an idle event loop below the sampling resolution", async () => {
+    const stop = startRuntimeMetrics();
+    try {
+      await Bun.sleep(30);
+      renderMetrics();
+      await Bun.sleep(100);
+      const text = renderMetrics();
+
+      expect(valueOf(text, "graphoria_event_loop_lag_p99_seconds")).toBeLessThan(0.01);
+      expect(valueOf(text, "graphoria_event_loop_lag_max_seconds")).toBeLessThan(0.01);
+    } finally {
+      stop();
+    }
+  });
+
   it("reports the resident memory", () => {
     const stop = startRuntimeMetrics();
 
