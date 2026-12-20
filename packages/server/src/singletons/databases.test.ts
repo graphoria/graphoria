@@ -27,8 +27,13 @@ mock.module("../databases/engines/postgresql/connection.ts", () => ({
   },
 }));
 
-const { connectWithRetry, instantiateDatabasesConnections, databasesConnections, pingConnection } =
-  await import("./databases");
+const {
+  connectFailureReason,
+  connectWithRetry,
+  instantiateDatabasesConnections,
+  databasesConnections,
+  pingConnection,
+} = await import("./databases");
 
 const baseDb = {
   name: "onconnect_test",
@@ -277,6 +282,25 @@ describe("instantiateDatabasesConnections retry", () => {
 
     expect(error?.message).toBe('Could not connect to database "b" at localhost:5432: b down');
     expect(error?.cause).toHaveProperty("message", "b down");
+  });
+});
+
+describe("connectFailureReason", () => {
+  it.each([
+    ["Bun 1.4", "Failed to connect", "Failed to connect"],
+    ["Bun 1.5", "Failed to connect to localhost:5432", "Failed to connect"],
+    [
+      "SQL Server",
+      "Failed to connect to localhost:5432 - Could not connect (sequence)",
+      "Failed to connect - Could not connect (sequence)",
+    ],
+    [
+      "a server that redirects",
+      "Failed to connect to other:5432 (redirected from localhost:5432) - timeout",
+      "Failed to connect to other:5432 (redirected from localhost:5432) - timeout",
+    ],
+  ])("leaves out the address it is printed after: %s", (_driver, message, reason) => {
+    expect(connectFailureReason(new Error(message), "localhost:5432")).toBe(reason);
   });
 });
 
