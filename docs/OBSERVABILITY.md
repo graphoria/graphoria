@@ -314,8 +314,12 @@ or
 
 A gauge is a level read now, not a count. Each gauge says how the workers of one server combine: `sum` for amounts, `max` for worst cases and timestamps, `min` for "every worker agrees". `graphoria_build_info` is `max`.
 
-Histogram buckets are in seconds: `.001 .0025 .005 .01 .025 .05 .1 .25 .5 1 2.5 5 10 30 60`, plus `+Inf`, `_sum` and
-`_count`, unless the table gives a histogram its own.
+Histogram buckets are in seconds: `.0001 .00025 .0005 .001 .0025 .005 .01 .025 .05 .1 .25 .5 1 2.5 5 10 30 60`, plus
+`+Inf`, `_sum` and `_count`, unless the table gives a histogram its own.
+
+Each edge is 2 to 3 times the one below it, and `histogram_quantile` spreads a bucket's requests
+evenly across it, so a quantile can read high: requests that all take about 19 ms, inside the 10 to
+25 ms bucket, read a p95 of about 24 ms. The mean, `rate(…_sum[5m]) / rate(…_count[5m])`, is exact.
 
 `role` is the caller's. For a document that runs without a session (a cron `query`, a `gqlQuery`) it
 is the role the document runs as, `superadmin` by default. `anonymous` is an unauthenticated caller

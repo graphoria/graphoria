@@ -480,8 +480,13 @@ describe("histogram buckets", () => {
     ]);
   });
 
-  it("renders the default edges, from 1 ms to 60 s", () => {
+  it("renders the default edges, from 0.1 ms to 60 s", () => {
     const registry = createRegistry();
+    registry.observe(
+      "graphoria_http_request_duration_seconds",
+      { method: "GET", route: "rest" },
+      0.00008,
+    );
     registry.observe(
       "graphoria_http_request_duration_seconds",
       { method: "GET", route: "rest" },
@@ -489,22 +494,25 @@ describe("histogram buckets", () => {
     );
 
     expect(edges(registry.render(), "graphoria_http_request_duration_seconds")).toEqual([
-      ["0.001", 0],
-      ["0.0025", 0],
-      ["0.005", 0],
-      ["0.01", 0],
-      ["0.025", 0],
-      ["0.05", 0],
-      ["0.1", 0],
-      ["0.25", 0],
-      ["0.5", 0],
-      ["1", 0],
-      ["2.5", 0],
-      ["5", 0],
-      ["10", 0],
-      ["30", 0],
-      ["60", 1],
-      ["+Inf", 1],
+      ["0.0001", 1],
+      ["0.00025", 1],
+      ["0.0005", 1],
+      ["0.001", 1],
+      ["0.0025", 1],
+      ["0.005", 1],
+      ["0.01", 1],
+      ["0.025", 1],
+      ["0.05", 1],
+      ["0.1", 1],
+      ["0.25", 1],
+      ["0.5", 1],
+      ["1", 1],
+      ["2.5", 1],
+      ["5", 1],
+      ["10", 1],
+      ["30", 1],
+      ["60", 2],
+      ["+Inf", 2],
     ]);
   });
 
