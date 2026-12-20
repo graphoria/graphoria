@@ -294,6 +294,7 @@ table has still succeeded.
 | Test (`injection.test.ts`)                                              |
 | ----------------------------------------------------------------------- |
 | survives metacharacters in an eq value                                  |
+| survives metacharacters in a variable's default                         |
 | survives metacharacters in a like pattern                               |
 | survives metacharacters inside an in list                               |
 | survives metacharacters in a neq value, which must not widen the result |
