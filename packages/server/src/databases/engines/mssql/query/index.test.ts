@@ -10,6 +10,8 @@ import {
   ordGroupByNestedWhereQuery,
   ordGroupByQuery,
   ordGroupByRoleFilterQuery,
+  ordGroupBySumAndAvgQuery,
+  ordGroupBySumAndOtherAvgQuery,
   ordGroupByTypenameQuery,
   ordQuery,
   ordWithIncludeFalseDirectiveQuery,
@@ -1570,5 +1572,25 @@ describe("MSSQL: __typename", () => {
     );
     expect(sql).toContain("SELECT 'dbo_orders' AS [__typename], t1.[order_id] AS [order_id]");
     expect(sql).toContain("SUM(t1.[total_amount]) AS sum_total_amount");
+  });
+});
+
+describe("MSSQL: averages", () => {
+  const sqlOf = (query: AnalysisResult) =>
+    generateSQL(StoreMSSQL, query.operations[0]!, {}, false, null);
+
+  it("divides the sum the query already selects on the column", () => {
+    const sql = sqlOf(ordGroupBySumAndAvgQuery);
+
+    expect(sql).toContain(
+      "CAST(SUM(t1.[total_amount]) AS FLOAT) / NULLIF(COUNT_BIG(t1.[total_amount]), 0) AS avg_total_amount",
+    );
+    expect(sql).not.toContain("AVG(");
+  });
+
+  it("averages each row as a float when the query sums another column", () => {
+    expect(sqlOf(ordGroupBySumAndOtherAvgQuery)).toContain(
+      "AVG(CAST(t1.[order_id] AS FLOAT)) AS avg_order_id",
+    );
   });
 });

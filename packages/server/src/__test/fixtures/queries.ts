@@ -252,6 +252,40 @@ export const ordGroupByRoleFilterQuery = analyzeQuery(
   },
 );
 
+// An average next to a sum of the same column, and next to a sum of another one.
+// Only SQL Server builds the two differently.
+export const ordGroupBySumAndAvgQuery = analyzeQuery(
+  `
+    {
+      dbo_orders_aggregate(groupBy: [customer_id]) {
+        sum {
+          total_amount
+        }
+        avg {
+          total_amount
+        }
+      }
+    }
+  `,
+  StoreMSSQL,
+);
+
+export const ordGroupBySumAndOtherAvgQuery = analyzeQuery(
+  `
+    {
+      dbo_orders_aggregate(groupBy: [customer_id]) {
+        sum {
+          total_amount
+        }
+        avg {
+          order_id
+        }
+      }
+    }
+  `,
+  StoreMSSQL,
+);
+
 // ============================================================================
 // Directive Queries
 // These test GraphQL @skip and @include directives behavior
