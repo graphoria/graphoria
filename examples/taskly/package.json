@@ -8,10 +8,10 @@
     "dev": "bun run --watch index.ts"
   },
   "dependencies": {
-    "@graphoria/ai": "0.8.1",
-    "@graphoria/queues": "0.8.1",
-    "@graphoria/react": "0.8.1",
-    "@graphoria/server": "0.8.1",
+    "@graphoria/ai": "0.8.3",
+    "@graphoria/queues": "0.8.3",
+    "@graphoria/react": "0.8.3",
+    "@graphoria/server": "0.8.3",
     "@types/mssql": "^12.3.0",
     "@urql/exchange-auth": "3.0.0",
     "bun-plugin-tailwind": "0.1.2",
