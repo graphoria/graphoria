@@ -2,7 +2,8 @@ import { describe, expect, it } from "bun:test";
 
 import type { SelectionAnalysis, VariableDefinition } from "../analyzeQuery/types";
 import type { MergedEntities } from "../configuration/getSchemas/mergeEntities";
-import type { DatabaseType } from "../types/configuration";
+import type { DatabaseType, OrderByClause } from "../types/configuration";
+import type { TableResolver } from "../types/db";
 
 import {
   buildOrderByClauseFp,
@@ -1338,6 +1339,74 @@ describe("buildOrderByClauseFp", () => {
         "t1",
       );
       expect(sql).toBe(`ORDER BY t1."name" ASC, t1."id" DESC`);
+    });
+  });
+
+  // SQL Server refuses an ORDER BY that names a column twice.
+  describe("a column ordered by twice", () => {
+    const roleOrdersBy = (...orderBy: OrderByClause[]) =>
+      entitiesWith({
+        queriesMap: { users: { rolePermission: { orderBy } } } as unknown as Record<
+          string,
+          TableResolver
+        >,
+        columnSqlName: (_table, fieldName) => (fieldName === "full_name" ? "full name" : fieldName),
+      });
+
+    for (const dbType of ["pg", "mssql", "mysql", "sqlite"] as const) {
+      const column = (name: string) => `t1.${wrapIdentifierFp(dbType)(name)}`;
+      const orderBy = buildOrderByClauseFp(dbType);
+
+      it(`keeps the caller's direction over the role's (${dbType})`, () => {
+        const entities = roleOrdersBy(
+          { column: "priority", direction: "DESC" },
+          { column: "id", direction: "ASC" },
+        );
+
+        for (const argument of [{ priority: "ASC" }, [{ priority: "ASC" }]]) {
+          expect(orderBy(entities, field({ orderBy: argument }), "t1")).toBe(
+            `ORDER BY ${column("priority")} ASC, ${column("id")} ASC`,
+          );
+        }
+      });
+
+      it(`keeps the first of the caller's own (${dbType})`, () => {
+        const argument = [{ id: "DESC" }, { name: "ASC" }, { id: "ASC" }];
+
+        expect(orderBy(roleOrdersBy(), field({ orderBy: argument }), "t1")).toBe(
+          `ORDER BY ${column("id")} DESC, ${column("name")} ASC`,
+        );
+      });
+    }
+
+    it("drops the role's column behind the caller's NULLS ordering", () => {
+      const sql = buildOrderByClauseFp("mssql")(
+        roleOrdersBy({ column: "priority", direction: "DESC" }),
+        field({ orderBy: { priority: "DESC_NULLS_FIRST" } }),
+        "t1",
+      );
+      expect(sql).toBe(
+        "ORDER BY CASE WHEN t1.[priority] IS NULL THEN 0 ELSE 1 END, t1.[priority] DESC",
+      );
+    });
+
+    it("knows the role's column by its SQL name", () => {
+      const sql = buildOrderByClauseFp("mssql")(
+        roleOrdersBy({ column: "full name", direction: "DESC" }),
+        field({ orderBy: { full_name: "ASC" } }),
+        "t1",
+      );
+      expect(sql).toBe("ORDER BY t1.[full name] ASC");
+    });
+
+    // The analysis is cached by query text: what is added to it stays for the next request.
+    it("leaves the caller's list as it was", () => {
+      const entities = roleOrdersBy({ column: "priority", direction: "DESC" });
+      const repeated = field({ orderBy: [{ name: "ASC" }] });
+
+      buildOrderByClauseFp("mssql")(entities, repeated, "t1");
+
+      expect(repeated.arguments).toEqual({ orderBy: [{ name: "ASC" }] });
     });
   });
 });

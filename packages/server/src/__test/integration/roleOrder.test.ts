@@ -1,0 +1,83 @@
+import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+
+import type { StartedServer } from "./harness";
+
+import { ENGINES, fieldName } from "./config";
+import { integrationEnabled, startServer } from "./harness";
+
+/**
+ * A role's `orderBy` follows the caller's. SQL Server refuses a column named
+ * twice in an ORDER BY, the other engines ignore the second.
+ */
+
+type Task = { id: number; priority: number; completed: boolean };
+
+describe.skipIf(!integrationEnabled)("integration role order", () => {
+  for (const engine of ENGINES) {
+    describe(engine, () => {
+      const tasks = fieldName(engine, "app", "tasks");
+      let started: StartedServer;
+
+      beforeAll(async () => {
+        started = await startServer({
+          engine,
+          config: {
+            auth: {
+              enabled: false,
+              database: "",
+              permissions: {
+                anonymous: {
+                  tables: {
+                    [tasks]: {
+                      columns: "ALL",
+                      orderBy: [{ column: "priority", direction: "DESC" }],
+                    },
+                  },
+                },
+              },
+            },
+          } as never,
+        });
+      });
+
+      afterAll(async () => {
+        await started?.stop();
+      });
+
+      const ask = async (orderBy: string): Promise<Task[]> => {
+        const { data, errors } = await started.context.gql<{ rows: Task[] }>(
+          `{ rows: ${tasks}(orderBy: ${orderBy}) { id priority completed } }`,
+        );
+        expect(errors ?? []).toEqual([]);
+        expect(data!.rows.length).toBeGreaterThan(1);
+        return data!.rows;
+      };
+
+      it("takes the caller's direction for the role's own column", async () => {
+        const priorities = async (orderBy: string) =>
+          (await ask(orderBy)).map(({ priority }) => priority);
+
+        const descending = await priorities("{ priority: DESC }");
+        expect(descending).toEqual(descending.toSorted((a, b) => b - a));
+        expect(await priorities("{ priority: DESC_NULLS_LAST }")).toEqual(descending);
+        expect(await priorities("{ priority: ASC }")).toEqual(descending.toReversed());
+      });
+
+      it("takes the first of a column the caller names twice", async () => {
+        const rows = await ask("[{ priority: ASC }, { id: DESC }, { id: ASC }]");
+        expect(rows).toEqual(rows.toSorted((a, b) => a.priority - b.priority || b.id - a.id));
+      });
+
+      it("answers a repeated query as it answered the first", async () => {
+        for (let request = 0; request < 3; request++) {
+          const rows = await ask("[{ completed: ASC }]");
+          expect(rows).toEqual(
+            rows.toSorted(
+              (a, b) => Number(a.completed) - Number(b.completed) || b.priority - a.priority,
+            ),
+          );
+        }
+      });
+    });
+  }
+});

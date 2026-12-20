@@ -731,7 +731,8 @@ export const buildOrderByClauseFp =
       const orderBy = field.arguments?.["orderBy"];
       // orderBy is an array or object of { column: direction } - no variable resolution needed
       // since column names are schema-defined and directions are enum values
-      const orderByFields = Array.isArray(orderBy) ? orderBy : [orderBy];
+      // Copied: the analysis is cached, and the role's columns are added below.
+      const orderByFields = Array.isArray(orderBy) ? [...orderBy] : [orderBy];
 
       if (entities.queriesMap[field.name]?.rolePermission?.orderBy) {
         orderByFields.push(
@@ -741,14 +742,21 @@ export const buildOrderByClauseFp =
         );
       }
 
+      // SQL Server refuses a column named twice. Only rows its first mention ties
+      // reach the second, so dropping that one changes no engine's order.
+      const ordered = new Set<string>();
+
       const orderByList = orderByFields
-        .map((ob) => {
+        .flatMap((ob) => {
           const [colName, direction] = Object.entries(ob)[0];
           const { sort, nulls } = parseOrderDirection(direction as string);
 
           // Resolved once, above the NULLS branch: a virtual column has to expand
           // to its expression in every emission below, not only the default one.
           const target = columnTargetFp(dbType)(entities, field.name, colName, tableAlias);
+
+          if (ordered.has(target)) return [];
+          ordered.add(target);
 
           if (nulls) {
             if (dbType === "pg" || dbType === "sqlite") {
