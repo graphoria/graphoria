@@ -5,6 +5,8 @@ import type { MergedEntities } from "../configuration/getSchemas/mergeEntities";
 import type { DatabaseType, OrderByClause } from "../types/configuration";
 import type { TableResolver } from "../types/db";
 
+import { StoreMSSQL, StoreMySQL, StorePG, StoreSQLite } from "../__test/dataset/store";
+import { analyzeQuery } from "../analyzeQuery";
 import {
   buildOrderByClauseFp,
   buildPaginationClauseFp,
@@ -15,6 +17,10 @@ import {
   qualifiedNameFp,
   wrapIdentifierFp,
 } from "./common";
+import { generateSQL as generateMSSQL } from "./engines/mssql/query";
+import { generateSQL as generateMySQL } from "./engines/mysql/query";
+import { generateSQL as generatePG } from "./engines/postgresql/query";
+import { generateSQL as generateSQLite } from "./engines/sqlite/query";
 
 const stubEntities = (overrides: Partial<MergedEntities> = {}): MergedEntities =>
   ({
@@ -1408,6 +1414,49 @@ describe("buildOrderByClauseFp", () => {
 
       expect(repeated.arguments).toEqual({ orderBy: [{ name: "ASC" }] });
     });
+  });
+
+  // Only the grouped columns are left to order the groups by.
+  describe("a role's order on a grouped aggregate", () => {
+    for (const { dbType, store, generate } of [
+      { dbType: "pg", store: StorePG, generate: generatePG },
+      { dbType: "mssql", store: StoreMSSQL, generate: generateMSSQL },
+      { dbType: "mysql", store: StoreMySQL, generate: generateMySQL },
+      { dbType: "sqlite", store: StoreSQLite, generate: generateSQLite },
+    ] as const) {
+      it(`keeps only the columns it groups by (${dbType})`, () => {
+        const table = "dbo_orders_aggregate";
+        const rolePermission = {
+          orderBy: [
+            { column: "created_at", direction: "DESC" },
+            { column: "status_id", direction: "DESC" },
+          ],
+        } satisfies TableResolver["rolePermission"];
+        const entities = {
+          ...store,
+          queriesMap: {
+            ...store.queriesMap,
+            [table]: { ...store.queriesMap[table]!, rolePermission },
+          },
+        };
+        const orderOf = (groupBy: string) => {
+          const [operation] = analyzeQuery(
+            `{ ${table}(groupBy: ${groupBy}, orderBy: { customer_id: ASC }) { count } }`,
+            entities,
+          ).operations;
+
+          return generate(entities, operation!).match(
+            /ORDER BY [^)\n]*?(ASC|DESC)(, [^)\n]*?DESC)?/,
+          )?.[0];
+        };
+        const column = (name: string) => `t1_agg.${wrapIdentifierFp(dbType)(name)}`;
+
+        expect(orderOf("[customer_id]")).toBe(`ORDER BY ${column("customer_id")} ASC`);
+        expect(orderOf("[customer_id, status_id]")).toBe(
+          `ORDER BY ${column("customer_id")} ASC, ${column("status_id")} DESC`,
+        );
+      });
+    }
   });
 });
 

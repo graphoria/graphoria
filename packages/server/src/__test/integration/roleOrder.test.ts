@@ -7,7 +7,8 @@ import { integrationEnabled, startServer } from "./harness";
 
 /**
  * A role's `orderBy` follows the caller's. SQL Server refuses a column named
- * twice in an ORDER BY, the other engines ignore the second.
+ * twice in an ORDER BY, the other engines ignore the second; every engine
+ * refuses one the statement does not have.
  */
 
 type Task = { id: number; priority: number; completed: boolean };
@@ -44,14 +45,15 @@ describe.skipIf(!integrationEnabled)("integration role order", () => {
         await started?.stop();
       });
 
-      const ask = async (orderBy: string): Promise<Task[]> => {
-        const { data, errors } = await started.context.gql<{ rows: Task[] }>(
-          `{ rows: ${tasks}(orderBy: ${orderBy}) { id priority completed } }`,
-        );
+      const rowsOf = async <T>(field: string): Promise<T[]> => {
+        const { data, errors } = await started.context.gql<{ rows: T[] }>(`{ rows: ${field} }`);
         expect(errors ?? []).toEqual([]);
         expect(data!.rows.length).toBeGreaterThan(1);
         return data!.rows;
       };
+
+      const ask = (orderBy: string) =>
+        rowsOf<Task>(`${tasks}(orderBy: ${orderBy}) { id priority completed }`);
 
       it("takes the caller's direction for the role's own column", async () => {
         const priorities = async (orderBy: string) =>
@@ -77,6 +79,22 @@ describe.skipIf(!integrationEnabled)("integration role order", () => {
             ),
           );
         }
+      });
+
+      it("orders groups by the role's column if they have it", async () => {
+        type Group = { key: { completed: boolean; priority: number } };
+        const groupsBy = (groupBy: string, key: string) =>
+          rowsOf<Group>(
+            `${tasks}_aggregate(groupBy: ${groupBy}, orderBy: { completed: ASC }) { key { ${key} } }`,
+          );
+        const completed = ({ key }: Group) => Number(key.completed);
+
+        expect((await groupsBy("[completed]", "completed")).map(completed)).toEqual([0, 1]);
+
+        const groups = await groupsBy("[completed, priority]", "completed priority");
+        expect(groups).toEqual(
+          groups.toSorted((a, b) => completed(a) - completed(b) || b.key.priority - a.key.priority),
+        );
       });
     });
   }

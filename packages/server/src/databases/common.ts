@@ -726,19 +726,33 @@ const parseOrderDirection = (direction: string): { sort: string; nulls?: string 
 
 export const buildOrderByClauseFp =
   (dbType: DatabaseType = "pg") =>
-  (entities: MergedEntities, field: SelectionAnalysis, tableAlias: string): string => {
+  (
+    entities: MergedEntities,
+    field: SelectionAnalysis,
+    tableAlias: string,
+    groupByFields?: string[],
+  ): string => {
     if (field.arguments?.["orderBy"]) {
+      const targetOf = (colName: string) =>
+        columnTargetFp(dbType)(entities, field.name, colName, tableAlias);
+
       const orderBy = field.arguments?.["orderBy"];
       // orderBy is an array or object of { column: direction } - no variable resolution needed
       // since column names are schema-defined and directions are enum values
       // Copied: the analysis is cached, and the role's columns are added below.
       const orderByFields = Array.isArray(orderBy) ? [...orderBy] : [orderBy];
 
+      // Groups have only the columns they are grouped by, so the role's others
+      // cannot order them.
+      const grouped = groupByFields && new Set(groupByFields.map(targetOf));
+
       if (entities.queriesMap[field.name]?.rolePermission?.orderBy) {
         orderByFields.push(
-          ...(entities.queriesMap[field.name].rolePermission?.orderBy?.map((o) => ({
-            [o.column]: o.direction,
-          })) ?? []),
+          ...(entities.queriesMap[field.name].rolePermission?.orderBy
+            ?.filter((o) => !grouped || grouped.has(targetOf(o.column)))
+            .map((o) => ({
+              [o.column]: o.direction,
+            })) ?? []),
         );
       }
 
@@ -753,7 +767,7 @@ export const buildOrderByClauseFp =
 
           // Resolved once, above the NULLS branch: a virtual column has to expand
           // to its expression in every emission below, not only the default one.
-          const target = columnTargetFp(dbType)(entities, field.name, colName, tableAlias);
+          const target = targetOf(colName);
 
           if (ordered.has(target)) return [];
           ordered.add(target);
