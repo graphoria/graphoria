@@ -134,7 +134,10 @@ describe("websocketHandlerFactory subscribe to a queue", () => {
       events_empty: Order
       events_named_a: Order
       events_named_b: Order
+      events_where(where: OrderWhere): Order
     }
+    input OrderWhere { id: IntCondition }
+    input IntCondition { eq: Int }
     type Order { message: String id: ID }
   `);
   const MESSAGE = { message: "m1", id: "1" };
@@ -174,6 +177,29 @@ describe("websocketHandlerFactory subscribe to a queue", () => {
     sent(socket)
       .filter((message) => message.type !== "connection_ack")
       .map((message) => message.payload);
+
+  it("refuses a variable naming a column the role's schema does not have", async () => {
+    const { socket, subscribe } = await start();
+    const query = "subscription ($w: OrderWhere) { events_where(where: $w) { id } }";
+
+    await subscribe("1", query, { w: { secret: { eq: 1 } } });
+    await subscribe("2", query, { w: { id: { eq: 1 } } });
+    queryEventEmitter.sendDataUpdate("events_where", { data: MESSAGE });
+
+    expect(sent(socket).slice(1)).toEqual([
+      {
+        id: "1",
+        type: "error",
+        payload: [
+          {
+            message:
+              'Variable "$w" has invalid value: Expected value of type "OrderWhere" not to include unknown field "secret".',
+          },
+        ],
+      },
+      { id: "2", type: "next", payload: { data: { events_where: { id: "1" } } } },
+    ]);
+  });
 
   it("answers the fields a fragment selects", async () => {
     const { socket, subscribe } = await start();
