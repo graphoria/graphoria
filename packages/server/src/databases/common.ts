@@ -15,19 +15,27 @@ import { mappingDbTypeCharVar } from "./core/placeholders";
 import { applyDirectives } from "./directives";
 import { SqlTypeCategory, categorizeSqlType } from "./sqlTypeUtils";
 
+/** An aggregate the CTE computes, under an alias of its own. */
+export interface AggregateExpression {
+  name: string;
+  fieldName: string;
+  alias: string;
+}
+
 // Common aggregation types
 export interface AggregationField {
   name: string;
-  fieldName: string;
-  fieldAlias: string;
-  alias: string;
   nameResolved: string;
-  /** The `__typename`s selected beside the aggregated column. */
+  /** The aggregated columns it answers, by the alias of each one's expression. */
+  columns: { alias: string; fieldAlias: string }[];
+  /** The `__typename`s selected beside the aggregated columns. */
   typenames: TypenameSelection[];
 }
 
 export interface GroupByInfo {
   groupByFields: string[];
+  /** Each aggregate once, however many selections answer it. */
+  expressions: AggregateExpression[];
   aggregations: AggregationField[];
   hasItems: boolean;
   keyResolved: string;
@@ -1003,6 +1011,7 @@ export const extractAggregationInfo = (
     return null;
   }
 
+  const expressions = new Map<string, AggregateExpression>();
   const aggregations: AggregationField[] = [];
   const keys: SelectionAnalysis[] = [];
   const typenames: TypenameSelection[] = [];
@@ -1026,36 +1035,35 @@ export const extractAggregationInfo = (
       });
     } else if (isAggregationField(sel.name)) {
       if (sel.name === "count") {
+        expressions.set("count", { name: "count", fieldName: "*", alias: "count" });
         aggregations.push({
           name: "count",
-          alias: "count",
-          fieldName: "*",
-          fieldAlias: "*",
           nameResolved: sel.alias || "count",
+          columns: [],
           typenames: [],
         });
       } else {
-        const fieldSelected = sel.selections?.find((selected) => !isTypename(selected));
+        const selected = sel.selections ?? [];
 
-        // For min, max, sum, avg - extract the field they're aggregating
-        const fieldName = fieldSelected?.name;
-        const fieldAlias = fieldSelected?.alias;
-        if (fieldName) {
-          aggregations.push({
-            name: sel.name,
-            fieldName,
-            fieldAlias: fieldAlias || fieldName,
-            alias: `${sel.name}_${fieldName}`,
-            nameResolved: sel.alias || sel.name,
-            typenames: sel.selections?.filter(isTypename) ?? [],
-          });
-        }
+        aggregations.push({
+          name: sel.name,
+          nameResolved: sel.alias || sel.name,
+          columns: selected
+            .filter((column) => !isTypename(column))
+            .map((column) => {
+              const alias = `${sel.name}_${column.name}`;
+              expressions.set(alias, { name: sel.name, fieldName: column.name, alias });
+              return { alias, fieldAlias: column.alias || column.name };
+            }),
+          typenames: selected.filter(isTypename),
+        });
       }
     }
   });
 
   return {
     groupByFields: groupBy,
+    expressions: [...expressions.values()],
     aggregations,
     hasItems,
     keyResolved,

@@ -37,7 +37,7 @@ const buildAggregationCTE = (
   tableAlias: string,
   whereClause: string,
 ): string => {
-  const { groupByFields, aggregations, cteAlias } = groupByInfo;
+  const { groupByFields, expressions, cteAlias } = groupByInfo;
   const sqlName = (fieldName: string) => sqlColumnName(entities, tableName, fieldName);
 
   const selectClauses: string[] = [];
@@ -48,7 +48,7 @@ const buildAggregationCTE = (
   });
 
   // Add aggregations
-  aggregations.forEach((agg) => {
+  expressions.forEach((agg) => {
     if (agg.name === "count") {
       selectClauses.push(`COUNT(*) AS ${agg.alias}`);
     } else {
@@ -61,7 +61,7 @@ const buildAggregationCTE = (
         // Casting each row makes the server add the column up a second time, so a
         // sum the query already selects is divided instead. Only then: SUM over an
         // int column is an int, which overflows where the average does not.
-        const summed = aggregations.some(
+        const summed = expressions.some(
           ({ name, fieldName }) => name === "sum" && fieldName === agg.fieldName,
         );
         expression = summed
@@ -127,10 +127,12 @@ const buildGroupedQuery = (
   // Add aggregation results
   aggregations.forEach((agg) => {
     if (agg.name === "count") {
-      selectClauses.push(`${cteAlias}.${agg.alias} AS ${wrapIdentifierMSSQL(agg.nameResolved)}`);
+      selectClauses.push(`${cteAlias}.count AS ${wrapIdentifierMSSQL(agg.nameResolved)}`);
     } else {
       const aggFields = [
-        `${cteAlias}.${agg.alias} AS ${wrapIdentifierMSSQL(agg.fieldAlias)}`,
+        ...agg.columns.map(
+          ({ alias, fieldAlias }) => `${cteAlias}.${alias} AS ${wrapIdentifierMSSQL(fieldAlias)}`,
+        ),
         ...agg.typenames.map(typenameField),
       ];
       selectClauses.push(

@@ -34,7 +34,7 @@ const buildAggregationCTE = (
   tableAlias: string,
   whereClause: string,
 ): string => {
-  const { groupByFields, aggregations, cteAlias } = groupByInfo;
+  const { groupByFields, expressions, cteAlias } = groupByInfo;
   const column = (fieldName: string) =>
     `${tableAlias}.${wrapIdentifierSQLite(sqlColumnName(entities, tableName, fieldName))}`;
 
@@ -44,7 +44,7 @@ const buildAggregationCTE = (
     selectClauses.push(column(field));
   });
 
-  aggregations.forEach((agg) => {
+  expressions.forEach((agg) => {
     if (agg.name === "count") {
       selectClauses.push(`COUNT(*) AS ${agg.alias}`);
     } else {
@@ -106,10 +106,10 @@ const buildGroupedQuery = (
 
   aggregations.forEach((agg) => {
     if (agg.name === "count") {
-      selectClauses.push(`'${agg.nameResolved}', ${cteAlias}.${agg.alias}`);
+      selectClauses.push(`'${agg.nameResolved}', ${cteAlias}.count`);
     } else {
       const aggFields = [
-        `'${agg.fieldAlias}', ${cteAlias}.${agg.alias}`,
+        ...agg.columns.map(({ alias, fieldAlias }) => `'${fieldAlias}', ${cteAlias}.${alias}`),
         ...agg.typenames.map(typenameField),
       ];
       selectClauses.push(`'${agg.nameResolved}', json_object(${aggFields.join(", ")})`);
