@@ -366,6 +366,60 @@ describe.skipIf(!integrationEnabled)("query · mssql", () => {
       expect(Number(byProject[1]?.avg.priority)).toBeCloseTo(3.25, 5);
     });
 
+    it("averages the values that are set, and answers null for a group without any", async () => {
+      const data = await run<{
+        app_tasks_aggregate: {
+          key: { user_id: number | null };
+          count: number;
+          sum: { estimate_hours: number | null };
+          avg: { estimate_hours: number | null };
+        }[];
+      }>(`
+        query {
+          app_tasks_aggregate(where: { user_id: { in: [2, 5, 6] } }, groupBy: [user_id]) {
+            key { user_id }
+            count
+            sum { estimate_hours }
+            avg { estimate_hours }
+          }
+        }
+      `);
+
+      const byUser = Object.fromEntries(
+        data.app_tasks_aggregate.map(({ key, count, sum, avg }) => [
+          key.user_id,
+          { count, sum: sum.estimate_hours, avg: avg.estimate_hours },
+        ]),
+      );
+
+      expect(byUser).toEqual({
+        2: { count: 2, sum: 1.25, avg: 1.25 },
+        5: { count: 2, sum: 18, avg: 9 },
+        6: { count: 1, sum: null, avg: null },
+      });
+    });
+
+    // SUM over an int column is an int, so only a sum the query asks for may overflow.
+    it("averages integers whose sum does not fit an int", async () => {
+      await sql(
+        `INSERT INTO app.tags (id, name) VALUES (2000000001, N'huge'), (2000000002, N'huge')`,
+      );
+
+      try {
+        const data = await run<{ app_tags_aggregate: { avg: { id: number } }[] }>(`
+          query {
+            app_tags_aggregate(where: { name: { eq: "huge" } }, groupBy: [name]) {
+              avg { id }
+            }
+          }
+        `);
+
+        expect(data.app_tags_aggregate).toEqual([{ avg: { id: 2000000001.5 } }]);
+      } finally {
+        await sql(`DELETE FROM app.tags WHERE name = N'huge'`);
+      }
+    });
+
     it("filters through a relationship, in the groups and in their items", async () => {
       const data = await run<{
         app_tasks_aggregate: {

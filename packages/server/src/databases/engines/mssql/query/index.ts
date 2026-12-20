@@ -52,14 +52,24 @@ const buildAggregationCTE = (
     if (agg.name === "count") {
       selectClauses.push(`COUNT(*) AS ${agg.alias}`);
     } else {
-      const func = agg.name.toUpperCase();
-      // SQL Server's AVG over an integer column is integer division — AVG of
-      // 1, 5, 5, 2 is 3, not 3.25 — so the average has to be taken on a float.
-      const operand =
-        agg.name === "avg"
-          ? `CAST(${tableAlias}.${wrapIdentifierMSSQL(sqlName(agg.fieldName))} AS FLOAT)`
-          : `${tableAlias}.${wrapIdentifierMSSQL(sqlName(agg.fieldName))}`;
-      selectClauses.push(`${func}(${operand}) AS ${agg.alias}`);
+      const column = `${tableAlias}.${wrapIdentifierMSSQL(sqlName(agg.fieldName))}`;
+      let expression = `${agg.name.toUpperCase()}(${column})`;
+
+      if (agg.name === "avg") {
+        // SQL Server's AVG over an integer column is integer division — AVG of
+        // 1, 5, 5, 2 is 3, not 3.25 — so the average has to be taken on a float.
+        // Casting each row makes the server add the column up a second time, so a
+        // sum the query already selects is divided instead. Only then: SUM over an
+        // int column is an int, which overflows where the average does not.
+        const summed = aggregations.some(
+          ({ name, fieldName }) => name === "sum" && fieldName === agg.fieldName,
+        );
+        expression = summed
+          ? `CAST(SUM(${column}) AS FLOAT) / NULLIF(COUNT_BIG(${column}), 0)`
+          : `AVG(CAST(${column} AS FLOAT))`;
+      }
+
+      selectClauses.push(`${expression} AS ${agg.alias}`);
     }
   });
 
