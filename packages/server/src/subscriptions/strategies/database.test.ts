@@ -19,6 +19,8 @@ const strategy = createDatabaseSubscriptionStrategy();
 
 type ContextOverrides = {
   operationName?: string | null;
+  fieldName?: string;
+  args?: Record<string, unknown>;
   role?: string;
   sub?: string;
   alias?: string;
@@ -29,6 +31,8 @@ type ContextOverrides = {
 
 const contextFor = ({
   operationName = "Mine",
+  fieldName = "app_tasks",
+  args,
   role = "user",
   sub = "ana@acme.test",
   alias,
@@ -38,9 +42,9 @@ const contextFor = ({
 }: ContextOverrides = {}) =>
   ({
     analysis: {
-      operations: [{ name: operationName ?? undefined, fields: [{ name: "app_tasks" }] }],
+      operations: [{ name: operationName ?? undefined, fields: [{ name: fieldName }] }],
     },
-    field: { name: "app_tasks", alias, selections },
+    field: { name: fieldName, alias, arguments: args, selections },
     session: { sub, role, ...session },
     variables,
   }) as unknown as SubscriptionContext;
@@ -75,6 +79,23 @@ describe("database subscription key", () => {
 
   it("separates two argument sets", () => {
     expect(keyFor({ variables: { id: 1 } })).not.toBe(keyFor({ variables: { id: 6 } }));
+  });
+
+  // The names and enums of an argument are not variables: only literals are hoisted.
+  it("separates two fields' arguments where their variables are the same", () => {
+    const filteredBy = (column: string) =>
+      keyFor({ args: { where: { [column]: { eq: "$static_0" } } }, variables: { static_0: 2 } });
+    const groupedBy = (column: string) => keyFor({ args: { groupBy: [column] } });
+    const ordered = (direction: string) => keyFor({ args: { orderBy: [{ id: direction }] } });
+
+    expect(filteredBy("id")).not.toBe(filteredBy("project_id"));
+    expect(groupedBy("project_id")).not.toBe(groupedBy("user_id"));
+    expect(ordered("ASC")).not.toBe(ordered("DESC"));
+    expect(filteredBy("id")).toBe(filteredBy("id"));
+  });
+
+  it("separates two tables under one operation name", () => {
+    expect(keyFor({ fieldName: "app_users" })).not.toBe(keyFor({ fieldName: "app_tasks" }));
   });
 
   it("separates two selection sets", () => {

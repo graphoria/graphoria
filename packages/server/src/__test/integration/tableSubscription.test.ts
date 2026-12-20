@@ -28,6 +28,9 @@ describe.skipIf(!integrationEnabled)("subscription · table", () => {
             anonymous: {
               tables: {
                 app_users: { columns: "ALL", filter: { email: { neq: "nobody@nowhere.test" } } },
+                app_tasks: { columns: "ALL" },
+                app_projects: { columns: "ALL" },
+                app_organizations: { columns: "ALL" },
               },
               storedProcedures: "ALL",
             },
@@ -62,6 +65,48 @@ describe.skipIf(!integrationEnabled)("subscription · table", () => {
       expect(updated.app_users[0]?.display_name).toBe("Ana Updated");
     } finally {
       client.close();
+    }
+  });
+
+  // Nothing but a column's name or an order tells these apart: they bind the
+  // same values and select the same shape, and one poller serves one question.
+  it("serves each subscription its own arguments", async () => {
+    const asks = [
+      ["app_tasks(where: { id: { eq: 2 } })", [2]],
+      ["app_tasks(where: { project_id: { eq: 2 } }, orderBy: [{ id: ASC }])", [5, 6]],
+      ["app_tasks(where: { project_id: { eq: 2 } }, orderBy: [{ id: DESC }])", [6, 5]],
+    ] as const;
+
+    const clients = [];
+    try {
+      for (const [field, expected] of asks) {
+        const client = await started.context.subscribe(`subscription { rows: ${field} { id } }`);
+        clients.push(client);
+        const { rows } = await client.nextData<{ rows: { id: number }[] }>(10_000);
+
+        expect(rows.map(({ id }) => id)).toEqual([...expected]);
+      }
+    } finally {
+      for (const client of clients) client.close();
+    }
+  });
+
+  it("serves each table its own rows under one operation name", async () => {
+    const clients = [];
+    try {
+      for (const [table, count] of [
+        ["app_projects", 3],
+        ["app_organizations", 2],
+      ] as const) {
+        const client = await started.context.subscribe(
+          `subscription Live { rows: ${table} { id } }`,
+        );
+        clients.push(client);
+
+        expect((await client.nextData<{ rows: unknown[] }>(10_000)).rows).toHaveLength(count);
+      }
+    } finally {
+      for (const client of clients) client.close();
     }
   });
 });

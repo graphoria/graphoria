@@ -29,7 +29,8 @@ export const createDatabaseSubscriptionStrategy = (): SubscriptionStrategy => ({
     // client joined to it is served that poller's rows — so two callers may
     // only share a key when the query they asked for is the same query,
     // resolved against the same session. The role, the subject and the claims
-    // carry the row filter; the variables carry everything the caller chose; the selections
+    // carry the row filter; the arguments and the variables they reference carry everything the
+    // caller chose, since a column name or an enum stays in the arguments; the selections
     // carry the shape. Two keys that differ where they should not merely cost a
     // second poller, but two that match where they should not is a cross-tenant
     // read.
@@ -38,7 +39,9 @@ export const createDatabaseSubscriptionStrategy = (): SubscriptionStrategy => ({
       session.role ?? "",
       session.sub ?? "",
       claimsDigestOf(session),
+      field.name,
       field.alias ?? "",
+      JSON.stringify(field.arguments),
       JSON.stringify(field.selections),
       JSON.stringify(variables),
     ].join("\u0000");
