@@ -5,9 +5,12 @@
 #   docker compose -f docker-compose.test.yml down -v
 #
 # Ports are deliberately non-default so this stack can run alongside a
-# developer's own database instances. Nothing is persisted to a volume — the
-# suite recreates its schema on every run, and `down` should leave no state
-# behind.
+# developer's own database instances. Keep them below 32768: from there up to
+# 60999 Linux hands ports to outgoing connections, and one that holds a port
+# published here fails `up` with `address already in use`.
+#
+# Nothing is persisted to a volume — the suite recreates its schema on every
+# run, and `down` should leave no state behind.
 #
 # Credentials are duplicated in packages/server/src/__test/integration/config.ts.
 # Change them in both places or the suite will not connect.
@@ -31,7 +34,7 @@ services:
       POSTGRES_PASSWORD: graphoria_test
       POSTGRES_DB: graphoria_test
     ports:
-      - "55432:5432"
+      - "21432:5432"
     # postgres:18 wants the mount one level up from the data directory.
     tmpfs:
       - /var/lib/postgresql
@@ -51,7 +54,7 @@ services:
       MYSQL_ROOT_PASSWORD: graphoria_test
       MYSQL_DATABASE: graphoria_test
     ports:
-      - "53306:3306"
+      - "21306:3306"
     tmpfs:
       - /var/lib/mysql
     # `--protocol=TCP` is the whole point of this probe. On first boot the MySQL
@@ -83,7 +86,7 @@ services:
       MSSQL_SA_PASSWORD: "Graphoria_test1"
       MSSQL_PID: Developer
     ports:
-      - "51433:1433"
+      - "21433:1433"
     healthcheck:
       test:
         [
@@ -99,7 +102,7 @@ services:
     image: redis:7
     command: redis-server --save "" --appendonly no
     ports:
-      - "56379:6379"
+      - "21379:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 3s
@@ -114,8 +117,8 @@ services:
       RABBITMQ_DEFAULT_USER: graphoria
       RABBITMQ_DEFAULT_PASS: graphoria_test
     ports:
-      - "55672:5672"
-      - "55673:15672"
+      - "21672:5672"
+      - "21673:15672"
     tmpfs:
       - /var/lib/rabbitmq
     healthcheck:
@@ -134,8 +137,8 @@ services:
     environment:
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
-      KAFKA_LISTENERS: PLAINTEXT://:59092,CONTROLLER://:9093
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:59092
+      KAFKA_LISTENERS: PLAINTEXT://:21092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:21092
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
       KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
       KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
@@ -144,12 +147,12 @@ services:
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
     ports:
-      - "59092:59092"
+      - "21092:21092"
     healthcheck:
       test:
         [
           "CMD-SHELL",
-          "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:59092 > /dev/null",
+          "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:21092 > /dev/null",
         ]
       interval: 5s
       timeout: 15s
@@ -167,4 +170,4 @@ services:
   otel-collector:
     image: otel/opentelemetry-collector:0.139.0
     ports:
-      - "54318:4318"
+      - "21318:4318"

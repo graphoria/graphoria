@@ -16,21 +16,21 @@ export const SQLITE_DIR = join(tmpdir(), "graphoria-integration-sqlite");
 export const CONNECTIONS = {
   pg: {
     host: "127.0.0.1",
-    port: 55432,
+    port: 21432,
     user: "postgres",
     password: "graphoria_test",
     database: "graphoria_test",
   },
   mysql: {
     host: "127.0.0.1",
-    port: 53306,
+    port: 21306,
     user: "root",
     password: "graphoria_test",
     database: "graphoria_app",
   },
   mssql: {
     host: "127.0.0.1",
-    port: 51433,
+    port: 21433,
     user: "sa",
     password: "Graphoria_test1",
     database: "graphoria_test",
@@ -48,19 +48,19 @@ export const CONNECTIONS = {
  */
 export const MYSQL_CONNECTION_OPTIONS = { allowPublicKeyRetrieval: true } as const;
 
-export const REDIS_URL = "redis://127.0.0.1:56379";
+export const REDIS_URL = "redis://127.0.0.1:21379";
 
 /** The server speaks AMQP to `port`; the suite reads queue state from `managementUrl`. */
 export const RABBITMQ = {
   host: "127.0.0.1",
-  port: 55672,
-  managementUrl: "http://127.0.0.1:55673",
+  port: 21672,
+  managementUrl: "http://127.0.0.1:21673",
   username: "graphoria",
   password: "graphoria_test",
 } as const;
 
 /** The broker advertises this same address, and clients reconnect to it. */
-export const KAFKA_BROKER = "localhost:59092";
+export const KAFKA_BROKER = "localhost:21092";
 
 /** Engines the integration suite runs against. */
 export const ENGINES = ["pg", "mysql", "mssql", "sqlite"] as const;

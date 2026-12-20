@@ -27,7 +27,7 @@ process.env.ADMIN_SECRET ??= "bench-admin-secret";
 process.env.JWT_SECRET ??= "bench-jwt-secret";
 
 // The test stack's Redis (docker-compose.test.yml); REDIS_URL overrides it.
-const REDIS_URL = process.env.REDIS_URL ?? "redis://127.0.0.1:56379";
+const REDIS_URL = process.env.REDIS_URL ?? "redis://127.0.0.1:21379";
 
 export const OPERATIONS = {
   hit: "cacheSerializeHit",
