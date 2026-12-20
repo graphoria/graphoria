@@ -114,6 +114,7 @@ export const mapSQLTypeToConditionType = (sqlType: string): string => {
     case SqlTypeCategory.BOOLEAN:
       return "BooleanCondition";
     case SqlTypeCategory.DATE_TIME:
+      return "DateTimeCondition";
     case SqlTypeCategory.STRING:
     default:
       return "StringCondition";
@@ -558,6 +559,19 @@ input FloatCondition {
 input StringCondition {
   eq: String
   neq: String
+  like: String
+  in: [String]
+  is_null: Boolean
+  not_null: Boolean
+}
+
+input DateTimeCondition {
+  eq: String
+  neq: String
+  gt: String
+  gte: String
+  lt: String
+  lte: String
   like: String
   in: [String]
   is_null: Boolean

@@ -55,6 +55,7 @@ describe("categorizeSqlType", () => {
       "time",
       "datetime",
       "datetime2",
+      "datetimeoffset",
       "smalldatetime",
       "timestamp",
       "timestamptz",

@@ -87,6 +87,7 @@ Shape: where: { <col>: { <op>: value }, <relationship>: { … nested where … }
 
   IntCondition / FloatCondition: eq, neq, gt, gte, lt, lte, in, between, is_null, not_null
   StringCondition:               eq, neq, like, in, is_null, not_null      # no gt/lt/between
+  DateTimeCondition:             eq, neq, gt, gte, lt, lte, like, in, is_null, not_null   # no between
   BooleanCondition:              eq, neq, is_null, not_null                # no comparison ops
 
 Example:

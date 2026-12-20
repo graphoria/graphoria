@@ -59,6 +59,7 @@ export const categorizeSqlType = (dataType: string): SqlTypeCategory => {
     lowerType === "time" ||
     lowerType === "datetime" ||
     lowerType === "datetime2" ||
+    lowerType === "datetimeoffset" ||
     lowerType === "smalldatetime" ||
     lowerType === "timestamp" ||
     lowerType === "timestamptz" ||
@@ -77,7 +78,7 @@ export const categorizeSqlType = (dataType: string): SqlTypeCategory => {
   // This includes:
   // - Character strings: char, varchar, nchar, nvarchar, text, ntext, tinytext, mediumtext, longtext
   // - Binary types: binary, varbinary, image, blob, tinyblob, mediumblob, longblob, bytea
-  // - Special types: uniqueidentifier, uuid, guid, xml, json, jsonb, sql_variant, geography, geometry, hierarchyid, datetimeoffset, cursor, table, vector, enum, set
+  // - Special types: uniqueidentifier, uuid, guid, xml, json, jsonb, sql_variant, geography, geometry, hierarchyid, cursor, table, vector, enum, set
   // - PostgreSQL-specific: inet, cidr, macaddr, macaddr8, point, line, lseg, box, path, polygon, circle, tsquery, tsvector, ranges, array types
   return SqlTypeCategory.STRING;
 };
