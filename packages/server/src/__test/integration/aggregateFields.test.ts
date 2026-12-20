@@ -24,6 +24,7 @@ describe.skipIf(!integrationEnabled)("integration aggregates", () => {
       let gql: IntegrationContext["gql"];
 
       const tasks = fieldName(engine, "app", "tasks");
+      const keys = `${tasks}GroupByKeys`;
 
       beforeAll(async () => {
         // Under the number of groups two tests read, so that a default page would show.
@@ -43,6 +44,8 @@ describe.skipIf(!integrationEnabled)("integration aggregates", () => {
 
       const aggregate = (args: string, selection = "key { project_id } count") =>
         `groups: ${tasks}_aggregate(${args}) { ${selection} }`;
+
+      const projectsOf = (rows: Group[]) => rows.map(({ key }) => key.project_id);
 
       const byProject = "groupBy: [project_id], orderBy: [{ project_id: ASC }]";
 
@@ -103,6 +106,57 @@ describe.skipIf(!integrationEnabled)("integration aggregates", () => {
           const rows = await groups(`{ ${aggregate(byProject, "sum { __typename }")} }`);
 
           expect(rows[0]).toEqual({ sum: { __typename: `${tasks}Sum` } } as never);
+        });
+      });
+
+      describe("groupBy in a variable", () => {
+        const query = `query ($g: [${keys}]!) { ${aggregate(
+          "groupBy: $g, orderBy: [{ project_id: ASC }]",
+        )} }`;
+
+        it("groups by the columns it holds", async () => {
+          expect(await groups(query, { g: ["project_id"] })).toEqual([
+            { key: { project_id: 1 }, count: 4 },
+            { key: { project_id: 2 }, count: 2 },
+            { key: { project_id: 3 }, count: 4 },
+          ] as never);
+        });
+
+        // One document, so the server reuses its SQL: the text may not be the first call's.
+        it("groups by each call's own columns", async () => {
+          const counts = `query ($g: [${keys}]!) { ${aggregate("groupBy: $g", "count")} }`;
+          const countsBy = async (...g: string[]) =>
+            (await groups(counts, { g })).map(({ count }) => count).sort((a, b) => a - b);
+
+          expect(await countsBy("project_id")).toEqual([2, 4, 4]);
+          expect(await countsBy("completed")).toEqual([3, 7]);
+          expect(await countsBy("project_id", "completed")).toEqual([1, 1, 1, 1, 3, 3]);
+          expect(await countsBy("project_id")).toEqual([2, 4, 4]);
+        });
+
+        it("reads a default, an element and a lone column", async () => {
+          const page = "orderBy: [{ project_id: ASC }]";
+          const rows = [
+            await groups(
+              `query ($g: [${keys}]! = [project_id]) { ${aggregate(`groupBy: $g, ${page}`)} }`,
+            ),
+            await groups(`query ($c: ${keys}!) { ${aggregate(`groupBy: [$c], ${page}`)} }`, {
+              c: "project_id",
+            }),
+            await groups(`{ ${aggregate(`groupBy: project_id, ${page}`)} }`),
+          ];
+
+          for (const row of rows) expect(projectsOf(row)).toEqual([1, 2, 3]);
+        });
+
+        it("refuses a name that is no column of the table", async () => {
+          const response = await gql(`query ($g: [${keys}]!) { ${aggregate("groupBy: $g")} }`, {
+            g: ["project_id) --"],
+          });
+
+          expect(response.errors?.[0]?.message).toBe(
+            `Value "project_id) --" does not exist in "${keys}" enum.`,
+          );
         });
       });
     });

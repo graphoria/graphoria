@@ -182,7 +182,7 @@ export const generateSQL = (
 
   filteredFields?.forEach((field, index) => {
     const tableAlias = generateTableAlias(index + 1);
-    const groupByInfo = extractAggregationInfo(field, tableAlias);
+    const groupByInfo = extractAggregationInfo(entities, field, tableAlias, variablesWithDefault);
 
     if (groupByInfo) {
       const { dottedQuotedName, resolverName } = entities.queriesMap[field.name]!;
@@ -273,7 +273,7 @@ export const buildSQLForField = (
     ancestors,
   );
 
-  const groupByInfo = extractAggregationInfo(field, tableAlias);
+  const groupByInfo = extractAggregationInfo(entities, field, tableAlias, variables);
 
   if (groupByInfo) {
     const mainQuery = buildGroupedQuery(

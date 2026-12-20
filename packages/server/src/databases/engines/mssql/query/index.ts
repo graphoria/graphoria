@@ -227,7 +227,7 @@ export const generateSQL = (
 
   filteredFields?.forEach((field, index) => {
     const tableAlias = generateTableAlias(index + 1);
-    const groupByInfo = extractAggregationInfo(field, tableAlias);
+    const groupByInfo = extractAggregationInfo(entities, field, tableAlias, variablesWithDefault);
 
     if (groupByInfo) {
       // This field requires a CTE
@@ -320,7 +320,7 @@ export const buildSQLForField = (
   );
 
   // Check if this is a GROUP BY query
-  const groupByInfo = extractAggregationInfo(field, tableAlias);
+  const groupByInfo = extractAggregationInfo(entities, field, tableAlias, variables);
 
   if (groupByInfo) {
     // Handle GROUP BY aggregation query

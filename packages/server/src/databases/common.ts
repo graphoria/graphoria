@@ -14,6 +14,7 @@ import { fitsCodePage, sqlCollationCodePage } from "./core/codePage";
 import { mappingDbTypeCharVar } from "./core/placeholders";
 import { applyDirectives } from "./directives";
 import { SqlTypeCategory, categorizeSqlType } from "./sqlTypeUtils";
+import { columnFieldName } from "./transformers/graphqlName";
 
 /** An aggregate the CTE computes, under an alias of its own. */
 export interface AggregateExpression {
@@ -1001,16 +1002,49 @@ export const isAggregationField = (fieldName: string): boolean => {
   return ["count", "min", "max", "sum", "avg"].includes(fieldName);
 };
 
+/**
+ * The columns a `groupBy` names. They are written into the statement, and a
+ * variable is not coerced to its declared type: what one holds is checked here.
+ */
+const resolveGroupBy = (
+  entities: MergedEntities,
+  field: SelectionAnalysis,
+  variables: Record<string, unknown>,
+): string[] => {
+  const table = entities.queriesMap[field.name];
+  const groupBy = resolveVariable<unknown>(field.arguments?.["groupBy"], variables);
+  // GraphQL reads a value that is not a list as a list of one.
+  const names = (Array.isArray(groupBy) ? groupBy : [groupBy]).map((item) => {
+    const name = resolveVariable<unknown>(item, variables);
+
+    if (!table?.columns.some((column) => columnFieldName(column) === name)) {
+      throw new Error(
+        `Value ${JSON.stringify(name)} does not exist in "${table?.resolverName}GroupByKeys" enum.`,
+      );
+    }
+
+    return name as string;
+  });
+
+  if (names.length === 0) {
+    throw new Error(`"groupBy" names no column (field: "${field.alias || field.name}").`);
+  }
+
+  return names;
+};
+
 // Helper function to extract aggregation info from selections
 export const extractAggregationInfo = (
+  entities: MergedEntities,
   field: SelectionAnalysis,
   tableAlias: string,
+  variables: Record<string, unknown>,
 ): GroupByInfo | null => {
-  const groupBy = field.arguments?.groupBy;
-  if (!groupBy || !Array.isArray(groupBy)) {
+  if (field.arguments?.["groupBy"] === undefined) {
     return null;
   }
 
+  const groupBy = resolveGroupBy(entities, field, variables);
   const expressions = new Map<string, AggregateExpression>();
   const aggregations: AggregationField[] = [];
   const keys: SelectionAnalysis[] = [];

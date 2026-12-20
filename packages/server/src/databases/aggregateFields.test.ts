@@ -5,6 +5,7 @@ import type { PageLimits } from "./common";
 import { StoreMSSQL, StoreMySQL, StorePG, StoreSQLite } from "../__test/dataset/store";
 import { analyzeQuery } from "../analyzeQuery";
 import { resolveVariables } from "../analyzeQuery/resolveVariables";
+import { recordValueReads } from "./common";
 import { generateSQL as generateMSSQL } from "./engines/mssql/query";
 import { generateSQL as generateMySQL } from "./engines/mysql/query";
 import { generateSQL as generatePG } from "./engines/postgresql/query";
@@ -92,6 +93,72 @@ for (const { name, entities, generate, column, sums } of engines) {
       expect(sql(aggregate("groupBy: [customer_id]", "sum { __typename }"))).toContain(
         "'dbo_ordersSum'",
       );
+    });
+  });
+
+  describe(`${name}: groupBy`, () => {
+    const GROUPED = `GROUP BY t1.${column("customer_id")}, t1.${column("status_id")}`;
+    const query = `query ($g: [dbo_ordersGroupByKeys]!) { dbo_orders_aggregate(groupBy: $g) { count } }`;
+
+    it("reads its columns from a variable", () => {
+      expect(sql(query, { g: ["customer_id", "status_id"] })).toContain(GROUPED);
+    });
+
+    it("reads its columns from the variable's default", () => {
+      expect(
+        sql(
+          `query ($g: [dbo_ordersGroupByKeys]! = [customer_id, status_id]) { dbo_orders_aggregate(groupBy: $g) { count } }`,
+        ),
+      ).toContain(GROUPED);
+    });
+
+    it("reads one column of its list from a variable", () => {
+      expect(
+        sql(
+          `query ($c: dbo_ordersGroupByKeys!) { dbo_orders_aggregate(groupBy: [customer_id, $c]) { count } }`,
+          { c: "status_id" },
+        ),
+      ).toContain(GROUPED);
+    });
+
+    it("takes one column without a list, as GraphQL does", () => {
+      const grouped = `GROUP BY t1.${column("customer_id")} )`;
+
+      expect(sql(aggregate("groupBy: customer_id"))).toContain(grouped);
+      expect(sql(query, { g: "customer_id" })).toContain(grouped);
+    });
+
+    // A variable is not coerced to its declared type, and these names are
+    // written into the statement.
+    it("refuses a value that names no column", () => {
+      const hostile = `customer_id"; DROP TABLE orders; --`;
+
+      for (const value of [[hostile], hostile, ["customer_id", hostile], [null], null, [1], {}]) {
+        expect(() => sql(query, { g: value })).toThrow(`in "dbo_ordersGroupByKeys" enum.`);
+      }
+    });
+
+    it("refuses an empty list", () => {
+      const message = `"groupBy" names no column (field: "dbo_orders_aggregate").`;
+
+      expect(() => sql(aggregate("groupBy: []"))).toThrow(message);
+      expect(() => sql(query, { g: [] })).toThrow(message);
+    });
+
+    // The SQL kept for a document is served again only where these values match.
+    it("records the columns it read, since the statement depends on them", () => {
+      const resolved = resolve(query, { g: ["customer_id"] });
+      const { reads } = recordValueReads(() =>
+        generate(
+          entities,
+          { operation: "query", name: null, ...resolved } as never,
+          resolved.allVariables,
+          false,
+          pageLimits,
+        ),
+      );
+
+      expect([...reads.values()]).toContain("customer_id");
     });
   });
 }
