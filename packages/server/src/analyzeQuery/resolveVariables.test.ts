@@ -586,6 +586,35 @@ describe("flattenObjectVariables", () => {
 
     expect(result.nestedReferencedVars.has("userId")).toBe(true);
   });
+
+  describe("a variable the document gives a default", () => {
+    const vars: VariableDefinition[] = [
+      { name: "where", type: "WhereInput", required: false, defaultValue: { id: { eq: 1 } } },
+    ];
+
+    it.each([
+      ["left out", {}],
+      ["undefined", { where: undefined }],
+    ])("flattens the default when the variable is %s", (_case, runtimeVars) => {
+      const result = flattenObjectVariables(vars, runtimeVars, 0);
+
+      expect(result.resolvedMap.get("where")).toEqual({ id: { eq: "$static_0" } });
+      expect(result.resolvedRuntimeValues).toEqual({ static_0: 1 });
+      expect(result.resolvedObjectVarNames.has("where")).toBe(true);
+    });
+
+    it("flattens the sent value over the default", () => {
+      const result = flattenObjectVariables(vars, { where: { id: { eq: 2 } } }, 0);
+
+      expect(result.resolvedRuntimeValues).toEqual({ static_0: 2 });
+    });
+
+    it("keeps a sent null over the default", () => {
+      const result = flattenObjectVariables(vars, { where: null }, 0);
+
+      expect(result.resolvedMap.size).toBe(0);
+    });
+  });
 });
 
 // ─── resolveFieldArguments ──────────────────────────────────────────────────

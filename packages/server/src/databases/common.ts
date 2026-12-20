@@ -7,6 +7,7 @@ import type { DatabaseType, RelationshipCondition, VirtualColumn } from "../type
 
 import { limitValueOf } from "../analyzeQuery/limitValue";
 import { isTypename } from "../analyzeQuery/metaFields";
+import { isHoistedName } from "../analyzeQuery/valueExtractors";
 import { FILTER_OPERATORS } from "../config/types/auth";
 import { isAscii } from "../utils/isAscii";
 import { fitsCodePage, sqlCollationCodePage } from "./core/codePage";
@@ -141,19 +142,21 @@ export const buildConditions = (
 
   const conditions: string[] = [];
 
-  // An operand is either a hoisted `$name` reference or a literal. A name that
-  // is not a definition can only be an upstream bug: numbering it with the
-  // findIndex result handed the engine `$0`, a parameter that cannot exist.
+  // Every operand is the `$name` of a definition by now, and null, which holds
+  // nothing of the caller's, is the only other one written out. Anything else is
+  // an upstream bug, which has to fail here rather than become SQL text.
   const resolveFilterOperand = (column: string, operand: unknown): unknown => {
     if (Array.isArray(operand)) return operand.map((op) => resolveFilterOperand(column, op));
 
-    if (!isString(operand) || !operand.startsWith("$")) return operand;
+    if (operand === null) return operand;
 
     const placeholder = toPositionalPlaceholder(operand, variablesDefinition, dbType);
 
     if (!placeholder) {
       throw new Error(
-        `Filter on column "${column}" references ${operand}, which is not a variable`,
+        isString(operand) && operand.startsWith("$")
+          ? `Filter on column "${column}" references ${operand}, which is not a variable`
+          : `Filter on column "${column}" holds a value that is not bound`,
       );
     }
 
@@ -246,6 +249,17 @@ export const buildConditions = (
     )`;
 
       conditions.push(existsClause);
+    } else if (
+      isString(value) &&
+      // Hoisted ones are left alone: a role filter merged over `where: $w`
+      // spreads that text into one key per character.
+      !isHoistedName(value.substring(1)) &&
+      toPositionalPlaceholder(value, variablesDefinition, dbType) &&
+      (resolveVariable(value, variables) ?? null) !== null
+    ) {
+      // Skipping it would return every row. Only a variable that holds null asks
+      // for no filter.
+      throw new Error(`Filter on column "${fieldName}" was not read from ${value}`);
     }
   }
 
