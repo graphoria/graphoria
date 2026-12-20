@@ -1,6 +1,6 @@
 {
   "name": "@graphoria/ai",
-  "version": "0.8.2",
+  "version": "0.8.3",
   "description": "AI agent and MCP server runtimes for Graphoria",
   "keywords": [
     "ai",
@@ -59,7 +59,7 @@
     "typescript": "6.0.3"
   },
   "peerDependencies": {
-    "@graphoria/server": "0.8.2"
+    "@graphoria/server": "0.8.3"
   },
   "engines": {
     "bun": ">=1.4.5"
