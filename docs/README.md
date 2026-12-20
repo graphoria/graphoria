@@ -29,7 +29,7 @@ Reference guides for configuring and running Graphoria. New here? Start with the
 | [tRPC](./TRPC.md)                       | Operations that declare `trpc`, as typed tRPC procedures           |
 | [GraphQL Directives](./DIRECTIVES.md)   | Built-in data-transformation and `@when` control-flow directives   |
 | [Virtual Columns](./VIRTUAL_COLUMNS.md) | Computed columns powered by SQL expressions or functions           |
-| [Performance](./PERFORMANCE.md)         | Query strategy, caching behaviour, measured numbers and the gate   |
+| [Performance](./PERFORMANCE.md)         | Query strategy, aggregate indexes, caching, numbers and the gate   |
 | [Observability](./OBSERVABILITY.md)     | Health endpoints, slow query log, Prometheus metrics, OTLP tracing |
 | [Admin Console](./CONSOLE.md)           | Web UI for tables, roles, users, runtime status and the AI agent   |
 
