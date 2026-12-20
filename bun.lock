@@ -15,7 +15,7 @@
     },
     "packages/ai": {
       "name": "@graphoria/ai",
-      "version": "0.8.3",
+      "version": "0.8.4",
       "dependencies": {
         "@anthropic-ai/sdk": "^1.20.0",
         "@cfworker/json-schema": "^4.1.8",
@@ -30,22 +30,22 @@
         "typescript": "6.0.3",
       },
       "peerDependencies": {
-        "@graphoria/server": "0.8.3",
+        "@graphoria/server": "0.8.4",
       },
     },
     "packages/graphoria": {
       "name": "graphoria",
-      "version": "0.8.3",
+      "version": "0.8.4",
       "bin": {
         "graphoria": "./cli.ts",
       },
       "dependencies": {
-        "@graphoria/server": "0.8.3",
+        "@graphoria/server": "0.8.4",
       },
     },
     "packages/playgrounds": {
       "name": "@graphoria/playgrounds",
-      "version": "0.8.3",
+      "version": "0.8.4",
       "dependencies": {
         "@graphiql/toolkit": "1.0.1",
         "@scalar/api-reference": "^1.88.0",
@@ -68,7 +68,7 @@
     },
     "packages/queues": {
       "name": "@graphoria/queues",
-      "version": "0.8.3",
+      "version": "0.8.4",
       "dependencies": {
         "amqplib": "2.4.3",
         "kafkajs": "2.2.4",
@@ -79,12 +79,12 @@
         "typescript": "6.0.3",
       },
       "peerDependencies": {
-        "@graphoria/server": "0.8.3",
+        "@graphoria/server": "0.8.4",
       },
     },
     "packages/react": {
       "name": "@graphoria/react",
-      "version": "0.8.3",
+      "version": "0.8.4",
       "devDependencies": {
         "@happy-dom/global-registrator": "^21.0.4",
         "@sinonjs/fake-timers": "^15.5.0",
@@ -104,7 +104,7 @@
     },
     "packages/server": {
       "name": "@graphoria/server",
-      "version": "0.8.3",
+      "version": "0.8.4",
       "bin": {
         "graphoria": "./cli.ts",
       },
@@ -135,8 +135,8 @@
         "openapi-typescript": "7.13.0",
       },
       "peerDependencies": {
-        "@graphoria/ai": "0.8.3",
-        "@graphoria/queues": "0.8.3",
+        "@graphoria/ai": "0.8.4",
+        "@graphoria/queues": "0.8.4",
         "@trpc/server": "^11.28.0",
         "typescript": "^6.0.0",
       },
