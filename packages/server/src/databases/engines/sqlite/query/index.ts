@@ -34,7 +34,7 @@ const buildAggregationCTE = (
   tableAlias: string,
   whereClause: string,
 ): string => {
-  const { groupByFields, aggregations, cteAlias } = groupByInfo;
+  const { groupByFields, expressions, cteAlias } = groupByInfo;
   const column = (fieldName: string) =>
     `${tableAlias}.${wrapIdentifierSQLite(sqlColumnName(entities, tableName, fieldName))}`;
 
@@ -44,7 +44,7 @@ const buildAggregationCTE = (
     selectClauses.push(column(field));
   });
 
-  aggregations.forEach((agg) => {
+  expressions.forEach((agg) => {
     if (agg.name === "count") {
       selectClauses.push(`COUNT(*) AS ${agg.alias}`);
     } else {
@@ -70,6 +70,7 @@ const buildGroupedQuery = (
   dottedQuotedName: string,
   tableAlias: string,
   whereClause: string,
+  paginationClause: string,
 ): string => {
   const { groupByFields, aggregations, hasItems, keyResolved, hasKey, keys, cteAlias, typenames } =
     groupByInfo;
@@ -106,10 +107,10 @@ const buildGroupedQuery = (
 
   aggregations.forEach((agg) => {
     if (agg.name === "count") {
-      selectClauses.push(`'${agg.nameResolved}', ${cteAlias}.${agg.alias}`);
+      selectClauses.push(`'${agg.nameResolved}', ${cteAlias}.count`);
     } else {
       const aggFields = [
-        `'${agg.fieldAlias}', ${cteAlias}.${agg.alias}`,
+        ...agg.columns.map(({ alias, fieldAlias }) => `'${fieldAlias}', ${cteAlias}.${alias}`),
         ...agg.typenames.map(typenameField),
       ];
       selectClauses.push(`'${agg.nameResolved}', json_object(${aggFields.join(", ")})`);
@@ -146,8 +147,54 @@ const buildGroupedQuery = (
 
   const orderByClause = buildOrderByClauseSQLite(entities, field, cteAlias);
 
+  // An engine collapses the groups into one row, so a LIMIT beside the aggregate
+  // would trim nothing: page them in a derived table under the CTE's own name.
+  const groups = paginationClause
+    ? `(SELECT * FROM ${cteAlias} ${orderByClause} ${paginationClause}) ${cteAlias}`
+    : cteAlias;
+
   return `SELECT json_group_array(json_object(${selectClauses.join(",\n    ")}) ${orderByClause})
-    FROM ${cteAlias}`;
+    FROM ${groups}`;
+};
+
+// The CTE of each field that groups, before the statement that reads them.
+const buildCTEClause = (
+  entities: MergedEntities,
+  operation: OperationAnalysis,
+  variables: Record<string, unknown>,
+  fields: SelectionAnalysis[],
+): string => {
+  const ctes = fields.flatMap((field, index) => {
+    const tableAlias = generateTableAlias(index + 1);
+    const groupByInfo = extractAggregationInfo(entities, field, tableAlias, variables);
+
+    if (!groupByInfo) return [];
+
+    const { dottedQuotedName, resolverName } = entities.queriesMap[field.name]!;
+
+    const whereClause = buildWhereClauseSQLite(
+      entities,
+      operation.variables ?? [],
+      variables,
+      field,
+      tableAlias,
+      null,
+      null,
+      index + 1,
+      { [tableAlias]: resolverName },
+    );
+
+    return buildAggregationCTE(
+      entities,
+      field.name,
+      groupByInfo,
+      dottedQuotedName,
+      tableAlias,
+      whereClause,
+    );
+  });
+
+  return ctes.length > 0 ? `WITH\n${ctes.join(",\n")}\n` : "";
 };
 
 export const generateSQL = (
@@ -160,7 +207,10 @@ export const generateSQL = (
   // SQLite has no md5(). The poller only compares hashes, so the result text
   // itself serves: it changes exactly when a hash of it would.
   if (forHashMethod) {
-    return `SELECT (${buildSQLForField(entities, operation.variables ?? [], variables, operation.fields[0], null, null, 1, {}, pageLimits)}) AS "ResultHash"`;
+    const [field] = operation.fields;
+    const cteClause = buildCTEClause(entities, operation, variables, [field]);
+
+    return `${cteClause}SELECT (${buildSQLForField(entities, operation.variables ?? [], variables, field, null, null, 1, {}, pageLimits)}) AS "ResultHash"`;
   }
 
   const variablesWithDefault = {
@@ -177,40 +227,9 @@ export const generateSQL = (
     filterBasedOnDirective(f, operation.variables ?? [], variablesWithDefault),
   );
 
-  const ctes: string[] = [];
   const fieldQueries: string[] = [];
 
   filteredFields?.forEach((field, index) => {
-    const tableAlias = generateTableAlias(index + 1);
-    const groupByInfo = extractAggregationInfo(field, tableAlias);
-
-    if (groupByInfo) {
-      const { dottedQuotedName, resolverName } = entities.queriesMap[field.name]!;
-
-      const whereClause = buildWhereClauseSQLite(
-        entities,
-        operation.variables ?? [],
-        variablesWithDefault,
-        field,
-        tableAlias,
-        null,
-        null,
-        index + 1,
-        { [tableAlias]: resolverName },
-      );
-
-      ctes.push(
-        buildAggregationCTE(
-          entities,
-          field.name,
-          groupByInfo,
-          dottedQuotedName,
-          tableAlias,
-          whereClause,
-        ),
-      );
-    }
-
     const fieldSQL = buildSQLForField(
       entities,
       operation.variables ?? [],
@@ -226,7 +245,7 @@ export const generateSQL = (
     fieldQueries.push(`'${field.alias || field.name}', ${fieldSQL}`);
   });
 
-  const cteClause = ctes.length > 0 ? `WITH\n${ctes.join(",\n")}\n` : "";
+  const cteClause = buildCTEClause(entities, operation, variablesWithDefault, filteredFields);
 
   return `
     ${cteClause}SELECT json_object(
@@ -273,7 +292,14 @@ export const buildSQLForField = (
     ancestors,
   );
 
-  const groupByInfo = extractAggregationInfo(field, tableAlias);
+  const paginationClause = buildPaginationClauseSQLite(
+    field,
+    variablesDefinition,
+    variables,
+    pageLimits,
+  );
+
+  const groupByInfo = extractAggregationInfo(entities, field, tableAlias, variables);
 
   if (groupByInfo) {
     const mainQuery = buildGroupedQuery(
@@ -284,6 +310,7 @@ export const buildSQLForField = (
       dottedQuotedName,
       tableAlias,
       whereClause,
+      paginationClause,
     );
 
     return `COALESCE(json((${mainQuery})), json('[]'))`;
@@ -316,12 +343,6 @@ export const buildSQLForField = (
   const fromClause = `FROM ${dottedQuotedName} ${tableAlias}`;
 
   const orderByClause = buildOrderByClauseSQLite(entities, field, tableAlias);
-  const paginationClause = buildPaginationClauseSQLite(
-    field,
-    variablesDefinition,
-    variables,
-    pageLimits,
-  );
 
   const isArraySelection = !!field.isArray && !withoutArrayWrapper;
 

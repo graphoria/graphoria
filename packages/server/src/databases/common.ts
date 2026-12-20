@@ -14,20 +14,29 @@ import { fitsCodePage, sqlCollationCodePage } from "./core/codePage";
 import { mappingDbTypeCharVar } from "./core/placeholders";
 import { applyDirectives } from "./directives";
 import { SqlTypeCategory, categorizeSqlType } from "./sqlTypeUtils";
+import { columnFieldName } from "./transformers/graphqlName";
+
+/** An aggregate the CTE computes, under an alias of its own. */
+export interface AggregateExpression {
+  name: string;
+  fieldName: string;
+  alias: string;
+}
 
 // Common aggregation types
 export interface AggregationField {
   name: string;
-  fieldName: string;
-  fieldAlias: string;
-  alias: string;
   nameResolved: string;
-  /** The `__typename`s selected beside the aggregated column. */
+  /** The aggregated columns it answers, by the alias of each one's expression. */
+  columns: { alias: string; fieldAlias: string }[];
+  /** The `__typename`s selected beside the aggregated columns. */
   typenames: TypenameSelection[];
 }
 
 export interface GroupByInfo {
   groupByFields: string[];
+  /** Each aggregate once, however many selections answer it. */
+  expressions: AggregateExpression[];
   aggregations: AggregationField[];
   hasItems: boolean;
   keyResolved: string;
@@ -993,16 +1002,50 @@ export const isAggregationField = (fieldName: string): boolean => {
   return ["count", "min", "max", "sum", "avg"].includes(fieldName);
 };
 
+/**
+ * The columns a `groupBy` names. They are written into the statement, and a
+ * variable is not coerced to its declared type: what one holds is checked here.
+ */
+const resolveGroupBy = (
+  entities: MergedEntities,
+  field: SelectionAnalysis,
+  variables: Record<string, unknown>,
+): string[] => {
+  const table = entities.queriesMap[field.name];
+  const groupBy = resolveVariable<unknown>(field.arguments?.["groupBy"], variables);
+  // GraphQL reads a value that is not a list as a list of one.
+  const names = (Array.isArray(groupBy) ? groupBy : [groupBy]).map((item) => {
+    const name = resolveVariable<unknown>(item, variables);
+
+    if (!table?.columns.some((column) => columnFieldName(column) === name)) {
+      throw new Error(
+        `Value ${JSON.stringify(name)} does not exist in "${table?.resolverName}GroupByKeys" enum.`,
+      );
+    }
+
+    return name as string;
+  });
+
+  if (names.length === 0) {
+    throw new Error(`"groupBy" names no column (field: "${field.alias || field.name}").`);
+  }
+
+  return names;
+};
+
 // Helper function to extract aggregation info from selections
 export const extractAggregationInfo = (
+  entities: MergedEntities,
   field: SelectionAnalysis,
   tableAlias: string,
+  variables: Record<string, unknown>,
 ): GroupByInfo | null => {
-  const groupBy = field.arguments?.groupBy;
-  if (!groupBy || !Array.isArray(groupBy)) {
+  if (field.arguments?.["groupBy"] === undefined) {
     return null;
   }
 
+  const groupBy = resolveGroupBy(entities, field, variables);
+  const expressions = new Map<string, AggregateExpression>();
   const aggregations: AggregationField[] = [];
   const keys: SelectionAnalysis[] = [];
   const typenames: TypenameSelection[] = [];
@@ -1026,36 +1069,35 @@ export const extractAggregationInfo = (
       });
     } else if (isAggregationField(sel.name)) {
       if (sel.name === "count") {
+        expressions.set("count", { name: "count", fieldName: "*", alias: "count" });
         aggregations.push({
           name: "count",
-          alias: "count",
-          fieldName: "*",
-          fieldAlias: "*",
           nameResolved: sel.alias || "count",
+          columns: [],
           typenames: [],
         });
       } else {
-        const fieldSelected = sel.selections?.find((selected) => !isTypename(selected));
+        const selected = sel.selections ?? [];
 
-        // For min, max, sum, avg - extract the field they're aggregating
-        const fieldName = fieldSelected?.name;
-        const fieldAlias = fieldSelected?.alias;
-        if (fieldName) {
-          aggregations.push({
-            name: sel.name,
-            fieldName,
-            fieldAlias: fieldAlias || fieldName,
-            alias: `${sel.name}_${fieldName}`,
-            nameResolved: sel.alias || sel.name,
-            typenames: sel.selections?.filter(isTypename) ?? [],
-          });
-        }
+        aggregations.push({
+          name: sel.name,
+          nameResolved: sel.alias || sel.name,
+          columns: selected
+            .filter((column) => !isTypename(column))
+            .map((column) => {
+              const alias = `${sel.name}_${column.name}`;
+              expressions.set(alias, { name: sel.name, fieldName: column.name, alias });
+              return { alias, fieldAlias: column.alias || column.name };
+            }),
+          typenames: selected.filter(isTypename),
+        });
       }
     }
   });
 
   return {
     groupByFields: groupBy,
+    expressions: [...expressions.values()],
     aggregations,
     hasItems,
     keyResolved,
@@ -1090,6 +1132,9 @@ const resolveLimitValue = (
   return limitValueOf(resolved);
 };
 
+// How each engine spells an offset without a limit.
+const NO_LIMIT = { pg: "ALL", mysql: "18446744073709551615", sqlite: "-1" };
+
 // Factory function for pagination clause builders
 export const buildPaginationClauseFp =
   (dbType: DatabaseType = "pg") =>
@@ -1122,8 +1167,11 @@ export const buildPaginationClauseFp =
     // size as a literal: minting a variable here would have to push onto the
     // same definition list the driver binds positionally from, and that order
     // is load-bearing. The value is an env-validated integer, never caller text.
+    // A grouped aggregate gets none: the groups past the page would be missing
+    // from a total, with nothing to say so.
+    const grouped = args?.["groupBy"] !== undefined;
     const defaultPage =
-      field.isArray && pageLimits && pageLimits.defaultPageSize > 0
+      field.isArray && !grouped && pageLimits && pageLimits.defaultPageSize > 0
         ? String(pageLimits.defaultPageSize)
         : null;
 
@@ -1131,23 +1179,28 @@ export const buildPaginationClauseFp =
     // holds null asks for no limit and takes the default page: bound, PostgreSQL
     // reads it as every row.
     const limitPlaceholder =
-      args?.["limit"] === undefined || (requested === undefined && defaultPage)
+      args?.["limit"] === undefined || (requested === undefined && (defaultPage || grouped))
         ? null
         : toPositionalPlaceholder(args["limit"], variablesDefinition, dbType);
 
     const limitClause = limitPlaceholder ?? defaultPage;
 
-    if (!limitClause) {
+    // An aggregate, which may have no limit at all, skips groups without one.
+    const hasOffset = grouped
+      ? resolveLimitValue(args?.["offset"], variables) !== undefined
+      : Boolean(args?.["offset"]);
+
+    if (!limitClause && !(grouped && hasOffset)) {
       return "";
     }
 
     // Convert offset variable reference to positional placeholder (default to 0 if not provided)
-    const offsetPlaceholder = args?.["offset"]
-      ? toPositionalPlaceholder(args["offset"], variablesDefinition, dbType)
+    const offsetPlaceholder = hasOffset
+      ? toPositionalPlaceholder(args?.["offset"], variablesDefinition, dbType)
       : "0";
 
     if (dbType !== "mssql") {
-      return `LIMIT ${limitClause} OFFSET ${offsetPlaceholder}`;
+      return `LIMIT ${limitClause ?? NO_LIMIT[dbType]} OFFSET ${offsetPlaceholder}`;
     }
 
     // T-SQL only accepts OFFSET/FETCH after an ORDER BY. Dropping the limit when
@@ -1155,7 +1208,9 @@ export const buildPaginationClauseFp =
     // order-agnostic ORDER BY that T-SQL accepts for exactly this case.
     const orderByFallback = args?.["orderBy"] === undefined ? "ORDER BY (SELECT NULL) " : "";
 
-    return `${orderByFallback}OFFSET ${offsetPlaceholder} ROWS FETCH NEXT ${limitClause} ROWS ONLY`;
+    const fetchClause = limitClause ? ` FETCH NEXT ${limitClause} ROWS ONLY` : "";
+
+    return `${orderByFallback}OFFSET ${offsetPlaceholder} ROWS${fetchClause}`;
   };
 
 export const buildPaginationClausePG = buildPaginationClauseFp("pg");

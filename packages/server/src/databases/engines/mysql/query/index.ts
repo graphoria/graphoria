@@ -35,7 +35,7 @@ const buildAggregationCTE = (
   tableAlias: string,
   whereClause: string,
 ): string => {
-  const { groupByFields, aggregations, cteAlias } = groupByInfo;
+  const { groupByFields, expressions, cteAlias } = groupByInfo;
   const sqlName = (fieldName: string) => sqlColumnName(entities, tableName, fieldName);
 
   const selectClauses: string[] = [];
@@ -46,7 +46,7 @@ const buildAggregationCTE = (
   });
 
   // Add aggregations
-  aggregations.forEach((agg) => {
+  expressions.forEach((agg) => {
     if (agg.name === "count") {
       selectClauses.push(`COUNT(*) AS ${agg.alias}`);
     } else {
@@ -77,6 +77,7 @@ const buildGroupedQuery = (
   dottedQuotedName: string,
   tableAlias: string,
   whereClause: string,
+  paginationClause: string,
 ): string => {
   const { groupByFields, aggregations, hasItems, keyResolved, hasKey, keys, cteAlias, typenames } =
     groupByInfo;
@@ -109,10 +110,10 @@ const buildGroupedQuery = (
   // Add aggregation results
   aggregations.forEach((agg) => {
     if (agg.name === "count") {
-      selectClauses.push(`'${agg.nameResolved}', ${cteAlias}.${agg.alias}`);
+      selectClauses.push(`'${agg.nameResolved}', ${cteAlias}.count`);
     } else {
       const aggFields = [
-        `'${agg.fieldAlias}', ${cteAlias}.${agg.alias}`,
+        ...agg.columns.map(({ alias, fieldAlias }) => `'${fieldAlias}', ${cteAlias}.${alias}`),
         ...agg.typenames.map(typenameField),
       ];
       selectClauses.push(`'${agg.nameResolved}', JSON_OBJECT(${aggFields.join(", ")})`);
@@ -160,8 +161,56 @@ const buildGroupedQuery = (
 
   const orderByClause = buildOrderByClauseMySQL(entities, field, cteAlias);
 
-  return `SELECT JSON_ARRAYAGG(JSON_OBJECT(${selectClauses.join(",\n    ")}) ${orderByClause})
+  // JSON_ARRAYAGG takes no ORDER BY and collapses the groups before a LIMIT can
+  // trim them, so both go in a derived table, under the CTE's own name. NO_MERGE
+  // keeps its order, as in buildSQLForField.
+  if (orderByClause || paginationClause) {
+    return `SELECT /*+ NO_MERGE(${cteAlias}) */ JSON_ARRAYAGG(JSON_OBJECT(${selectClauses.join(",\n    ")}))
+    FROM (SELECT * FROM ${cteAlias} ${orderByClause} ${paginationClause}) ${cteAlias}`;
+  }
+
+  return `SELECT JSON_ARRAYAGG(JSON_OBJECT(${selectClauses.join(",\n    ")}))
     FROM ${cteAlias}`;
+};
+
+// The CTE of each field that groups, before the statement that reads them.
+const buildCTEClause = (
+  entities: MergedEntities,
+  operation: OperationAnalysis,
+  variables: Record<string, unknown>,
+  fields: SelectionAnalysis[],
+): string => {
+  const ctes = fields.flatMap((field, index) => {
+    const tableAlias = generateTableAlias(index + 1);
+    const groupByInfo = extractAggregationInfo(entities, field, tableAlias, variables);
+
+    if (!groupByInfo) return [];
+
+    const { dottedQuotedName, resolverName } = entities.queriesMap[field.name]!;
+
+    const whereClause = buildWhereClauseMySQL(
+      entities,
+      operation.variables ?? [],
+      variables,
+      field,
+      tableAlias,
+      null,
+      null,
+      index + 1,
+      { [tableAlias]: resolverName },
+    );
+
+    return buildAggregationCTE(
+      entities,
+      field.name,
+      groupByInfo,
+      dottedQuotedName,
+      tableAlias,
+      whereClause,
+    );
+  });
+
+  return ctes.length > 0 ? `WITH\n${ctes.join(",\n")}\n` : "";
 };
 
 export const generateSQL = (
@@ -183,7 +232,10 @@ export const generateSQL = (
     effectiveTimeoutMs > 0 ? ` /*+ MAX_EXECUTION_TIME(${effectiveTimeoutMs}) */` : "";
 
   if (forHashMethod) {
-    return `SELECT${timeoutHint} MD5((${buildSQLForField(entities, operation.variables ?? [], variables, operation.fields[0], null, null, 1, {}, pageLimits)})) AS ResultHash`;
+    const [field] = operation.fields;
+    const cteClause = buildCTEClause(entities, operation, variables, [field]);
+
+    return `${cteClause}SELECT${timeoutHint} MD5((${buildSQLForField(entities, operation.variables ?? [], variables, field, null, null, 1, {}, pageLimits)})) AS ResultHash`;
   }
 
   const variablesWithDefault = {
@@ -196,45 +248,13 @@ export const generateSQL = (
     ...variables,
   };
 
-  // Check if any field requires CTEs (has groupBy)
   const filteredFields = operation.fields?.filter((f) =>
     filterBasedOnDirective(f, operation.variables ?? [], variablesWithDefault),
   );
 
-  const ctes: string[] = [];
   const fieldQueries: string[] = [];
 
   filteredFields?.forEach((field, index) => {
-    const tableAlias = generateTableAlias(index + 1);
-    const groupByInfo = extractAggregationInfo(field, tableAlias);
-
-    if (groupByInfo) {
-      // This field requires a CTE
-      const { dottedQuotedName, resolverName } = entities.queriesMap[field.name]!;
-
-      const whereClause = buildWhereClauseMySQL(
-        entities,
-        operation.variables ?? [],
-        variablesWithDefault,
-        field,
-        tableAlias,
-        null,
-        null,
-        index + 1,
-        { [tableAlias]: resolverName },
-      );
-
-      const cte = buildAggregationCTE(
-        entities,
-        field.name,
-        groupByInfo,
-        dottedQuotedName,
-        tableAlias,
-        whereClause,
-      );
-      ctes.push(cte);
-    }
-
     const fieldSQL = buildSQLForField(
       entities,
       operation.variables ?? [],
@@ -250,7 +270,7 @@ export const generateSQL = (
     fieldQueries.push(`'${field.alias || field.name}', ${fieldSQL}`);
   });
 
-  const cteClause = ctes.length > 0 ? `WITH\n${ctes.join(",\n")}\n` : "";
+  const cteClause = buildCTEClause(entities, operation, variablesWithDefault, filteredFields);
 
   return `
     ${cteClause}SELECT${timeoutHint} JSON_OBJECT(
@@ -297,8 +317,15 @@ export const buildSQLForField = (
     ancestors,
   );
 
+  const paginationClause = buildPaginationClauseMySQL(
+    field,
+    variablesDefinition,
+    variables,
+    pageLimits,
+  );
+
   // Check if this is a GROUP BY query
-  const groupByInfo = extractAggregationInfo(field, tableAlias);
+  const groupByInfo = extractAggregationInfo(entities, field, tableAlias, variables);
 
   if (groupByInfo) {
     // Handle GROUP BY aggregation query
@@ -310,6 +337,7 @@ export const buildSQLForField = (
       dottedQuotedName,
       tableAlias,
       whereClause,
+      paginationClause,
     );
 
     return `COALESCE((${mainQuery}), JSON_ARRAY())`;
@@ -343,12 +371,6 @@ export const buildSQLForField = (
   const fromClause = `FROM ${dottedQuotedName} ${tableAlias}`;
 
   const orderByClause = buildOrderByClauseMySQL(entities, field, tableAlias);
-  const paginationClause = buildPaginationClauseMySQL(
-    field,
-    variablesDefinition,
-    variables,
-    pageLimits,
-  );
 
   const isArraySelection = !!field.isArray && !withoutArrayWrapper;
 

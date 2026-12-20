@@ -37,7 +37,7 @@ const buildAggregationCTE = (
   tableAlias: string,
   whereClause: string,
 ): string => {
-  const { groupByFields, aggregations, cteAlias } = groupByInfo;
+  const { groupByFields, expressions, cteAlias } = groupByInfo;
   const sqlName = (fieldName: string) => sqlColumnName(entities, tableName, fieldName);
 
   const selectClauses: string[] = [];
@@ -48,7 +48,7 @@ const buildAggregationCTE = (
   });
 
   // Add aggregations
-  aggregations.forEach((agg) => {
+  expressions.forEach((agg) => {
     if (agg.name === "count") {
       selectClauses.push(`COUNT(*) AS ${agg.alias}`);
     } else {
@@ -61,7 +61,7 @@ const buildAggregationCTE = (
         // Casting each row makes the server add the column up a second time, so a
         // sum the query already selects is divided instead. Only then: SUM over an
         // int column is an int, which overflows where the average does not.
-        const summed = aggregations.some(
+        const summed = expressions.some(
           ({ name, fieldName }) => name === "sum" && fieldName === agg.fieldName,
         );
         expression = summed
@@ -93,6 +93,7 @@ const buildGroupedQuery = (
   dottedQuotedName: string,
   tableAlias: string,
   whereClause: string,
+  paginationClause: string,
 ): string => {
   const { groupByFields, aggregations, hasItems, keyResolved, hasKey, keys, cteAlias, typenames } =
     groupByInfo;
@@ -127,10 +128,12 @@ const buildGroupedQuery = (
   // Add aggregation results
   aggregations.forEach((agg) => {
     if (agg.name === "count") {
-      selectClauses.push(`${cteAlias}.${agg.alias} AS ${wrapIdentifierMSSQL(agg.nameResolved)}`);
+      selectClauses.push(`${cteAlias}.count AS ${wrapIdentifierMSSQL(agg.nameResolved)}`);
     } else {
       const aggFields = [
-        `${cteAlias}.${agg.alias} AS ${wrapIdentifierMSSQL(agg.fieldAlias)}`,
+        ...agg.columns.map(
+          ({ alias, fieldAlias }) => `${cteAlias}.${alias} AS ${wrapIdentifierMSSQL(fieldAlias)}`,
+        ),
         ...agg.typenames.map(typenameField),
       ];
       selectClauses.push(
@@ -178,8 +181,48 @@ const buildGroupedQuery = (
   const orderByClause = buildOrderByClauseMSSQL(entities, field, cteAlias);
 
   return `SELECT ${selectClauses.join(",\n    ")}
-    FROM ${cteAlias} ${orderByClause}
+    FROM ${cteAlias} ${orderByClause} ${paginationClause}
     FOR JSON PATH, INCLUDE_NULL_VALUES`;
+};
+
+// The CTE of each field that groups, before the statement that reads them.
+const buildCTEClause = (
+  entities: MergedEntities,
+  operation: OperationAnalysis,
+  variables: Record<string, unknown>,
+  fields: SelectionAnalysis[],
+): string => {
+  const ctes = fields.flatMap((field, index) => {
+    const tableAlias = generateTableAlias(index + 1);
+    const groupByInfo = extractAggregationInfo(entities, field, tableAlias, variables);
+
+    if (!groupByInfo) return [];
+
+    const { dottedQuotedName, resolverName } = entities.queriesMap[field.name]!;
+
+    const whereClause = buildWhereClauseMSSQL(
+      entities,
+      operation.variables ?? [],
+      variables,
+      field,
+      tableAlias,
+      null,
+      null,
+      index + 1,
+      { [tableAlias]: resolverName },
+    );
+
+    return buildAggregationCTE(
+      entities,
+      field.name,
+      groupByInfo,
+      dottedQuotedName,
+      tableAlias,
+      whereClause,
+    );
+  });
+
+  return ctes.length > 0 ? `WITH\n${ctes.join(",\n")}\n` : "";
 };
 
 export const generateSQL = (
@@ -190,12 +233,15 @@ export const generateSQL = (
   pageLimits: PageLimits | null = null,
 ): string => {
   if (forHashMethod) {
-    return `SELECT HASHBYTES('MD5', (
+    const [field] = operation.fields;
+    const cteClause = buildCTEClause(entities, operation, variables, [field]);
+
+    return `${cteClause}SELECT HASHBYTES('MD5', (
         ${buildSQLForField(
           entities,
           operation.variables ?? [],
           variables,
-          operation.fields[0],
+          field,
           null,
           null,
           1,
@@ -215,45 +261,13 @@ export const generateSQL = (
     ...variables,
   };
 
-  // Check if any field requires CTEs (has groupBy)
   const filteredFields = operation.fields?.filter((f) =>
     filterBasedOnDirective(f, operation.variables ?? [], variablesWithDefault),
   );
 
-  const ctes: string[] = [];
   const fieldQueries: string[] = [];
 
   filteredFields?.forEach((field, index) => {
-    const tableAlias = generateTableAlias(index + 1);
-    const groupByInfo = extractAggregationInfo(field, tableAlias);
-
-    if (groupByInfo) {
-      // This field requires a CTE
-      const { dottedQuotedName, resolverName } = entities.queriesMap[field.name]!;
-
-      const whereClause = buildWhereClauseMSSQL(
-        entities,
-        operation.variables ?? [],
-        variablesWithDefault,
-        field,
-        tableAlias,
-        null,
-        null,
-        index + 1,
-        { [tableAlias]: resolverName },
-      );
-
-      const cte = buildAggregationCTE(
-        entities,
-        field.name,
-        groupByInfo,
-        dottedQuotedName,
-        tableAlias,
-        whereClause,
-      );
-      ctes.push(cte);
-    }
-
     const fieldSQL = buildSQLForField(
       entities,
       operation.variables ?? [],
@@ -269,7 +283,7 @@ export const generateSQL = (
     fieldQueries.push(`(${fieldSQL}) as ${wrapIdentifierMSSQL(field.alias || field.name)}`);
   });
 
-  const cteClause = ctes.length > 0 ? `WITH\n${ctes.join(",\n")}\n` : "";
+  const cteClause = buildCTEClause(entities, operation, variablesWithDefault, filteredFields);
 
   return `
     ${cteClause}SELECT
@@ -317,8 +331,15 @@ export const buildSQLForField = (
     ancestors,
   );
 
+  const paginationClause = buildPaginationClauseMSSQL(
+    field,
+    variablesDefinition,
+    variables,
+    pageLimits,
+  );
+
   // Check if this is a GROUP BY query
-  const groupByInfo = extractAggregationInfo(field, tableAlias);
+  const groupByInfo = extractAggregationInfo(entities, field, tableAlias, variables);
 
   if (groupByInfo) {
     // Handle GROUP BY aggregation query
@@ -330,9 +351,10 @@ export const buildSQLForField = (
       dottedQuotedName,
       tableAlias,
       whereClause,
+      paginationClause,
     );
 
-    return mainQuery;
+    return `JSON_QUERY(ISNULL((${mainQuery}), '[]'))`;
   }
 
   // Original logic for non-aggregation queries
@@ -363,12 +385,6 @@ export const buildSQLForField = (
   const fromClause = `FROM ${dottedQuotedName} ${tableAlias}`;
 
   const orderByClause = buildOrderByClauseMSSQL(entities, field, tableAlias);
-  const paginationClause = buildPaginationClauseMSSQL(
-    field,
-    variablesDefinition,
-    variables,
-    pageLimits,
-  );
 
   const isArray = field.isArray;
   const forJson =

@@ -472,8 +472,9 @@ engine error unchanged to pass it on. See
 
 ### `_aggregate { items }` takes no page bound
 
-The grouped-aggregate path returns before pagination is applied, so `items` inside an aggregate is
-unbounded regardless of `MAX_PAGE_SIZE`. **Open gap**, availability only.
+`items` inside an aggregate has no `limit` of its own, so the rows of a group are unbounded
+regardless of `MAX_PAGE_SIZE`. The groups are bounded only when the query sets a `limit`:
+`DEFAULT_PAGE_SIZE` does not apply to them. **Open gap**, availability only.
 
 ### MySQL bounds fewer statements than the other two engines
 
