@@ -490,17 +490,24 @@ describe("websocketHandlerFactory table subscriptions on two sockets", () => {
     10_000,
   );
 
-  const errorFor = (id: string) => ({
-    id,
-    type: "error",
-    payload: [{ message: "Internal server error" }],
-  });
-
-  // A refused limit fails before any query runs, the missing column in the first query.
+  // A refused limit fails before any query runs, and says why. The missing
+  // column fails the first query, and the database's own text stays in the log.
   describe.each([
-    ["the limit is refused", "subscription { main_items(limit: 5000) { id } }", false],
-    ["the first query fails", "subscription { main_items { id name } }", true],
-  ])("when %s", (_label, query, breaksTable) => {
+    [
+      "the limit is refused",
+      "subscription { main_items(limit: 5000) { id } }",
+      false,
+      'Requested page size of 5000 exceeds the maximum allowed page size of 1000 (field: "main_items"). Raise MAX_PAGE_SIZE to allow larger pages.',
+    ],
+    [
+      "the first query fails",
+      "subscription { main_items { id name } }",
+      true,
+      "Internal server error",
+    ],
+  ])("when %s", (_label, query, breaksTable, message) => {
+    const errorFor = (id: string) => ({ id, type: "error", payload: [{ message }] });
+
     beforeEach(() => {
       if (breaksTable) db.run("ALTER TABLE items RENAME COLUMN name TO renamed");
     });

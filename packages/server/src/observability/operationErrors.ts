@@ -67,7 +67,7 @@ export const markDatabaseError = (error: unknown, dbType: DatabaseType): void =>
 
 // Graphoria refuses a caller by throwing a plain `Error`. The name, not the
 // constructor: Bun's Redis and SQLite errors are plain `Error`s under a name.
-const isRefusal = (error: unknown) => {
+export const isRefusal = (error: unknown): error is Error => {
   if (!isObject(error)) return false;
   const { name, code, cause } = error as { name?: unknown; code?: unknown; cause?: unknown };
   return (name === "Error" || name === "GraphQLError") && code === undefined && cause === undefined;

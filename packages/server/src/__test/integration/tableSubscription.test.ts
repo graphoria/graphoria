@@ -52,8 +52,9 @@ describe.skipIf(!integrationEnabled)("subscription · table", () => {
     const second = await started.context.subscribe(query, { id: "second" });
 
     try {
-      expect(await first.next(5_000)).toMatchObject({ id: "first", type: "error" });
-      expect(await second.next(5_000)).toMatchObject({ id: "second", type: "error" });
+      const payload = [{ message: expect.stringMatching(/5000.*1000.*MAX_PAGE_SIZE/s) }];
+      expect(await first.next(5_000)).toEqual({ id: "first", type: "error", payload });
+      expect(await second.next(5_000)).toEqual({ id: "second", type: "error", payload });
     } finally {
       first.close();
       second.close();
@@ -81,8 +82,9 @@ describe.skipIf(!integrationEnabled)("subscription · table", () => {
         ]);
       });
 
-      expect(await clients[0]!.next(5_000)).toMatchObject({ id: "first", type: "error" });
-      expect(await clients[1]!.next(5_000)).toMatchObject({ id: "second", type: "error" });
+      const payload = [{ message: "Internal server error" }];
+      expect(await clients[0]!.next(5_000)).toEqual({ id: "first", type: "error", payload });
+      expect(await clients[1]!.next(5_000)).toEqual({ id: "second", type: "error", payload });
 
       await admin.unsafe(`ALTER TABLE app.users RENAME COLUMN renamed TO display_name`);
 

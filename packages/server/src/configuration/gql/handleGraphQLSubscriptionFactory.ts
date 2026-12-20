@@ -12,6 +12,7 @@ import { createSubscriptionStrategyRegistry, getStrategyForSource } from "../../
 import { createQueryEventEmitter } from "../../utils/event-emitter";
 import { logger } from "../../logging";
 import { audit } from "../../logging/audit";
+import { isRefusal } from "../../observability/operationErrors";
 
 export const queryEventEmitter = createQueryEventEmitter();
 
@@ -270,9 +271,9 @@ const handleGraphQLSubscriptionFactory = (
       logger("subscriptions").error({ err: error }, "subscription handler error");
 
       if (type === "subscribe" && id) {
-        ws.send(
-          JSON.stringify({ id, type: "error", payload: [{ message: "Internal server error" }] }),
-        );
+        // A refusal says what to change; a database's own text stays in the log.
+        const message = isRefusal(error) ? error.message : "Internal server error";
+        ws.send(JSON.stringify({ id, type: "error", payload: [{ message }] }));
       } else {
         ws.close(4500, "Internal server error");
       }
