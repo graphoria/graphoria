@@ -483,6 +483,47 @@ describe("OTLP payload", () => {
     expect(BigInt(rendered!.startTimeUnixNano)).toBeGreaterThan(1_700_000_000_000_000_000n);
   });
 
+  it("starts a span at its local root's start plus the monotonic time since", async () => {
+    const { tracer, sent } = tracerWith();
+    const rootBefore = Bun.nanoseconds();
+    const root = tracer.startSpan("root");
+    const rootAfter = Bun.nanoseconds();
+    // A tenth of a millisecond, which the wall clock does not count.
+    while (Bun.nanoseconds() < rootAfter + 100_000) continue;
+    const childBefore = Bun.nanoseconds();
+    tracer.startSpan("child", { parent: root.context }).end();
+    const childAfter = Bun.nanoseconds();
+    root.end();
+
+    const spans = await exported(tracer, sent);
+    const start = (name: string) =>
+      BigInt(spans.find((span) => span.name === name)!.startTimeUnixNano);
+
+    expect(start("child") - start("root")).toBeGreaterThanOrEqual(BigInt(childBefore - rootAfter));
+    expect(start("child") - start("root")).toBeLessThanOrEqual(BigInt(childAfter - rootBefore));
+  });
+
+  it("reads the wall clock at each local root, and only there", async () => {
+    const { tracer, sent } = tracerWith();
+    const now = spyOn(Date, "now").mockReturnValue(1_800_000_000_000);
+    const first = tracer.startSpan("first");
+    // The system clock steps an hour ahead, as it does across a suspend.
+    now.mockReturnValue(1_800_003_600_000);
+    const child = tracer.startSpan("child", { parent: first.context });
+    const remote = parseTraceparent(`00-${"a".repeat(32)}-${"b".repeat(16)}-01`);
+    const second = tracer.startSpan("second", { parent: remote! });
+    now.mockRestore();
+    for (const span of [child, first, second]) span.end();
+
+    const spans = await exported(tracer, sent);
+    const start = (name: string) =>
+      BigInt(spans.find((span) => span.name === name)!.startTimeUnixNano);
+
+    expect(start("first")).toBe(1_800_000_000_000_000_000n);
+    expect(start("child") - start("first")).toBeLessThan(1_000_000n);
+    expect(start("second")).toBe(1_800_003_600_000_000_000n);
+  });
+
   it("renders the kind and the status as the OTLP numeric enums", async () => {
     const { tracer, sent } = tracerWith();
     tracer.startSpan("client", { kind: "client" }).end();
