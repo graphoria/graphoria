@@ -17,9 +17,17 @@ export type Attributes = Record<string, AttributeValue | undefined>;
 /**
  * What rides in the async context: scalars, never the span itself. `rootId` is
  * the span id of the local root, the span with no parent or with a parent
- * parsed from a header; a parsed context has none.
+ * parsed from a header; `rootStartMs` and `rootStartedAt` are its wall clock
+ * and its `Bun.nanoseconds()` when it started. A parsed context has none.
  */
-export type SpanContext = { traceId: string; spanId: string; sampled: boolean; rootId?: string };
+export type SpanContext = {
+  traceId: string;
+  spanId: string;
+  sampled: boolean;
+  rootId?: string;
+  rootStartMs?: number;
+  rootStartedAt?: number;
+};
 
 export type SpanOptions = {
   kind?: SpanKind;
@@ -280,7 +288,13 @@ export const createTracer = ({
 
   const flush = async () => {
     if (queue.length === 0) return;
-    const batch = queue;
+    // Grafana's Jaeger search names a trace after its earliest span and, among
+    // spans that start in the same microsecond, after the one Jaeger received
+    // first. A span is queued when it ends, after the spans under it, so the
+    // spans whose parent is not in the batch go first.
+    const ids = new Set(queue.map((span) => span.spanId));
+    const under = (span: FinishedSpan) => !!span.parentSpanId && ids.has(span.parentSpanId);
+    const batch = [...queue.filter((span) => !under(span)), ...queue.filter(under)];
     queue = [];
     if (dropped > 0) {
       log.warn({ dropped }, "span queue full, oldest spans dropped");
@@ -361,21 +375,27 @@ export const createTracer = ({
     const sampled = shouldSample(parent);
     const spanId = newSpanId();
     const rootId = parent?.rootId ?? spanId;
+    const startedAt = Bun.nanoseconds();
+    const rootStartMs = parent?.rootStartMs ?? Date.now();
+    const rootStartedAt = parent?.rootStartedAt ?? startedAt;
     const context: SpanContext = {
       traceId: parent?.traceId ?? newTraceId(),
       spanId,
       sampled,
       rootId,
+      rootStartMs,
+      rootStartedAt,
     };
     if (!sampled && holding && rootId === spanId) {
       held.set(spanId, { spans: [], failed: false });
       evictPastBound();
     }
 
-    // Wall clock for the start, monotonic for the length, so a span's duration
-    // does not drift with the system clock.
-    const startedAtNs = BigInt(Date.now()) * 1_000_000n;
-    const startedAt = Bun.nanoseconds();
+    // `Date.now()` counts whole milliseconds, which would start a request's
+    // spans all at once. A span starts at its local root's wall clock plus the
+    // monotonic time since, and lasts its monotonic length: within a trace
+    // neither drifts with the system clock, and the next root reads it again.
+    const startedAtNs = BigInt(rootStartMs) * 1_000_000n + BigInt(startedAt - rootStartedAt);
     const attributes: Attributes = { ...options.attributes };
     let status: SpanStatus = "unset";
     let statusMessage: string | undefined;
