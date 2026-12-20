@@ -190,13 +190,19 @@ The role filter and the caller's `where` are combined, never substituted.
 ### C3 — A withheld column cannot be read sideways
 
 Selecting a column is not the only way to learn its value. Filtering on it is a boolean oracle;
-ordering by it leaks the value through row order without ever returning it.
+ordering by it leaks the value through row order without ever returning it. An object sent in a
+variable is held to the role's columns as an inline one is.
 
-| Test (`escape.test.ts`)                                |
-| ------------------------------------------------------ |
-| refuses to filter on a column the role cannot select   |
-| refuses to order by a column the role cannot select    |
-| does not expose a withheld column in the role's schema |
+| Test                                                                                           |
+| ---------------------------------------------------------------------------------------------- |
+| refuses to filter on a column the role cannot select (`escape`)                                |
+| refuses to order by a column the role cannot select (`escape`)                                 |
+| does not expose a withheld column in the role's schema (`escape`)                              |
+| refuses a where on a withheld column in a list, a single row, an aggregate (`variableColumns`) |
+| refuses a withheld column under a relation's key (`variableColumns`)                           |
+| refuses to order by a withheld column (`variableColumns`)                                      |
+| refuses a subscription's where on a withheld column (`variableColumns`)                        |
+| refuses an operation's where on a withheld column (`variableColumns`)                          |
 
 ### C4 — What a role was not granted is absent, not refused
 

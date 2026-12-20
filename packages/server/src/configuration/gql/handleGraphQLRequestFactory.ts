@@ -50,6 +50,7 @@ import {
   sessionClaimPositionsRule,
   sessionLiteralOf,
 } from "../../analyzeQuery/sessionClaims";
+import { assertVariableFields } from "../../analyzeQuery/variableFields";
 import {
   callStoredProcedure,
   commitStoredProcedures,
@@ -748,6 +749,8 @@ export const handleGraphQLRequestFactory = (
             },
             "graphql request",
           );
+
+          assertVariableFields(entities.schema, operation.variableDefinitions, variables);
 
           // Single pass: validate, flatten object vars, resolve field args + session vars
           // Returns an immutable ResolvedOperation — original operation is not mutated
