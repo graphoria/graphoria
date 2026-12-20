@@ -7,6 +7,7 @@ import type { SessionContext } from "../../utils/sessionVariables";
 import { analyzeQuery } from "../../analyzeQuery";
 import { resolveOperationSelections, selectOperation } from "../../analyzeQuery/resolveSelections";
 import { resolveVariables } from "../../analyzeQuery/resolveVariables";
+import { assertVariableFields } from "../../analyzeQuery/variableFields";
 import { getTokenService } from "../../singletons/authentication";
 import { createSubscriptionStrategyRegistry, getStrategyForSource } from "../../subscriptions";
 import { createQueryEventEmitter } from "../../utils/event-emitter";
@@ -162,6 +163,7 @@ const handleGraphQLSubscriptionFactory = (
             variables ?? {},
             schemaEntity,
           );
+          assertVariableFields(schemaEntity.schema, operation.variableDefinitions, variables ?? {});
           resolved = resolveVariables(operation, variables || {}, session);
         } catch (error) {
           ws.send(
