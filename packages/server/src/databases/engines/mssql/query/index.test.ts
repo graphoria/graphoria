@@ -978,7 +978,7 @@ describe("MSSQL: Common", () => {
                   [dbo].[customers] t2
                 WHERE
                   t1.[customer_id] = t2.[customer_id]
-                  AND (t2.[customer_id] = 3)
+                  AND (t2.[customer_id] = @1)
               )
             GROUP BY
               t1.[customer_id]
