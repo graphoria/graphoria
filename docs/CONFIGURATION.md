@@ -999,6 +999,59 @@ filter: {
 }
 ```
 
+#### Operators in the GraphQL `where`
+
+In a query, a column's type decides which operators its `where` accepts:
+
+| Column        | Input type                       | Operators                                                                     |
+| ------------- | -------------------------------- | ----------------------------------------------------------------------------- |
+| Number        | `IntCondition`, `FloatCondition` | `eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `in`, `between`, `is_null`, `not_null` |
+| Date or time  | `DateTimeCondition`              | `eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `like`, `in`, `is_null`, `not_null`    |
+| Boolean       | `BooleanCondition`               | `eq`, `neq`, `is_null`, `not_null`                                            |
+| Anything else | `StringCondition`                | `eq`, `neq`, `like`, `in`, `is_null`, `not_null`                              |
+
+```graphql
+query {
+  public_tasks(where: { due_at: { gte: "2026-07-01", lt: "2026-08-01" } }) {
+    id
+    due_at
+  }
+}
+```
+
+PostgreSQL has no `LIKE` for a date, so `like` on a date column fails there.
+
+#### Dates and times
+
+A date is sent as a string, in a `where` and in a role filter alike, and the database reads it. A date with no time, such as `"2026-07-01"`, works on every engine. Compared with a timestamp it means midnight, so `lte: "2026-07-31"` leaves out the rest of the 31st: write `lt: "2026-08-01"`.
+
+The engines differ on the rest:
+
+- **A time, on a `date` column.** PostgreSQL and SQL Server drop it, so `lt: "2026-07-01T10:00:00"` leaves out the 1st. MySQL and SQLite keep it, so the 1st matches.
+- **An offset such as `+02:00`.** A column that stores a time zone (`timestamptz`, `datetimeoffset`, MySQL's `timestamp`) is compared by instant. On one that does not, PostgreSQL's `timestamp` and SQL Server's `datetime2` ignore the offset, MySQL's `datetime` converts the value to the session's time zone, and SQL Server's `datetime` and `smalldatetime` refuse it.
+- **`Z`, on MySQL.** It is ignored, so the value is read in the session's time zone. Unless that is UTC, write `+00:00`.
+- **SQLite compares text.** It has no date type, so write the bound in the format the column holds, which is also the one a query returns. `"2026-07-01T10:00:00"` sorts after a stored `2026-07-01 10:30:00`, because `T` sorts after a space.
+
+#### Upgrading from 0.8.2
+
+A date or time column took `StringCondition` in its `where` and now takes `DateTimeCondition`, which accepts the same operators and adds `gt`, `gte`, `lt` and `lte`. A condition written inline, a `String` variable inside it and a variable for the whole `where` work as before. Only a query that declares a variable of the old type for a date column stops validating, and an [operation](./OPERATIONS.md) whose `query` does that fails the boot:
+
+```graphql
+# before
+query ($due: StringCondition) {
+  public_tasks(where: { due_at: $due }) {
+    id
+  }
+}
+
+# after
+query ($due: DateTimeCondition) {
+  public_tasks(where: { due_at: $due }) {
+    id
+  }
+}
+```
+
 ### OrderByClause
 
 ```typescript

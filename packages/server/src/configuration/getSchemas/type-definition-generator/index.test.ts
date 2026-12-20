@@ -44,6 +44,8 @@ describe("Type definition generator", () => {
       expect(mapSQLTypeToConditionType("bit")).toBe("BooleanCondition");
       expect(mapSQLTypeToConditionType("float")).toBe("FloatCondition");
       expect(mapSQLTypeToConditionType("unknown")).toBe("StringCondition");
+      expect(mapSQLTypeToConditionType("date")).toBe("DateTimeCondition");
+      expect(mapSQLTypeToConditionType("datetimeoffset")).toBe("DateTimeCondition");
     });
   });
 
@@ -128,7 +130,26 @@ describe("Type definition generator", () => {
       expect(result).toContain("input dbo_productsWhereInput");
       expect(result).toContain("product_id: IntCondition");
       expect(result).toContain("name: StringCondition");
+      expect(result).toContain("created_at: DateTimeCondition");
       expect(result).toContain("dbo_order_items: dbo_order_itemsWhereInput");
+    });
+
+    it("accepts a range on a date column, and everything a string column accepts", () => {
+      const schema = buildSchema(generateTypeDefs(StoreMSSQL));
+      const fieldsOf = (name: string) =>
+        Object.values((schema.getType(name) as GraphQLInputObjectType).getFields()).map(
+          (field) => `${field.name}: ${field.type}`,
+        );
+
+      expect(fieldsOf("DateTimeCondition").toSorted()).toEqual(
+        [
+          ...fieldsOf("StringCondition"),
+          "gt: String",
+          "gte: String",
+          "lt: String",
+          "lte: String",
+        ].toSorted(),
+      );
     });
   });
 

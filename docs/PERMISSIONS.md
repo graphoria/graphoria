@@ -146,6 +146,8 @@ filter: {
 }
 ```
 
+A date is compared as each database reads it: see [Dates and times](./CONFIGURATION.md#dates-and-times).
+
 ## Session Variables
 
 Token claims can be used as dynamic filter values: the standard ones as `$session.<claim>`, and the custom ones, from the user's `claims` column, as `$session.claims.<key>`:
