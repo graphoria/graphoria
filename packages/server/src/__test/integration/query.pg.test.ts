@@ -901,7 +901,7 @@ describe.skipIf(!integrationEnabled)("query · pg · virtual columns", () => {
             type: ENGINE,
             connection: {
               host: "127.0.0.1",
-              port: 55432,
+              port: 21432,
               user: "postgres",
               password: "graphoria_test",
               database: "graphoria_test",

@@ -7,7 +7,7 @@ import { fieldName } from "./config";
 import { integrationEnabled, startServer } from "./harness";
 
 /** The `otel-collector` service in docker-compose.test.yml. */
-const COLLECTOR_URL = "http://localhost:54318/v1/traces";
+const COLLECTOR_URL = "http://localhost:21318/v1/traces";
 
 /** A value that must never appear on a span, anywhere. */
 const SENTINEL = "ana@acme.test";
