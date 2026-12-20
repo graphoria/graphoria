@@ -354,6 +354,7 @@ export const sourcesForEachRole = (
         return {
           ...t,
           columns: allowedColumns,
+          allColumns: t.columns,
           rolePermission,
           relationships: t.relationships.filter(
             (fk) =>

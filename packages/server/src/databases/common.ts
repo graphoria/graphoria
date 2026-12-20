@@ -323,11 +323,12 @@ const columnTargetFp =
     colName: string,
     tableAlias: string,
   ): string => {
-    const virtualColumn = tableName ? entities.isVirtualColumn(tableName, colName) : undefined;
+    const name = tableName ? entities.resolveColumnName(tableName, colName) : colName;
+    const virtualColumn = tableName ? entities.isVirtualColumn(tableName, name) : undefined;
 
     return virtualColumn
       ? renderVirtualColumn(virtualColumn as VirtualColumn)
-      : `${tableAlias}.${wrapIdentifierFp(dbType)(sqlColumnName(entities, tableName, colName))}`;
+      : `${tableAlias}.${wrapIdentifierFp(dbType)(sqlColumnName(entities, tableName, name))}`;
   };
 
 /**
@@ -726,29 +727,51 @@ const parseOrderDirection = (direction: string): { sort: string; nulls?: string 
 
 export const buildOrderByClauseFp =
   (dbType: DatabaseType = "pg") =>
-  (entities: MergedEntities, field: SelectionAnalysis, tableAlias: string): string => {
+  (
+    entities: MergedEntities,
+    field: SelectionAnalysis,
+    tableAlias: string,
+    groupByFields?: string[],
+  ): string => {
     if (field.arguments?.["orderBy"]) {
+      const targetOf = (colName: string) =>
+        columnTargetFp(dbType)(entities, field.name, colName, tableAlias);
+
       const orderBy = field.arguments?.["orderBy"];
       // orderBy is an array or object of { column: direction } - no variable resolution needed
       // since column names are schema-defined and directions are enum values
-      const orderByFields = Array.isArray(orderBy) ? orderBy : [orderBy];
+      // Copied: the analysis is cached, and the role's columns are added below.
+      const orderByFields = Array.isArray(orderBy) ? [...orderBy] : [orderBy];
+
+      // Groups have only the columns they are grouped by, so the role's others
+      // cannot order them.
+      const grouped = groupByFields && new Set(groupByFields.map(targetOf));
 
       if (entities.queriesMap[field.name]?.rolePermission?.orderBy) {
         orderByFields.push(
-          ...(entities.queriesMap[field.name].rolePermission?.orderBy?.map((o) => ({
-            [o.column]: o.direction,
-          })) ?? []),
+          ...(entities.queriesMap[field.name].rolePermission?.orderBy
+            ?.filter((o) => !grouped || grouped.has(targetOf(o.column)))
+            .map((o) => ({
+              [o.column]: o.direction,
+            })) ?? []),
         );
       }
 
+      // SQL Server refuses a column named twice. Only rows its first mention ties
+      // reach the second, so dropping that one changes no engine's order.
+      const ordered = new Set<string>();
+
       const orderByList = orderByFields
-        .map((ob) => {
+        .flatMap((ob) => {
           const [colName, direction] = Object.entries(ob)[0];
           const { sort, nulls } = parseOrderDirection(direction as string);
 
           // Resolved once, above the NULLS branch: a virtual column has to expand
           // to its expression in every emission below, not only the default one.
-          const target = columnTargetFp(dbType)(entities, field.name, colName, tableAlias);
+          const target = targetOf(colName);
+
+          if (ordered.has(target)) return [];
+          ordered.add(target);
 
           if (nulls) {
             if (dbType === "pg" || dbType === "sqlite") {

@@ -178,7 +178,7 @@ const buildGroupedQuery = (
     }
   }
 
-  const orderByClause = buildOrderByClauseMSSQL(entities, field, cteAlias);
+  const orderByClause = buildOrderByClauseMSSQL(entities, field, cteAlias, groupByFields);
 
   return `SELECT ${selectClauses.join(",\n    ")}
     FROM ${cteAlias} ${orderByClause} ${paginationClause}

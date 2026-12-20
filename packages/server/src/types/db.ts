@@ -60,6 +60,8 @@ type _TableResolver = ReturnType<typeof buildTableResolver>;
 // Override columns to allow both TableColumn and VirtualColumn
 export type TableResolver = Omit<_TableResolver, "columns"> & {
   columns: Column[];
+  /** The table's columns, the ones the role cannot read included. */
+  allColumns?: Column[];
   rolePermission?: TableFilter;
 };
 

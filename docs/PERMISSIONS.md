@@ -216,7 +216,7 @@ orderBy: [
 ];
 ```
 
-Role-based `orderBy` is a default — user-provided ordering takes precedence.
+Role-based `orderBy` is a default — user-provided ordering takes precedence. On a `<table>_aggregate` field, only the columns in its `groupBy` apply.
 
 ## Use Cases
 

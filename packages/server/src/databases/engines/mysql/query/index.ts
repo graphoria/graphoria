@@ -159,7 +159,7 @@ const buildGroupedQuery = (
     }
   }
 
-  const orderByClause = buildOrderByClauseMySQL(entities, field, cteAlias);
+  const orderByClause = buildOrderByClauseMySQL(entities, field, cteAlias, groupByFields);
 
   // JSON_ARRAYAGG takes no ORDER BY and collapses the groups before a LIMIT can
   // trim them, so both go in a derived table, under the CTE's own name. NO_MERGE

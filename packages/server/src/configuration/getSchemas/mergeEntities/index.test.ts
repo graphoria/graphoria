@@ -109,6 +109,61 @@ describe("mergeEntities resolver name collisions", () => {
   });
 });
 
+describe("mergeEntities resolveColumnName", () => {
+  const column = (name: string) => ({ name });
+  const fullName = { name: "full_name", virtual: true, expression: "name" };
+
+  const usersWith = (columns: unknown[], hidden: unknown[] = []) =>
+    mergeEntities({
+      tables: [
+        {
+          schema: "main",
+          name: "users",
+          resolverName: "users",
+          internalName: "users",
+          columns,
+          allColumns: [...columns, ...hidden],
+          relationships: [],
+          relationshipsReversed: [],
+        },
+      ],
+      storedProcedures: [],
+      queues: [],
+      operations: {},
+    } as unknown as EntitiesOfRole);
+
+  it("finds a column by its field or SQL name, in any case", () => {
+    const shown = usersWith([column("id"), column("Org Id")]);
+    const hidden = usersWith([], [column("id"), column("Org Id")]);
+
+    for (const { resolveColumnName, columnSqlName } of [shown, hidden]) {
+      const sqlNameOf = (name: string) => columnSqlName("users", resolveColumnName("users", name));
+
+      expect(["id", "ID"].map(sqlNameOf)).toEqual(["id", "id"]);
+      expect(["Org Id", "ORG ID", "Org_Id", "org_id"].map(sqlNameOf)).toEqual(
+        Array(4).fill("Org Id"),
+      );
+    }
+  });
+
+  it("finds a virtual column in any case", () => {
+    const { resolveColumnName, isVirtualColumn } = usersWith([column("id"), fullName]);
+
+    expect(isVirtualColumn("users", resolveColumnName("users", "FULL_NAME"))).toEqual(
+      fullName as never,
+    );
+  });
+
+  it("leaves a name that could mean no column, or more than one", () => {
+    const { resolveColumnName } = usersWith([column("Tenant")], [column("TENANT")]);
+
+    for (const name of ["tenant", "Tenant", "TENANT", "missing"]) {
+      expect(resolveColumnName("users", name)).toBe(name);
+    }
+    expect(resolveColumnName("elsewhere", "id")).toBe("id");
+  });
+});
+
 describe("mergeEntities self-referential relationships", () => {
   const users = {
     schema: "main",

@@ -2153,6 +2153,7 @@ describe("handleGraphQLRequestFactory — statement variables", () => {
       },
     };
     entities.columnSqlName = (_table: string, name: string) => name;
+    entities.resolveColumnName = (_table: string, name: string) => name;
     entities.isVirtualColumn = () => undefined;
     entities.getForeignKeysBetweenTables = () => ({ relationships: [], relationshipsReversed: [] });
     return entities;
@@ -2212,6 +2213,7 @@ describe("handleGraphQLRequestFactory — SQL memoization", () => {
       },
     };
     entities.columnSqlName = (_table: string, name: string) => name;
+    entities.resolveColumnName = (_table: string, name: string) => name;
     entities.isVirtualColumn = () => undefined;
     entities.getForeignKeysBetweenTables = () => ({ relationships: [], relationshipsReversed: [] });
     return entities;

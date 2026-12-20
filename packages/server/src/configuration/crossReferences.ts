@@ -99,10 +99,10 @@ const unresolved = (
 
 /**
  * Column references are matched case-insensitively against both the GraphQL
- * field name and the raw SQL name. That is looser than the query builder, which
- * compares field names exactly — deliberately so. A boot-blocking check that is
- * stricter than the runtime would refuse configurations that work today; one
- * that is slightly looser still catches every genuine typo.
+ * field name and the raw SQL name, as `resolveColumnName` finds them for a
+ * query. That one also refuses a name two columns could mean. A boot-blocking
+ * check that is stricter than the runtime would refuse configurations that work
+ * today; one that is slightly looser still catches every genuine typo.
  */
 const columnNames = (table: TableResolver): string[] =>
   table.columns.flatMap((column) => {

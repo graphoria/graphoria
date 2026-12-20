@@ -145,7 +145,7 @@ const buildGroupedQuery = (
     }
   }
 
-  const orderByClause = buildOrderByClauseSQLite(entities, field, cteAlias);
+  const orderByClause = buildOrderByClauseSQLite(entities, field, cteAlias, groupByFields);
 
   // An engine collapses the groups into one row, so a LIMIT beside the aggregate
   // would trim nothing: page them in a derived table under the CTE's own name.
