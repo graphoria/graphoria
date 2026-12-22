@@ -4,10 +4,11 @@ name: Benchmark
 # it is not a required status check, and it should read as something that is
 # not part of the merge gate.
 #
-# It compares two runs on the same runner — the previous day's main against
-# today's head — rather than a run against a committed baseline. A committed
-# baseline would be developer-machine data checked on a shared cloud runner,
-# where the 1.5x threshold on a sub-millisecond scenario is inside the noise.
+# It compares two runs on the same runner — the head the last night benchmarked
+# against today's head — rather than a run against a committed baseline. A
+# committed baseline would be developer-machine data checked on a shared cloud
+# runner, where the 1.5x threshold on a sub-millisecond scenario is inside the
+# noise.
 
 on:
   schedule:
@@ -16,7 +17,7 @@ on:
   workflow_dispatch:
     inputs:
       base-ref:
-        description: "Commit or ref to compare against. Defaults to main as of 24 hours ago."
+        description: "Commit or ref to compare against. Defaults to the head the last scheduled run benchmarked."
         required: false
         default: ""
       engine:
@@ -48,9 +49,24 @@ jobs:
 
       - name: Resolve the base commit
         id: base
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           base='${{ inputs.base-ref }}'
           if [ -z "$base" ]; then
+            # The head of the last scheduled run that benchmarked its head, red
+            # gate or not. GitHub starts the cron hours late, so a fixed window
+            # skips the merges between two nights more than a day apart, and a
+            # night that failed before its head pass leaves its range to this
+            # one. The step is matched by its name below.
+            runs=$(gh run list -w bench.yml -e schedule -s completed -L 30 --json databaseId --jq '.[].databaseId')
+            for run in $runs; do
+              base=$(gh run view "$run" --json headSha,jobs --jq 'select(any(.jobs[].steps[]; .name == "Benchmark the head commit" and .conclusion == "success")) | .headSha')
+              if [ -n "$base" ]; then break; fi
+            done
+          fi
+          if [ -z "$base" ]; then
+            echo "::warning::no scheduled run in the last 30 benchmarked its head; comparing against main as of 24 hours ago"
             # --first-parent keeps the walk on main's own commits: a plain walk
             # also reaches merged branches, and can pick a PR's own commit.
             base=$(git rev-list -1 --first-parent --before='24 hours ago' origin/main)
@@ -109,7 +125,7 @@ jobs:
         run: bun run bench -- --engine=$ENGINE --no-seed --out=${{ github.workspace }}/bench-head
 
       # Nothing to compare when the base resolves to the head itself, as it
-      # does when nothing has merged to main in the last 24 hours: a commit
+      # does when nothing has merged to main since the last night: a commit
       # measured against itself can only flag noise. The reports still upload.
       - name: Compare
         if: steps.base.outputs.sha != github.sha
