@@ -151,7 +151,7 @@ const FRONTEND_DEPENDENCIES = {
   urql: "5.0.4",
 };
 
-const FRONTEND_DEV_DEPENDENCIES = { "@types/react": "19.3.3", "@types/react-dom": "19.3.0" };
+const FRONTEND_DEV_DEPENDENCIES = { "@types/react": "19.3.4", "@types/react-dom": "19.3.0" };
 
 // The typed REST client, and the generator of its types. Exact: a test holds them to
 // packages/server's own devDependencies, which dependabot bumps. openapi-react-query accepts one
