@@ -106,11 +106,18 @@ jobs:
       # an Erlang VM and a JVM every 5 seconds, bursts of several cores that
       # land in a scenario's timing window at random and fail the gate on
       # unchanged code.
+      #
+      # The base pass connects where its own tree publishes the stack, so the
+      # base's ports are published too: they differ when the base predates a
+      # port change. A port both files publish is published once.
       - name: Start backing services
         run: |
           service=$ENGINE
           if [ "$ENGINE" = pg ]; then service=postgres; fi
-          docker compose -f docker-compose.test.yml up -d --wait --wait-timeout 180 "$service" redis
+          docker compose -f base/docker-compose.test.yml config --format json > "$RUNNER_TEMP/base-compose.json"
+          jq --arg s "$service" '{services: (.services | with_entries(select(.key == $s or .key == "redis")) | map_values({ports}))}' \
+            "$RUNNER_TEMP/base-compose.json" > "$RUNNER_TEMP/base-ports.json"
+          docker compose -f docker-compose.test.yml -f "$RUNNER_TEMP/base-ports.json" up -d --wait --wait-timeout 180 "$service" redis
 
       # Base runs first because it seeds the 100k-row dataset, which leaves the
       # page cache warm for head. The 20 warmup iterations absorb that.
