@@ -790,7 +790,9 @@ describe("references of the document", () => {
       schemas![shelfOf(path).properties.book.$ref.split("/").pop() as string];
 
     expect(bookOf("/first")).toEqual(bookSchema as never);
-    expect(Object.keys(bookOf("/second")!.properties!)).toEqual(["isbn"]);
+    expect(
+      Object.keys((bookOf("/second") as OpenAPIV3_1.NonArraySchemaObject).properties!),
+    ).toEqual(["isbn"]);
     expect(bodyOf(document, "/third")).toEqual(bodyOf(document, "/first"));
     expect(addedSchemas(document)).toEqual([
       "Book",
@@ -799,7 +801,9 @@ describe("references of the document", () => {
       "Shelf_2",
       "ValidationError_2",
     ]);
-    expect(Object.keys(schemas!["ValidationError"]!.properties!)).toContain("fields");
+    expect(
+      Object.keys((schemas!["ValidationError"] as OpenAPIV3_1.NonArraySchemaObject).properties!),
+    ).toContain("fields");
     await expectSelfContained(document);
   });
 

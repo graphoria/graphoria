@@ -323,7 +323,7 @@ describe("Remote REST Transform", () => {
 
     const { openApiSchemas } = transformRemoteREST(spec, { name: "shop" });
 
-    expect(openApiSchemas["shop_Pet"]!.discriminator).toEqual({
+    expect((openApiSchemas["shop_Pet"] as OpenAPIV3_1.NonArraySchemaObject).discriminator).toEqual({
       propertyName: "kind",
       mapping: {
         cat: "#/components/schemas/shop_Cat",
@@ -331,10 +331,12 @@ describe("Remote REST Transform", () => {
         fish: "https://example.com/fish.json",
       },
     });
-    expect(openApiSchemas["shop_Cat"]!.properties).toEqual({
+    expect((openApiSchemas["shop_Cat"] as OpenAPIV3_1.NonArraySchemaObject).properties).toEqual({
       discriminator: { $ref: "#/components/schemas/shop_Dog" },
     });
-    expect(openApiSchemas["shop_Dog"]!.properties).toEqual({ discriminator: { type: "string" } });
+    expect((openApiSchemas["shop_Dog"] as OpenAPIV3_1.NonArraySchemaObject).properties).toEqual({
+      discriminator: { type: "string" },
+    });
   });
 
   it("drops a reference the upstream spec itself leaves unresolved", () => {
@@ -371,7 +373,7 @@ describe("Remote REST Transform", () => {
       parameters: [{}],
       responses: { "200": {} },
     });
-    expect(openApiSchemas["shop_Order"]!.properties).toEqual({
+    expect((openApiSchemas["shop_Order"] as OpenAPIV3_1.NonArraySchemaObject).properties).toEqual({
       total: { description: "The total" },
       parent: {},
       item: {},

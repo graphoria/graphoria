@@ -5,12 +5,16 @@ import { columnFieldName } from "../../../databases/transformers/graphqlName";
 import { convertFromZod } from "../../rest/openApiErrors";
 import { type MergedEntities } from "../mergeEntities";
 
-type Definitions = Map<string, OpenAPIV3_1.SchemaObject>;
+// openapi-types lets a schema be `true` or `false`. Of what this file reads, Zod
+// writes one only as a closed tuple's `items: false`, which reads as no `items`.
+type SchemaObject = Exclude<OpenAPIV3_1.SchemaObject, boolean>;
+
+type Definitions = Map<string, SchemaObject>;
 
 // Zod defines a schema with an id, or a recursive one, under `$defs` and refers to it from there.
 // `#` is the whole schema, when it is recursive and has no id.
-const definitionsOf = (schema: OpenAPIV3_1.SchemaObject): Definitions => {
-  const { $defs = {} } = schema as { $defs?: Record<string, OpenAPIV3_1.SchemaObject> };
+const definitionsOf = (schema: SchemaObject): Definitions => {
+  const { $defs = {} } = schema as { $defs?: Record<string, SchemaObject> };
   const definitions: Definitions = new Map([["#", schema]]);
   for (const [id, definition] of Object.entries($defs)) {
     definitions.set(`#/$defs/${id.replaceAll("~", "~0").replaceAll("/", "~1")}`, definition);
@@ -18,10 +22,7 @@ const definitionsOf = (schema: OpenAPIV3_1.SchemaObject): Definitions => {
   return definitions;
 };
 
-const dereference = (
-  schema: OpenAPIV3_1.SchemaObject,
-  definitions: Definitions,
-): OpenAPIV3_1.SchemaObject => {
+const dereference = (schema: SchemaObject, definitions: Definitions): SchemaObject => {
   const definition = definitions.get((schema as { $ref?: string }).$ref ?? "");
   return definition ? dereference(definition, definitions) : schema;
 };
@@ -29,17 +30,17 @@ const dereference = (
 // `.nullable()` converts a scalar to `type: [<type>, "null"]` and anything else
 // to `anyOf: [<schema>, { type: "null" }]`.
 const unwrapNullable = (
-  reference: OpenAPIV3_1.SchemaObject,
+  reference: SchemaObject,
   definitions: Definitions,
-): { schema: OpenAPIV3_1.SchemaObject; nullable: boolean } => {
+): { schema: SchemaObject; nullable: boolean } => {
   const schema = dereference(reference, definitions);
   if (Array.isArray(schema.type) && schema.type.includes("null")) {
     const types = schema.type.filter((type) => type !== "null");
     if (types.length === 1) {
-      return { schema: { ...schema, type: types[0] } as OpenAPIV3_1.SchemaObject, nullable: true };
+      return { schema: { ...schema, type: types[0] } as SchemaObject, nullable: true };
     }
   }
-  const branches = (schema.anyOf ?? []) as OpenAPIV3_1.SchemaObject[];
+  const branches = (schema.anyOf ?? []) as SchemaObject[];
   const others = branches.filter((branch) => branch.type !== "null");
   if (branches.length === 2 && others.length === 1) {
     return { schema: dereference(others[0]!, definitions), nullable: true };
@@ -49,9 +50,9 @@ const unwrapNullable = (
 
 // Map JSON Schema type to GraphQL type
 export const mapJSONSchemaToGraphQLType = (
-  nullableSchema: OpenAPIV3_1.SchemaObject,
+  nullableSchema: SchemaObject,
   definitions: Definitions,
-  openLists: OpenAPIV3_1.SchemaObject[] = [],
+  openLists: SchemaObject[] = [],
 ): string => {
   if (!nullableSchema) return "String";
   const { schema } = unwrapNullable(nullableSchema, definitions);
@@ -61,7 +62,7 @@ export const mapJSONSchemaToGraphQLType = (
 
   // Handle arrays
   if (schema.type === "array") {
-    const itemsSchema = schema.items as OpenAPIV3_1.SchemaObject | undefined;
+    const itemsSchema = schema.items as SchemaObject | undefined;
     const itemType = itemsSchema
       ? mapJSONSchemaToGraphQLType(itemsSchema, definitions, [...openLists, schema])
       : "String";
@@ -326,18 +327,18 @@ export const generateSubscriptionType = (mergedEntities: MergedEntities) => {
 };
 
 // An object without properties has no GraphQL type of its own: `type X {}` does not parse.
-const hasFields = (schema: OpenAPIV3_1.SchemaObject): boolean =>
+const hasFields = (schema: SchemaObject): boolean =>
   schema.type === "object" && Object.keys(schema.properties ?? {}).length > 0;
 
 interface TypeCollector {
   definitions: Definitions;
   // The type of each object met so far: one Zod refers to can be met again, inside itself too.
-  names: Map<OpenAPIV3_1.SchemaObject, string>;
+  names: Map<SchemaObject, string>;
   sdl: string[];
 }
 
 const generateGraphQLTypeFromSchema = (
-  schema: OpenAPIV3_1.SchemaObject,
+  schema: SchemaObject,
   typeName: string,
   collector: TypeCollector,
   keyword: "type" | "input" = "type",
@@ -345,7 +346,7 @@ const generateGraphQLTypeFromSchema = (
   const { definitions, names, sdl } = collector;
 
   if (schema.type === "array") {
-    const items = schema.items as OpenAPIV3_1.SchemaObject | undefined;
+    const items = schema.items as SchemaObject | undefined;
     const element = items && unwrapNullable(items, definitions).schema;
     if (element && hasFields(element)) {
       return `[${generateGraphQLTypeFromSchema(element, typeName, collector, keyword)}]`;
@@ -359,10 +360,7 @@ const generateGraphQLTypeFromSchema = (
     names.set(schema, typeName);
 
     const fields = Object.entries(schema.properties).map(([key, propSchema]) => {
-      const { schema: prop, nullable } = unwrapNullable(
-        propSchema as OpenAPIV3_1.SchemaObject,
-        definitions,
-      );
+      const { schema: prop, nullable } = unwrapNullable(propSchema as SchemaObject, definitions);
       const isRequired = !nullable && (schema.required?.includes(key) ?? false);
       const bang = isRequired ? "!" : "";
 
@@ -377,7 +375,7 @@ const generateGraphQLTypeFromSchema = (
       }
 
       if (prop.type === "array") {
-        const items = prop.items as OpenAPIV3_1.SchemaObject | undefined;
+        const items = prop.items as SchemaObject | undefined;
         const element = items && unwrapNullable(items, definitions).schema;
         if (element && hasFields(element)) {
           const nestedName = generateGraphQLTypeFromSchema(
