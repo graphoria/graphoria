@@ -151,13 +151,13 @@ const FRONTEND_DEPENDENCIES = {
   urql: "5.0.4",
 };
 
-const FRONTEND_DEV_DEPENDENCIES = { "@types/react": "19.3.3", "@types/react-dom": "19.3.0" };
+const FRONTEND_DEV_DEPENDENCIES = { "@types/react": "19.3.4", "@types/react-dom": "19.3.0" };
 
 // The typed REST client, and the generator of its types. Exact: a test holds them to
 // packages/server's own devDependencies, which dependabot bumps. openapi-react-query accepts one
 // minor of openapi-fetch, so those two move together.
 const REST_CLIENT_DEPENDENCIES = {
-  "@tanstack/react-query": "5.108.7",
+  "@tanstack/react-query": "5.108.9",
   "openapi-fetch": "0.17.0",
   "openapi-react-query": "0.5.4",
 };
@@ -174,7 +174,7 @@ export const FRONTEND_SUBSCRIPTION_DEPENDENCIES = {
 // The optional peer TRPC_ENABLED loads, and the app's client, which must match
 // it. Exact: a test holds both to packages/server's own devDependencies, which
 // dependabot bumps.
-const TRPC_VERSION = "11.36.9";
+const TRPC_VERSION = "11.37.2";
 
 type AppAnswers = Pick<InitAnswers, "example" | "frontend" | "rest" | "auth">;
 
