@@ -76,6 +76,34 @@ describe("postgresql poolOptions statement_timeout", () => {
   });
 });
 
+describe("executeQuery", () => {
+  // `unsafe` without parameters is the simple protocol: planned again every time.
+  it("prepares a statement whether or not it has parameters", async () => {
+    const { executeQuery } = await import("./connection");
+    const sent: unknown[] = [];
+
+    databasesConnections["prepared"] = Object.assign(
+      async (template: TemplateStringsArray) => sent.push(["template", ...template.raw]),
+      { unsafe: async (query: string, params: unknown[]) => sent.push(["unsafe", query, params]) },
+    ) as never;
+
+    try {
+      const database = { ...db(), name: "prepared" };
+      await executeQuery("SELECT 1", database, []);
+      await executeQuery("SELECT $1", database, [{ name: "a", type: "Int", required: true }], {
+        a: 7,
+      });
+    } finally {
+      delete databasesConnections["prepared"];
+    }
+
+    expect(sent).toEqual([
+      ["template", "SELECT 1"],
+      ["unsafe", "SELECT $1", [7]],
+    ]);
+  });
+});
+
 type RecordedQuery = { query: string; params: unknown[] | undefined };
 
 // `recorded` takes every statement the reserved connection is sent, `ends`

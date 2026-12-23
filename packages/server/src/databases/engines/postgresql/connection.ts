@@ -67,6 +67,21 @@ export const getPool = async (db: Database) => {
 
 export const getPoolSingleton = async (db: Database) => databasesConnections[db.name] as SQL;
 
+/**
+ * Runs one generated statement as a prepared one. `unsafe` prepares only a
+ * statement with parameters: without any it uses the simple protocol, and
+ * PostgreSQL parses and plans the text again on every call. A tagged template
+ * is prepared either way, and still follows the pool's `prepare` option.
+ */
+const runStatement = <T>(sql: SQL, query: string, params: unknown[]) => {
+  if (params.length > 0) return sql.unsafe<T>(query, params);
+
+  // Bun refuses an enumerable `raw`, which a real template never has.
+  const template = Object.defineProperty([query], "raw", { value: [query] });
+
+  return sql<T>(template as unknown as TemplateStringsArray);
+};
+
 // A timeout other than the pool's own has to be set on a connection, which
 // means pinning one for the duration. Only an override pays for that.
 const executeReserved = async <T>(
@@ -87,7 +102,7 @@ const executeReserved = async <T>(
   try {
     await reserved.unsafe(`SET statement_timeout = ${timeoutMs}`);
 
-    return await reserved.unsafe<T>(query, params);
+    return await runStatement<T>(reserved, query, params);
   } finally {
     // The connection goes back to the pool carrying the pool's default again,
     // not this query's override.
@@ -112,7 +127,7 @@ export const executeQueryFactory =
 
     const result = override
       ? await executeReserved<T>(pool, timeoutMs, query, params)
-      : await pool.unsafe<T>(query, params);
+      : await runStatement<T>(pool, query, params);
 
     if (singleQuery) {
       await pool.close();

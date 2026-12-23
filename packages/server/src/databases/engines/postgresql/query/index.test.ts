@@ -819,7 +819,7 @@ describe("PostgreSQL: Common", () => {
                     ORDER BY
                       t1."product_id" ASC
                     LIMIT
-                      $1
+                      10
                     OFFSET
                       0
                   ) t1,

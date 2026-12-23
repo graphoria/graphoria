@@ -1204,7 +1204,15 @@ export const buildPaginationClauseFp =
         ? null
         : toPositionalPlaceholder(args["limit"], variablesDefinition, dbType);
 
-    const limitClause = limitPlaceholder ?? defaultPage;
+    // PostgreSQL keeps one plan for a prepared statement only when it looks no
+    // dearer than a plan made for the values at hand, and a page size it cannot
+    // see never does: bound, it has the query planned again on every call.
+    const literalLimit =
+      dbType === "pg" && limitPlaceholder && Number.isSafeInteger(requested) && requested! >= 0
+        ? String(requested)
+        : null;
+
+    const limitClause = literalLimit ?? limitPlaceholder ?? defaultPage;
 
     // An aggregate, which may have no limit at all, skips groups without one.
     const hasOffset = grouped

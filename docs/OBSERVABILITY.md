@@ -111,7 +111,7 @@ A statement that runs longer than `SLOW_QUERY_MS` (default `1000`, `0` turns it 
 
 A stored procedure carries `procedure` in place of `sql`, and the commit, the rollback and the constraint check of its transaction each get a record of their own (see [Stored procedure failures](#stored-procedure-failures)). A statement or a stored procedure call that fails after crossing the threshold — one cancelled by `QUERY_TIMEOUT_MS`, say — is recorded too, with `outcome: "error"`. `operation.name` is `null` for an anonymous operation; `fields` still names the root fields it asked for.
 
-Variable values are never recorded, and neither is the GraphQL document: every literal in a document reaches the database as a bound parameter, so the SQL text carries no caller data, but the document itself would. Unlike audit records, slow-query records follow `LOG_LEVEL`, so `LOG_LEVEL=error` silences them.
+Variable values are never recorded, and neither is the GraphQL document: every literal in a document reaches the database as a bound parameter, so the SQL text carries no caller data (on PostgreSQL, only a query's page size), but the document itself would. Unlike audit records, slow-query records follow `LOG_LEVEL`, so `LOG_LEVEL=error` silences them.
 
 ## Stored procedure failures
 
@@ -610,8 +610,8 @@ the operation span and the `cron.tick` span are marked errored too, with the fir
 message's body, a prompt, a model's answer, a tool's arguments or result, a Redis key or argument,
 or a remote URL's path and query string** — a remote span carries the host alone.
 `db.statement` holds the generated SQL in full because every literal in a document is hoisted into a
-bound parameter before it reaches the database, so the statement text carries no caller data. The
-document would carry those literals verbatim, which is why it never appears.
+bound parameter before it reaches the database, so the statement text carries no caller data but, on
+PostgreSQL, a query's page size. The document would carry those literals verbatim, which is why it never appears.
 
 An error's message can quote a caller's value too, so it is not recorded either. An error thrown
 inside a span gives it the status `error` and the attribute `error.type`: the error's code

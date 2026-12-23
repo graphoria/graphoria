@@ -749,10 +749,23 @@ describe("buildPaginationClauseFp page limits", () => {
     ).toBe("");
   });
 
-  it("leaves an explicit limit under the cap bound as a placeholder", () => {
-    expect(buildPaginationClauseFp("pg")(list({ limit: "$l" }), vars("l"), { l: 50 }, limits)).toBe(
-      "LIMIT $1 OFFSET 0",
-    );
+  // Bound, PostgreSQL plans the statement again on every call.
+  it("writes an explicit limit into PostgreSQL's statement, and binds it on the other engines", () => {
+    const clause = (dbType: DatabaseType) =>
+      buildPaginationClauseFp(dbType)(list({ limit: "$l" }), vars("l"), { l: 50 }, limits);
+
+    expect(clause("pg")).toBe("LIMIT 50 OFFSET 0");
+    expect(clause("mysql")).toBe("LIMIT $1 OFFSET 0");
+    expect(clause("sqlite")).toBe("LIMIT $1 OFFSET 0");
+    expect(clause("mssql")).toContain("FETCH NEXT @1 ROWS ONLY");
+  });
+
+  it("binds a limit that is not a page size, for PostgreSQL to refuse", () => {
+    for (const l of ["1; DROP TABLE t", 1.5, -1, 1e21]) {
+      expect(buildPaginationClauseFp("pg")(list({ limit: "$l" }), vars("l"), { l }, null)).toBe(
+        "LIMIT $1 OFFSET 0",
+      );
+    }
   });
 
   it("rejects an explicit limit over the cap, naming MAX_PAGE_SIZE", () => {
@@ -841,13 +854,13 @@ describe("buildPaginationClauseFp page limits", () => {
 
   it("accepts a limit of 0", () => {
     expect(buildPaginationClauseFp("pg")(list({ limit: "$l" }), vars("l"), { l: 0 }, limits)).toBe(
-      "LIMIT $1 OFFSET 0",
+      "LIMIT 0 OFFSET 0",
     );
   });
 
   it("does not enforce the cap when the caller is exempt", () => {
     expect(buildPaginationClauseFp("pg")(list({ limit: "$l" }), vars("l"), { l: 5000 }, null)).toBe(
-      "LIMIT $1 OFFSET 0",
+      "LIMIT 5000 OFFSET 0",
     );
   });
 
@@ -862,7 +875,7 @@ describe("buildPaginationClauseFp page limits", () => {
           maxPageSize: 0,
         },
       ),
-    ).toBe("LIMIT $1 OFFSET 0");
+    ).toBe("LIMIT 5000 OFFSET 0");
   });
 });
 
