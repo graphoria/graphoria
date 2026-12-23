@@ -1,4 +1,4 @@
-import { Database as SQLiteDatabase } from "bun:sqlite";
+import { Database as SQLiteDatabase, type Statement } from "bun:sqlite";
 import { afterAll, afterEach, beforeAll, describe, expect, it, spyOn } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -169,6 +169,59 @@ describe("executeQuery", () => {
     );
 
     expect(result).toEqual({ k: 3, quoted: '"q"' });
+  });
+
+  it("prepares a repeated statement once, and finalizes the ones it no longer keeps", async () => {
+    const prepare = spyOn(databasesConnections[db.name] as SQLiteDatabase, "prepare");
+
+    try {
+      for (const x of [1, 2, 3]) await executeQuery("SELECT $1 AS kept", db, definitions, { x });
+      expect(prepare).toHaveBeenCalledTimes(1);
+
+      const finalize = spyOn(prepare.mock.results[0]!.value as Statement, "finalize");
+      for (let i = 0; i < 200; i++) await executeQuery(`SELECT ${i} AS other`, db);
+      expect(finalize).toHaveBeenCalledTimes(1);
+
+      expect(await executeQuery("SELECT $1 AS kept", db, definitions, { x: 4 })).toEqual([
+        { kept: 4 },
+      ]);
+    } finally {
+      prepare.mockRestore();
+    }
+  });
+
+  // SQLite holds the file open until the last statement on it is finalized.
+  it("lets go of the file when the connection closes", async () => {
+    const closing = { ...sqliteDb(), name: "closing" };
+    const connection = openDatabase(closing);
+    const prepare = spyOn(connection, "prepare");
+    databasesConnections[closing.name] = connection;
+
+    await executeQuery("SELECT 1 AS one", closing);
+    const finalize = spyOn(prepare.mock.results[0]!.value as Statement, "finalize");
+    connection.close();
+    delete databasesConnections[closing.name];
+
+    expect(finalize).toHaveBeenCalledTimes(1);
+  });
+
+  // SQLite itself keeps a statement's bindings from one run to the next.
+  it("never answers with a value an earlier call bound", async () => {
+    const query = "SELECT $1 AS a, $2 AS b";
+    await executeQuery(query, db, definitions, { x: "secret", y: "secret" });
+
+    for (const values of [{}, { x: undefined, y: undefined }, { x: null, y: null }]) {
+      expect(await executeQuery(query, db, definitions, values)).toEqual([{ a: null, b: null }]);
+    }
+    expect(await executeQuery(query, db, [], {})).toEqual([{ a: null, b: null }]);
+  });
+
+  it("runs a kept statement again after a call to it failed", async () => {
+    const query = "SELECT json($1) AS value";
+    await executeQuery(query, db, definitions, { x: "1" });
+    await expect(executeQuery(query, db, definitions, { x: "{" })).rejects.toThrow("malformed");
+
+    expect(await executeQuery(query, db, definitions, { x: "2" })).toEqual([{ value: "2" }]);
   });
 });
 
