@@ -5,15 +5,28 @@ import { join } from "node:path";
 
 /**
  * A project that emits declarations for its `graphoria.ts` (`declaration` or
- * `composite`) has to name every type `operation()` returns, through the
- * package's `exports`. The repo's own type-check cannot see a miss: a relative
+ * `composite`) has to name every type `operation()` and `cron()` return, through
+ * the package's `exports`. The repo's own type-check cannot see a miss: a relative
  * import can always name a type.
  */
 
 const SERVER_ROOT = join(import.meta.dir, "..", "..");
 const REPO_ROOT = join(SERVER_ROOT, "..", "..");
 
-const CONSUMER = `import type { ConfigurationFn } from "@graphoria/server/config";
+const CONSUMER = `import { cron } from "@graphoria/server/config";
+import type { ConfigurationFn } from "@graphoria/server/config";
+
+declare const Report: {
+  readonly kind: "Document";
+  __apiType?: (variables: { after: number }) => { items: { id: number }[] };
+};
+
+export const report = cron({
+  name: "report",
+  pattern: "0 8 * * *",
+  query: Report,
+  variables: { after: 10 },
+});
 
 export default (({ operation, z }) => {
   const listItems = operation({
@@ -29,6 +42,7 @@ export default (({ operation, z }) => {
       listItems,
       slowItems: { ...listItems, timeout: 5 },
     },
+    cron: [report, { ...report, name: "report-utc", timezone: "UTC" }],
   };
 }) satisfies ConfigurationFn;
 `;
@@ -76,7 +90,7 @@ afterAll(async () => {
 });
 
 describe("declaration emit of a configuration", () => {
-  it("names operation()'s types through @graphoria/server/config", async () => {
+  it("names operation()'s and cron()'s types through @graphoria/server/config", async () => {
     const tsc = Bun.spawn([join(SERVER_ROOT, "node_modules", ".bin", "tsc"), "-p", dir], {
       stdout: "pipe",
       stderr: "pipe",
@@ -87,5 +101,6 @@ describe("declaration emit of a configuration", () => {
 
     const declaration = await Bun.file(join(dir, "out", "graphoria.d.ts")).text();
     expect(declaration).toContain('import("@graphoria/server/config").OperationTypes<');
+    expect(declaration).toContain('import("@graphoria/server/config").TypedCronJob<');
   }, 60_000);
 });

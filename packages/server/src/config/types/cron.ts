@@ -27,7 +27,7 @@ export type TickContext<TVariables = DefaultVariables> = {
 /**
  * Cron job tick callback
  */
-export type CronTickCallback<TVariables = Record<string, unknown>> = (
+export type CronTickCallback<TVariables = Record<string, unknown>, TData = unknown> = (
   options: {
     gqlQuery: <TReturn = unknown>(
       query: string,
@@ -39,7 +39,7 @@ export type CronTickCallback<TVariables = Record<string, unknown>> = (
     repository: Record<string, unknown>;
   },
   context: TickContext<TVariables>,
-  response?: { data: unknown; errors?: unknown[] },
+  response?: { data: TData; errors?: unknown[] },
 ) => Promise<void> | void;
 
 /**
@@ -132,23 +132,25 @@ export const TypedCronJobZod = createTypedCronJobZod();
 export type CronJobType = z.input<typeof TypedCronJobZod>;
 
 /**
- * Typed cron job definition
+ * Typed cron job definition: what `cron()` returns, with its query as text
  */
-export type TypedCronJob<TVariables = DefaultVariables> = Omit<
+export type TypedCronJob<TVariables = DefaultVariables, TData = unknown> = Omit<
   CronJobType,
-  "variables" | "onTick"
+  "query" | "variables" | "onTick"
 > & {
+  query?: string;
   variables?: TVariables;
-  onTick?: CronTickCallback<TVariables>;
+  onTick?: CronTickCallback<TVariables, TData>;
 };
 
 /**
  * Cron job configuration, as a configuration's `cron` lists it
  */
 export type CronJobConfig<TVariables = DefaultVariables> = Omit<
-  TypedCronJob<TVariables>,
-  "onTick"
+  CronJobType,
+  "variables" | "onTick"
 > & {
+  variables?: TVariables;
   // A method, whose parameters compare both ways: a job that `cron()` typed would
   // not fit among the untyped ones otherwise.
   onTick?(
