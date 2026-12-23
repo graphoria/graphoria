@@ -20,8 +20,6 @@ let dir: string;
 let engine: Awaited<ReturnType<typeof import("../index").createGraphQLEngine>>;
 // What `parseErrors`'s handler got from caller.gqlQuery, per document.
 const parseAnswers: unknown[] = [];
-// What `gqlText`'s handler got from gqlQuery.
-const gqlTextAnswers: unknown[] = [];
 
 const configure = (({ operation, z }) => {
   const items = z.object({ main_items: z.array(z.object({ id: z.number() })) });
@@ -110,7 +108,7 @@ const configure = (({ operation, z }) => {
         input: z.object({ text: z.string() }),
         graphql: {},
         handler: async ({ gqlQuery }, { text }) => {
-          gqlTextAnswers.push(await gqlQuery(text));
+          await gqlQuery(text);
           return true;
         },
       }),
@@ -274,13 +272,10 @@ describe("the gqlQuery handed to handlers and init", () => {
     },
   );
 
-  it("answers a document that holds no operation with no data", async () => {
-    gqlTextAnswers.length = 0;
-
-    expect(
-      await as(ana, 'mutation { gqlText(input: { text: "fragment Ids on main_items { id }" }) }'),
-    ).toEqual({ data: { gqlText: true } });
-    expect(gqlTextAnswers).toEqual([{ data: {} }]);
+  it("rejects a document that holds no operation", async () => {
+    await expect(
+      as(ana, 'mutation { gqlText(input: { text: "fragment Ids on main_items { id }" }) }'),
+    ).rejects.toThrow("gqlQuery got a document that holds no operation, so it has nothing to run");
   });
 
   it("runs a document without one as it did, unvalidated", async () => {

@@ -48,7 +48,7 @@ const assertParses = (config: CronJob) => {
   }
 };
 
-// Every tick of the job would answer `{ data: {} }`, and report nothing wrong.
+// Every tick of the job would fail on this too.
 const assertHoldsOperation = (config: CronJob) => {
   if (config.query === undefined) return;
   const { definitions } = parse(config.query);

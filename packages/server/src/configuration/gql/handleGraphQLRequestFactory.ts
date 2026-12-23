@@ -1129,8 +1129,12 @@ export const handleGraphQLRequestFactory = (
     variables?: Record<string, unknown>,
     req?: BunRequest,
   ) => {
-    // Throws graphql-js's syntax error, which the handler answers as { data: {} }.
-    if (!getCacheEntry(query)) parse(query);
+    // The handler answers { data: {} } for a document that does not parse, whose
+    // syntax error `parse` throws here, and for one that holds no operation.
+    const { definitions } = getCacheEntry(query)?.document ?? parse(query);
+    if (!definitions.some(({ kind }) => kind === Kind.OPERATION_DEFINITION)) {
+      throw new Error("gqlQuery got a document that holds no operation, so it has nothing to run");
+    }
 
     const literal = sessionLiteralOf(query);
     if (literal) {
