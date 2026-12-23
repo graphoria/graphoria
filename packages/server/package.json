@@ -67,6 +67,11 @@
       "bun": "./src/trpc/index.ts",
       "import": "./src/trpc/index.ts"
     },
+    "./graphql-files": {
+      "types": "./dist/src/graphqlFiles/index.d.ts",
+      "bun": "./src/graphqlFiles/index.ts",
+      "import": "./src/graphqlFiles/index.ts"
+    },
     "./package.json": "./package.json"
   },
   "scripts": {
@@ -104,21 +109,27 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@gql.tada/content-mapper": "0.2.0",
     "@tanstack/react-query": "5.108.9",
     "@trpc/client": "11.37.2",
     "@trpc/server": "11.37.2",
     "@types/mssql": "12.3.2",
+    "gql.tada": "1.11.7",
     "openapi-fetch": "0.17.0",
     "openapi-react-query": "0.5.4",
     "openapi-typescript": "7.13.0"
   },
   "peerDependencies": {
+    "@gql.tada/content-mapper": "^0.2.0",
     "@graphoria/ai": "0.8.2",
     "@graphoria/queues": "0.8.2",
     "@trpc/server": "^11.28.0",
-    "typescript": "^6.0.0"
+    "typescript": "^6.0.0 || ^7.1.0"
   },
   "peerDependenciesMeta": {
+    "@gql.tada/content-mapper": {
+      "optional": true
+    },
     "@graphoria/ai": {
       "optional": true
     },

@@ -99,11 +99,15 @@ export const DEFAULT_PORTS: HostPorts = {
 export const PROJECT_FILES = [
   "package.json",
   "tsconfig.json",
+  "bunfig.toml",
+  "graphql.ts",
   "graphoria.ts",
   "repository.ts",
   "index.ts",
   ".env",
   ".gitignore",
+  ".vscode/settings.json",
+  ".vscode/extensions.json",
   "Dockerfile",
   ".dockerignore",
   "docker-compose.yml",
@@ -111,11 +115,10 @@ export const PROJECT_FILES = [
 ] as const;
 
 export const FRONTEND_FILES = [
-  "bunfig.toml",
   "web/index.html",
   "web/frontend.tsx",
   "web/App.tsx",
-  "web/graphql.ts",
+  "web/queries.graphql",
   "web/styles.css",
 ] as const;
 
@@ -138,13 +141,21 @@ export const GRAFANA_FILES = ["grafana/datasources.yml"] as const;
 export const seedSchema = ({ database, dbName }: Pick<InitAnswers, "database" | "dbName">) =>
   ({ pg: "public", mysql: dbName, mssql: "dbo", sqlite: "main" })[database];
 
+// What types the queries, and reads a .graphql file for TypeScript and for Bun. Runtime
+// dependencies: the image installs with --production, and graphoria.ts imports both. Exact: a
+// test holds them to packages/server's own devDependencies, which dependabot bumps.
+const GRAPHQL_DEPENDENCIES = { "@gql.tada/content-mapper": "0.2.0", "gql.tada": "1.11.7" };
+
+// The first version that reads a .graphql file is 7.1. A test holds the range to the version the
+// scaffolds are type-checked with, the root's typescript-7.
+const TYPESCRIPT = "^7.1.2";
+
 // Exact versions. A test holds React and Tailwind to packages/playgrounds, which
-// dependabot bumps; urql and gql.tada are bumped here by hand. Runtime
-// dependencies, not dev: the image installs with --production and Bun bundles
-// the app when the server starts.
+// dependabot bumps; urql is bumped here by hand. Runtime dependencies, not dev:
+// the image installs with --production and Bun bundles the app when the server
+// starts.
 const FRONTEND_DEPENDENCIES = {
   "bun-plugin-tailwind": "0.1.2",
-  "gql.tada": "1.11.3",
   react: "19.3.1",
   "react-dom": "19.3.1",
   tailwindcss: "4.3.5",
@@ -162,7 +173,13 @@ const REST_CLIENT_DEPENDENCIES = {
   "openapi-react-query": "0.5.4",
 };
 
-const REST_CLIENT_DEV_DEPENDENCIES = { "openapi-typescript": "7.13.0" };
+// openapi-typescript needs the JavaScript API that TypeScript 7 dropped, so `typescript` is 6 here.
+// Its package brings no `tsc`, which stays that of 7.
+const REST_CLIENT_DEV_DEPENDENCIES = {
+  "@typescript/native": `npm:typescript@${TYPESCRIPT}`,
+  "openapi-typescript": "7.13.0",
+  typescript: "npm:@typescript/typescript6@^6.0.2",
+};
 
 // The queue demo's websocket subscription client; urql core already rides
 // along as urql's dependency, declared here because App.tsx imports it.
@@ -196,21 +213,34 @@ export const configuresAnonymous = ({
 
 const SIGNED_IN_ROLES: Record<ExampleId, string> = { books: "editor", helpdesk: "agent" };
 
-// The role whose schema types the app's queries and whose OpenAPI document types its REST calls:
-// the anonymous one, or with --auth the one that holds everything the app sends.
-const appRole = ({ example, auth }: Pick<InitAnswers, "example" | "auth">) =>
-  auth ? SIGNED_IN_ROLES[example] : "anonymous";
+/**
+ * The role whose schema types the project's queries and whose OpenAPI document types its REST calls.
+ *
+ * With --auth it holds everything the app sends. Without it that is the anonymous role, or the
+ * superadmin where graphoria.ts grants the anonymous one nothing.
+ */
+export const appRole = (answers: Pick<InitAnswers, "example" | "auth" | "frontend">): string => {
+  if (answers.auth) return SIGNED_IN_ROLES[answers.example];
+  return configuresAnonymous(answers) ? "anonymous" : "superadmin";
+};
+
+/**
+ * The file graphoria.ts imports the query of its cached operation from.
+ *
+ * The books example has that operation with --redis only.
+ */
+export const serverQueryFile = ({
+  example,
+  redis,
+}: Pick<InitAnswers, "example" | "redis">): string | undefined => {
+  if (example === "helpdesk") return "tickets.graphql";
+  return redis ? "books.graphql" : undefined;
+};
 
 const typesScript = (answers: AppAnswers) =>
-  [
-    "graphoria codegen",
-    ...(answers.frontend ? ["gql-tada generate output"] : []),
-    ...(hasRestClient(answers)
-      ? [
-          `openapi-typescript .graphoria/openapi/openapi_${appRole(answers)}.json -o web/openapi-env.d.ts`,
-        ]
-      : []),
-  ].join(" && ");
+  hasRestClient(answers)
+    ? `graphoria codegen && openapi-typescript .graphoria/openapi/openapi_${appRole(answers)}.json -o web/openapi-env.d.ts`
+    : "graphoria codegen";
 
 const startDatabase = (compose: string[]): Step => ({
   doing: "Starting the database",
@@ -234,23 +264,17 @@ const DATABASE_UP: Record<ProjectValues["database"], (compose: string[]) => Step
 };
 
 /**
- * What runs the project in Docker: bun run up's steps where the project has the script.
+ * What runs the project in Docker: bun run up's steps.
  *
  * Quiet for the script: Docker prints only its errors, though a failed build's error then leaves
  * out the build's log. init runs the steps loud, since it holds their output back and prints it
  * only for the step that fails.
  */
 export const upSteps = (
-  { database, frontend, trpc }: Pick<ProjectValues, "database" | "frontend" | "trpc">,
+  { database }: Pick<ProjectValues, "database">,
   { quiet = false } = {},
 ): Step[] => {
   const compose = ["docker", "compose", ...(quiet ? ["--progress", "quiet"] : [])];
-  const everything: Step = {
-    doing: "Building and starting the containers",
-    done: "Built and started the containers",
-    command: [...compose, "up", "-d", "--build"],
-  };
-  if (!frontend && !trpc) return [everything];
   return [
     ...DATABASE_UP[database](compose),
     {
@@ -258,7 +282,11 @@ export const upSteps = (
       done: "Generated schemas, OpenAPI documents and types",
       command: ["bun", "run", ...(quiet ? ["--silent"] : []), "types"],
     },
-    everything,
+    {
+      doing: "Building and starting the containers",
+      done: "Built and started the containers",
+      command: [...compose, "up", "-d", "--build"],
+    },
   ];
 };
 
@@ -275,12 +303,11 @@ export const packageJson = (
       scripts: {
         dev: "bun --watch index.ts",
         start: "bun index.ts",
-        ...((values.frontend || values.trpc) && {
-          types: typesScript(values),
-          up: upSteps(values, { quiet: true })
-            .map(({ command }) => command.join(" "))
-            .join(" && "),
-        }),
+        types: typesScript(values),
+        "type-check": "tsc --runExternalCode",
+        up: upSteps(values, { quiet: true })
+          .map(({ command }) => command.join(" "))
+          .join(" && "),
       },
       dependencies: {
         "@graphoria/server": `^${graphoria}`,
@@ -289,6 +316,7 @@ export const packageJson = (
         ...(values.auth && values.frontend && { "@graphoria/react": `^${graphoria}` }),
         ...(values.trpc && values.auth && values.frontend && { "@trpc/client": TRPC_VERSION }),
         ...(values.trpc && { "@trpc/server": TRPC_VERSION }),
+        ...GRAPHQL_DEPENDENCIES,
         ...(values.frontend && FRONTEND_DEPENDENCIES),
         ...(values.frontend && values.rabbitmq && FRONTEND_SUBSCRIPTION_DEPENDENCIES),
         ...(hasRestClient(values) && REST_CLIENT_DEPENDENCIES),
@@ -297,48 +325,65 @@ export const packageJson = (
       devDependencies: {
         "@types/bun": "latest",
         ...(values.frontend && FRONTEND_DEV_DEPENDENCIES),
-        ...(hasRestClient(values) && REST_CLIENT_DEV_DEPENDENCIES),
-        typescript: "^6.0.0",
+        ...(hasRestClient(values) ? REST_CLIENT_DEV_DEPENDENCIES : { typescript: TYPESCRIPT }),
       },
     },
     null,
     2,
   ) + "\n";
 
-export const TSCONFIG = `{
-  "compilerOptions": {
-    "lib": ["ESNext"],
-    "target": "ESNext",
-    "module": "ESNext",
-    "moduleResolution": "bundler",
-    "types": ["bun"],
-    "strict": true,
-    "skipLibCheck": true,
-    "noEmit": true
-  }
-}
+const FRONTEND_COMPILER_OPTIONS = `    "jsx": "react-jsx",
+    "allowImportingTsExtensions": true,
 `;
 
-export const tsconfigFrontend = (values: ProjectValues) => `{
+export const tsconfig = (values: ProjectValues) => `{
   "compilerOptions": {
-    "lib": ["ESNext", "DOM"],
+    "lib": [${values.frontend ? '"ESNext", "DOM"' : '"ESNext"'}],
     "target": "ESNext",
     "module": "ESNext",
     "moduleResolution": "bundler",
     "types": ["bun"],
-    "jsx": "react-jsx",
-    "allowImportingTsExtensions": true,
-    "strict": true,
+${values.frontend ? FRONTEND_COMPILER_OPTIONS : ""}    "strict": true,
 ${hasRestClient(values) ? '    "noUncheckedIndexedAccess": true,\n' : ""}    "skipLibCheck": true,
     "noEmit": true,
     "plugins": [
       {
         "name": "gql.tada/ts-plugin",
-        "schema": "./.graphoria/schemas/schema_${appRole(values)}.graphql",
-        "tadaOutputLocation": "./web/graphql-env.d.ts"
+        "schema": "./.graphoria/schemas/schema_${appRole(values)}.graphql"
       }
     ]
-  }
+  },
+  "contentMappers": [
+    {
+      "package": "@gql.tada/content-mapper",
+      "options": { "module": "./graphql.js" }
+    }
+  ]
+}
+`;
+
+export const graphqlTs = (values: ProjectValues) => `import { initGraphQLTada } from "gql.tada";
+
+// \`bun run types\` writes this file, from the database, with no server running.
+import type { introspection } from "./.graphoria/schemas/schema_${appRole(values)}.graphql";
+
+export const graphql = initGraphQLTada<{ introspection: introspection }>();
+`;
+
+export const VSCODE_SETTINGS = `{
+  // VS Code's own TypeScript is version 6, which cannot read an import of a .graphql file.
+  // extensions.json, next to this file, recommends the extension that brings version 7.
+  "js/ts.experimental.useTsgo": true
+}
+`;
+
+export const VSCODE_EXTENSIONS = `{
+  "recommendations": [
+    // TypeScript 7.
+    "TypeScriptTeam.native-preview",
+    // Hints inside the queries.
+    "0no-co.vscode-graphqlsp"
+  ]
 }
 `;
 
@@ -499,20 +544,16 @@ const GITIGNORE = `node_modules
 .env
 `;
 
-// .graphoria holds what `bun run types` generates: the schemas and the OpenAPI documents.
-const GITIGNORE_GENERATED = `${GITIGNORE}.graphoria
-`;
-
 // The database file and the journals SQLite writes beside it.
 const SQLITE_FILES = `*.db
 *.db-*
 `;
 
-export const gitignore = ({ database, frontend, trpc }: ProjectValues) =>
-  `${frontend || trpc ? GITIGNORE_GENERATED : GITIGNORE}${database === "sqlite" ? SQLITE_FILES : ""}`;
+export const gitignore = ({ database }: ProjectValues) =>
+  `${GITIGNORE}${database === "sqlite" ? SQLITE_FILES : ""}`;
 
-export const dockerignore = ({ database, frontend, trpc }: ProjectValues) =>
-  `${DOCKERIGNORE}${frontend || trpc ? ".graphoria\n" : ""}${database === "sqlite" ? SQLITE_FILES : ""}`;
+export const dockerignore = ({ database }: ProjectValues) =>
+  `${DOCKERIGNORE}${database === "sqlite" ? SQLITE_FILES : ""}`;
 
 // The Compose volume mounts at /app/data, and the runtime user writes the
 // database file there.
@@ -549,6 +590,8 @@ node_modules
 .env
 .env.*
 *.md
+# What \`graphoria codegen\` writes: the server does not read it.
+.graphoria
 `;
 
 const PG_SERVICE = `  db:
@@ -922,12 +965,25 @@ providers:
       path: /etc/grafana/dashboards
 `;
 
-// The seed books. With --auth each row carries its status; the drafts come last,
-// so the published books keep the ids they have without --auth.
-export const BUNFIG = `# Bun.serve bundles web/ with Tailwind.
+const BUNFIG_FRONTEND = `
+# Bun.serve bundles web/ with Tailwind, and with the .graphql files the app imports.
 [serve.static]
-plugins = ["bun-plugin-tailwind"]
+plugins = ["bun-plugin-tailwind", "@graphoria/server/graphql-files"]
 `;
+
+export const bunfig = ({
+  frontend,
+}: Pick<ProjectValues, "frontend">) => `# Loads the .graphql files the server imports.
+preload = ["@graphoria/server/graphql-files"]
+
+# Without this, \`bun run dev\` misses a .graphql file that an editor replaces when it saves.
+[loader]
+".graphql" = "text"
+
+# \`bun test\` does not read the preload above.
+[test]
+preload = ["@graphoria/server/graphql-files"]
+${frontend ? BUNFIG_FRONTEND : ""}`;
 
 export const indexHtml = ({ name }: ProjectValues) => `<!doctype html>
 <html lang="en">
@@ -997,6 +1053,13 @@ export const queryClient = new QueryClient({
 export const REST_PROVIDER_IMPORT = `import { QueryClientProvider } from "@tanstack/react-query";\n`;
 export const REST_QUERY_CLIENT_IMPORT = `import { queryClient } from "./api.ts";\n`;
 export const REST_HOOKS_IMPORT = `import { $api } from "./api.ts";\n`;
+
+/** web/App.tsx's import of the operations in web/queries.graphql. */
+export const queriesImport = (queries: string) => {
+  const operations = queries.matchAll(/^(?:query|mutation|subscription) (\w+)/gm);
+  const names = Array.from(operations, ([, name]) => name).sort();
+  return `import { ${names.join(", ")} } from "./queries.graphql";\n`;
+};
 
 /** web/frontend.tsx's <App />, inside the provider its REST hooks read their client from. */
 export const appElement = (values: ProjectValues, indent: string) =>

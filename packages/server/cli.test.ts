@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { version } from "./package.json";
+import { devDependencies, version } from "./package.json";
 import { isPortFree, USAGE } from "./src/cli/init";
 import { SPINNER } from "./src/cli/progress";
 
@@ -224,15 +224,24 @@ describe("cli init", () => {
     ".dockerignore",
     ".env",
     ".gitignore",
+    ".vscode",
     "Dockerfile",
+    "bunfig.toml",
     "docker-compose.yml",
     "graphoria.ts",
+    "graphql.ts",
     "index.ts",
     "package.json",
     "repository.ts",
     "seed.sql",
     "tsconfig.json",
   ];
+
+  // What types the queries of every project.
+  const GRAPHQL_DEPENDENCIES = {
+    "@gql.tada/content-mapper": devDependencies["@gql.tada/content-mapper"],
+    "gql.tada": devDependencies["gql.tada"],
+  };
 
   const init = async (
     args: string[],
@@ -353,7 +362,7 @@ describe("cli init", () => {
     cwds.push(cwd);
 
     expect(result.exitCode).toBe(0);
-    expect((await readdir(cwd)).sort()).toEqual([...FILES, "bunfig.toml", "web"].sort());
+    expect((await readdir(cwd)).sort()).toEqual([...FILES, "web"].sort());
     const values = await env(cwd);
     expect(values.ADMIN_SECRET).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(values.JWT_SECRET).toMatch(/^[A-Za-z0-9_-]{43}$/);
@@ -423,12 +432,13 @@ describe("cli init", () => {
     expect((await readdir(cwd, { recursive: true })).sort()).toEqual(
       [
         ...FILES,
-        "bunfig.toml",
+        ".vscode/extensions.json",
+        ".vscode/settings.json",
         "web",
         "web/App.tsx",
         "web/frontend.tsx",
-        "web/graphql.ts",
         "web/index.html",
+        "web/queries.graphql",
         "web/styles.css",
       ].sort(),
     );
@@ -469,12 +479,13 @@ describe("cli init", () => {
     expect((await readdir(cwd, { recursive: true })).sort()).toEqual(
       [
         ...FILES,
-        "bunfig.toml",
+        ".vscode/extensions.json",
+        ".vscode/settings.json",
         "web",
         "web/App.tsx",
         "web/frontend.tsx",
-        "web/graphql.ts",
         "web/index.html",
+        "web/queries.graphql",
         "web/styles.css",
       ].sort(),
     );
@@ -484,7 +495,9 @@ describe("cli init", () => {
     expect(config).toContain("addBook: operation.typed<Repository>()(");
     expect(config).toContain('queues.sendMessage("events_bookAdded"');
     expect(config).toContain('operations: ["addBook"]');
-    expect(await readFile(join(cwd, "web", "App.tsx"), "utf8")).toContain("events_onBookAdded");
+    expect(await readFile(join(cwd, "web", "queries.graphql"), "utf8")).toContain(
+      "events_onBookAdded",
+    );
   });
 
   it("scaffolds RabbitMQ and the AI agent with --rabbitmq --ai", async () => {
@@ -501,6 +514,7 @@ describe("cli init", () => {
     expect(result.exitCode).toBe(0);
     const pkg = JSON.parse(await readFile(join(cwd, "package.json"), "utf8"));
     expect(pkg.dependencies).toEqual({
+      ...GRAPHQL_DEPENDENCIES,
       "@graphoria/server": `^${version}`,
       "@graphoria/queues": `^${version}`,
       "@graphoria/ai": `^${version}`,
@@ -532,6 +546,7 @@ describe("cli init", () => {
 
     expect(result.exitCode).toBe(0);
     expect(JSON.parse(await readFile(join(cwd, "package.json"), "utf8")).dependencies).toEqual({
+      ...GRAPHQL_DEPENDENCIES,
       "@graphoria/server": `^${version}`,
       "@graphoria/ai": `^${version}`,
     });
@@ -579,7 +594,7 @@ describe("cli init", () => {
     expect(values.CACHE_STORE).toBeUndefined();
     const compose = Bun.YAML.parse(await readFile(join(cwd, "docker-compose.yml"), "utf8"));
     expect(Object.keys(compose.services).sort()).toEqual(["db", "graphoria", "redis"]);
-    expect((await readdir(cwd)).sort()).toEqual(FILES);
+    expect((await readdir(cwd)).sort()).toEqual([...FILES, "books.graphql"].sort());
     expect(result.stdout.toString()).toContain("auth token store");
     expect(result.stdout.toString()).toContain("/rest/books");
   });
@@ -603,8 +618,9 @@ describe("cli init", () => {
     ].map((match) => match[2]!);
     expect(passwords).toHaveLength(2);
     expect((await env(cwd)).AUTH_STORE).toBe("memory");
-    for (const name of await readdir(cwd)) {
-      const text = await readFile(join(cwd, name), "utf8");
+    for (const entry of await readdir(cwd, { recursive: true, withFileTypes: true })) {
+      if (!entry.isFile()) continue;
+      const text = await readFile(join(entry.parentPath, entry.name), "utf8");
       for (const password of passwords) expect(text).not.toContain(password);
     }
   });
@@ -624,6 +640,7 @@ describe("cli init", () => {
     expect(result.exitCode).toBe(0);
     const pkg = JSON.parse(await readFile(join(cwd, "package.json"), "utf8"));
     expect(Object.keys(pkg.dependencies).sort()).toEqual([
+      "@gql.tada/content-mapper",
       "@graphoria/ai",
       "@graphoria/queues",
       "@graphoria/server",
@@ -661,6 +678,38 @@ describe("cli init", () => {
     expect(result.stderr.toString()).toContain("web/App.tsx");
     expect((await readdir(cwd, { recursive: true })).sort()).toEqual(["web", "web/App.tsx"]);
     expect(await readFile(join(cwd, "web", "App.tsx"), "utf8")).toBe("mine");
+  });
+
+  it.each([
+    { file: "tickets.graphql", args: ["--example", "helpdesk"] },
+    { file: "tickets.graphql", args: ["--example", "helpdesk", "--no-frontend"] },
+    { file: "books.graphql", args: ["--redis"] },
+  ])("writes nothing when the $file it would create exists, with $args", async ({ file, args }) => {
+    const { cwd, result } = await init(
+      ["--yes", ...args, "--no-install"],
+      undefined,
+      {},
+      { [file]: "mine" },
+    );
+    cwds.push(cwd);
+
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr.toString()).toContain(`  ${file}\n`);
+    expect(await readdir(cwd)).toEqual([file]);
+    expect(await readFile(join(cwd, file), "utf8")).toBe("mine");
+  });
+
+  it("leaves books.graphql alone without --redis", async () => {
+    const { cwd, result } = await init(
+      ["--yes", "--no-install"],
+      undefined,
+      {},
+      { "books.graphql": "mine" },
+    );
+    cwds.push(cwd);
+
+    expect(result.exitCode).toBe(0);
+    expect(await readFile(join(cwd, "books.graphql"), "utf8")).toBe("mine");
   });
 
   it("writes nothing when the tRPC client it would create exists, with --auth --frontend --trpc", async () => {
@@ -843,6 +892,26 @@ describe("cli init", () => {
     expect(result.stderr.toString()).toContain("repository.ts");
     expect(await readdir(cwd)).toEqual(["repository.ts"]);
     expect(await readFile(join(cwd, "repository.ts"), "utf8")).toBe("mine");
+  });
+
+  it("writes nothing when .vscode/settings.json exists", async () => {
+    const { cwd, result } = await init(
+      ["--yes", "--no-install"],
+      undefined,
+      {},
+      {
+        ".vscode/settings.json": "mine",
+      },
+    );
+    cwds.push(cwd);
+
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr.toString()).toContain("  .vscode/settings.json\n");
+    expect((await readdir(cwd, { recursive: true })).sort()).toEqual([
+      ".vscode",
+      ".vscode/settings.json",
+    ]);
+    expect(await readFile(join(cwd, ".vscode", "settings.json"), "utf8")).toBe("mine");
   });
 
   it("reads no answers from a pipe, writing nothing", async () => {
@@ -1178,26 +1247,6 @@ describe("cli init", () => {
       "docker compose up -d --build",
     ]);
     expect(result.stdout.toString()).toContain("✓ Started the database");
-  });
-
-  it("runs docker compose up -d --build with --up when the project has no up script", async () => {
-    const bin = await fakeBun();
-    const { cwd, result } = await init(
-      ["--yes", "--database", "sqlite", "--no-rabbitmq", "--no-auth", "--no-frontend", "--up"],
-      undefined,
-      {
-        PATH: `${bin}:${process.env.PATH}`,
-      },
-    );
-    cwds.push(cwd);
-
-    expect(result.exitCode).toBe(0);
-    expect(await calls(bin)).toEqual([
-      ...DOCKER_CHECKS,
-      "bun install --silent --no-env-file",
-      "docker compose up -d --build",
-    ]);
-    expect(result.stdout.toString()).toContain("✓ Built and started the containers");
   });
 
   it.each([

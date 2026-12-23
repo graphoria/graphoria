@@ -5,7 +5,6 @@ import type { ProjectValues, Versions } from "../core";
 import { GRAFANA_DASHBOARD } from "../../grafanaDashboard";
 import { EMPTY_OPERATION_TYPES } from "../../operationTypes";
 import {
-  BUNFIG,
   FRONTEND_FILES,
   GRAFANA_DASHBOARD_PROVIDER,
   INDEX,
@@ -17,21 +16,25 @@ import {
   REST_QUERY_CLIENT_IMPORT,
   SERVER_CONNECTION,
   STYLES,
-  TSCONFIG,
+  VSCODE_EXTENSIONS,
+  VSCODE_SETTINGS,
   apiTs,
   appElement,
+  bunfig,
   dockerCompose,
   dockerfile,
   dockerignore,
   dotEnv,
   gitignore,
   grafanaDatasources,
+  graphqlTs,
   hasRestClient,
   indexHtml,
   packageJson,
+  queriesImport,
   seedSchema,
   trpcSurface,
-  tsconfigFrontend,
+  tsconfig,
 } from "../core";
 
 export type { ExampleId, InitAnswers, ProjectValues, Versions } from "../core";
@@ -344,19 +347,21 @@ const booksCaller = ({ auth, frontend }: ProjectValues) => {
   return frontend ? "" : " Call it with the admin secret.";
 };
 
-// gql.tada comes with --frontend only; without it, graphoria-env.d.ts types the
-// plain string.
-const booksQuery = (values: ProjectValues) => {
-  const query = `"query { ${seedSchema(values)}_books(orderBy: { published_year: DESC }) { id title published_year } }"`;
-  return values.frontend ? `graphql(\n        ${query},\n      )` : query;
-};
+const booksGraphql = (values: ProjectValues) => `query Books {
+  ${seedSchema(values)}_books(orderBy: { published_year: DESC }) {
+    id
+    title
+    published_year
+  }
+}
+`;
 
 const BOOKS_OPERATION = (
   values: ProjectValues,
 ) => `    // GET /rest/books answers from this process first, then from Redis, and runs
     // the query again once the entry is 10 seconds old.${booksCaller(values)}
     books: operation({
-      query: ${booksQuery(values)},
+      query: Books,
       rest: { path: "/books", method: "GET" },
 ${trpcSurface(values)}      cache: { ttl: 10_000, max: 100 },
     }),
@@ -485,8 +490,8 @@ const graphoriaConfig = (
 ) => `${values.trpc ? '// The output types of the plain-string operations, which bun run types writes.\nimport type {} from "./graphoria-env";\n' : ""}import { operation, ${values.virtualColumns ? "virtualColumnExpression, " : ""}z } from "@graphoria/server/config";
 import type { ConfigurationFn } from "@graphoria/server/config";
 
-import { createRepository, type Repository } from "./repository";
-${values.frontend && values.redis ? 'import { graphql } from "./web/graphql";\n' : ""}
+${values.redis ? 'import { Books } from "./books.graphql";\n' : ""}import { createRepository, type Repository } from "./repository";
+
 // Bun loads these from .env; in Docker Compose they come from the environment.
 const env = (name: string) => {
   const value = process.env[name];
@@ -517,6 +522,8 @@ ${values.database === "sqlite" ? SQLITE_CONNECTION : SERVER_CONNECTION}${values.
 ${values.rabbitmq ? queueConfig(values) : ""}${values.ai || values.mcp ? aiConfig(values) : ""}${values.redis ? CACHES_CONFIG : ""}${operationsConfig(values)}${values.cron ? cronConfig(values) : ""}${values.auth ? authConfig(values) : values.frontend ? anonymousGrant(values) : ""}})) satisfies ConfigurationFn;
 `;
 
+// The seed books. With --auth each row carries its status; the drafts come last,
+// so the published books keep the ids they have without --auth.
 const BOOK_ROWS = `INSERT INTO books (title, published_year, author_id) VALUES
   ('A Wizard of Earthsea', 1968, 1),
   ('The Left Hand of Darkness', 1969, 1),
@@ -828,20 +835,94 @@ if (import.meta.hot) {
 }
 `;
 
-// With RabbitMQ the list refreshes when the queued book-added event arrives.
-const BOOK_ADDED_SUBSCRIPTION = `
-// A message is an event, not a state: its arrival just re-fetches the list.
-const BookAddedSubscription = graphql(\`
-  subscription OnBookAdded {
-    events_onBookAdded {
+const authorsQuery = (schema: string) => `query Authors {
+  ${schema}_authors(orderBy: [{ id: ASC }]) {
+    id
+    name
+    ${schema}_books(orderBy: [{ published_year: ASC }]) {
       id
-      message
+      title
+      published_year
     }
   }
-\`);
+}
 `;
 
-const BOOK_ADDED_REFRESH = `  const [subscription] = useSubscription({ query: BookAddedSubscription });
+const authorsQueryAuth = (schema: string) => `# What a visitor without a token reads.
+query Authors {
+  ${schema}_authors(orderBy: [{ id: ASC }]) {
+    id
+    name
+  }
+}
+
+# A reader gets the published books, an editor every book.
+query Catalog {
+  ${schema}_authors(orderBy: [{ id: ASC }]) {
+    id
+    name
+    ${schema}_books(orderBy: [{ published_year: ASC }]) {
+      id
+      title
+      published_year
+      status
+    }
+  }
+}
+`;
+
+// With RabbitMQ the list refreshes when the queued book-added event arrives.
+const BOOK_ADDED_SUBSCRIPTION = `
+# A message is an event, not a state: its arrival just re-fetches the list.
+subscription OnBookAdded {
+  events_onBookAdded {
+    id
+    message
+  }
+}
+`;
+
+// With RabbitMQ and auth the list also refreshes when a book is published.
+const BOOK_PUBLISHED_SUBSCRIPTION = `
+subscription OnBookPublished {
+  events_onBookPublished {
+    id
+    message
+  }
+}
+`;
+
+const ADD_BOOK_MUTATION = `mutation AddBook($input: addBookInput!) {
+  addBook(input: $input) {
+    id
+  }
+}
+`;
+
+const PUBLISH_BOOK_MUTATION = `
+mutation PublishBook($input: publishBookInput!) {
+  publishBook(input: $input) {
+    id
+  }
+}
+`;
+
+const editorMutations = ({ trpc }: ProjectValues) => `
+# The write operations answer an editor's token only.
+${ADD_BOOK_MUTATION}${trpc ? "" : PUBLISH_BOOK_MUTATION}`;
+
+const queriesGraphql = (values: ProjectValues) => {
+  const { auth, rabbitmq } = values;
+  const mutations = auth ? editorMutations(values) : `\n${ADD_BOOK_MUTATION}`;
+  return [
+    (auth ? authorsQueryAuth : authorsQuery)(seedSchema(values)),
+    rabbitmq ? BOOK_ADDED_SUBSCRIPTION : "",
+    rabbitmq && auth ? BOOK_PUBLISHED_SUBSCRIPTION : "",
+    hasRestClient(values) ? "" : mutations,
+  ].join("");
+};
+
+const BOOK_ADDED_REFRESH = `  const [subscription] = useSubscription({ query: OnBookAdded });
 
   useEffect(() => {
     if (subscription.data) reexecute({ requestPolicy: "network-only" });
@@ -855,16 +936,7 @@ const urqlHooks = (values: ProjectValues) =>
     ...(values.rabbitmq ? ["useSubscription"] : []),
   ].join(", ");
 
-const ADD_BOOK_MUTATION = `const AddBookMutation = graphql(\`
-  mutation AddBook($input: addBookInput!) {
-    addBook(input: $input) {
-      id
-    }
-  }
-\`);
-`;
-
-const ADD_BOOK_HOOK = `  const [, executeAdd] = useMutation(AddBookMutation);
+const ADD_BOOK_HOOK = `  const [, executeAdd] = useMutation(AddBook);
 `;
 
 // What follows an added book: a fresh list, and the form cleared for the author's next one.
@@ -923,24 +995,9 @@ const appTsx = (values: ProjectValues) => {
 import type { SubmitEvent } from "react";
 import { ${urqlHooks(values)} } from "urql";
 
-${restClient ? REST_HOOKS_IMPORT : ""}import { graphql } from "./graphql.ts";
-
-const AuthorsQuery = graphql(\`
-  query Authors {
-    ${schema}_authors(orderBy: [{ id: ASC }]) {
-      id
-      name
-      ${schema}_books(orderBy: [{ published_year: ASC }]) {
-        id
-        title
-        published_year
-      }
-    }
-  }
-\`);
-${values.rabbitmq ? BOOK_ADDED_SUBSCRIPTION : ""}${restClient ? "" : `\n${ADD_BOOK_MUTATION}`}
+${restClient ? REST_HOOKS_IMPORT : ""}${queriesImport(queriesGraphql(values))}
 export function App() {
-  const [{ data, fetching, error }, reexecute] = useQuery({ query: AuthorsQuery });
+  const [{ data, fetching, error }, reexecute] = useQuery({ query: Authors });
 ${restClient ? "" : ADD_BOOK_HOOK}${values.rabbitmq ? BOOK_ADDED_REFRESH : ""}
   const [title, setTitle] = useState("");
   const [year, setYear] = useState("");
@@ -1020,35 +1077,14 @@ ${restClient ? addBookRest(values) : addBookGraphQL(values, "submit")}
 `;
 };
 
-// With RabbitMQ and auth the list also refreshes when a book is published.
-const BOOK_SUBSCRIPTIONS_AUTH = `
-const BookAddedSubscription = graphql(\`
-  subscription OnBookAdded {
-    events_onBookAdded {
-      id
-      message
-    }
-  }
-\`);
-
-const BookPublishedSubscription = graphql(\`
-  subscription OnBookPublished {
-    events_onBookPublished {
-      id
-      message
-    }
-  }
-\`);
-`;
-
 // A reader's schema has no events_onBookAdded, so only an editor subscribes to
 // it; both roles hear a book published.
 const BOOK_REFRESH_AUTH = `  const [subscriptionAdded] = useSubscription({
-    query: BookAddedSubscription,
+    query: OnBookAdded,
     pause: role !== "editor", // readers don't see the draft books, so they don't need the subscription.
   });
   const [subscriptionPublished] = useSubscription({
-    query: BookPublishedSubscription,
+    query: OnBookPublished,
   });
 
   useEffect(() => {
@@ -1060,22 +1096,8 @@ const BOOK_REFRESH_AUTH = `  const [subscriptionAdded] = useSubscription({
   }, [subscriptionPublished.data, reexecute]);
 `;
 
-const PUBLISH_BOOK_MUTATION = `
-const PublishBookMutation = graphql(\`
-  mutation PublishBook($input: publishBookInput!) {
-    publishBook(input: $input) {
-      id
-    }
-  }
-\`);
+const PUBLISH_BOOK_HOOK = `  const [, executePublish] = useMutation(PublishBook);
 `;
-
-const PUBLISH_BOOK_HOOK = `  const [, executePublish] = useMutation(PublishBookMutation);
-`;
-
-const editorMutations = ({ trpc }: ProjectValues) => `
-// The write operations answer an editor's token only.
-${ADD_BOOK_MUTATION}${trpc ? "" : PUBLISH_BOOK_MUTATION}`;
 
 const PUBLISH_GRAPHQL = `
   const publish = async (id: number) => {
@@ -1106,44 +1128,17 @@ import type { SubmitEvent } from "react";
 import { ${urqlHooks(values)} } from "urql";
 import { useAuth } from "@graphoria/react";
 
-${restClient ? REST_HOOKS_IMPORT : ""}import { graphql } from "./graphql.ts";
-${values.trpc ? 'import { trpc } from "./trpc.ts";\n' : ""}
+${restClient ? REST_HOOKS_IMPORT : ""}${queriesImport(queriesGraphql(values))}${values.trpc ? 'import { trpc } from "./trpc.ts";\n' : ""}
 export type Role = "reader" | "editor";
 
-// What a visitor without a token reads.
-const AuthorsQuery = graphql(\`
-  query Authors {
-    ${schema}_authors(orderBy: [{ id: ASC }]) {
-      id
-      name
-    }
-  }
-\`);
-
-// A reader gets the published books, an editor every book.
-const CatalogQuery = graphql(\`
-  query Catalog {
-    ${schema}_authors(orderBy: [{ id: ASC }]) {
-      id
-      name
-      ${schema}_books(orderBy: [{ published_year: ASC }]) {
-        id
-        title
-        published_year
-        status
-      }
-    }
-  }
-\`);
-${values.rabbitmq ? BOOK_SUBSCRIPTIONS_AUTH : ""}${restClient ? "" : editorMutations(values)}
 export function App() {
   const { user } = useAuth<Role>();
-  return user ? <Catalog role={user.role} /> : <SignIn />;
+  return user ? <CatalogPage role={user.role} /> : <SignIn />;
 }
 
 function SignIn() {
   const { login, error } = useAuth<Role>();
-  const [{ data }] = useQuery({ query: AuthorsQuery });
+  const [{ data }] = useQuery({ query: Authors });
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   // login() keeps this form mounted, so it holds its own pending state.
@@ -1195,9 +1190,9 @@ function SignIn() {
   );
 }
 
-function Catalog({ role }: { role: Role }) {
+function CatalogPage({ role }: { role: Role }) {
   const { logout } = useAuth<Role>();
-  const [{ data, fetching, error }, reexecute] = useQuery({ query: CatalogQuery });
+  const [{ data, fetching, error }, reexecute] = useQuery({ query: Catalog });
 ${restClient ? "" : ADD_BOOK_HOOK}${publishOverGraphQL ? PUBLISH_BOOK_HOOK : ""}${values.rabbitmq ? BOOK_REFRESH_AUTH : ""}
   const [title, setTitle] = useState("");
   const [year, setYear] = useState("");
@@ -1301,14 +1296,6 @@ ${restClient ? addBookRest(values) : addBookGraphQL(values, "addBook")}${values.
 `;
 };
 
-const GRAPHQL_TS = `import { initGraphQLTada } from "gql.tada";
-
-// \`bun run types\` writes this file, from the database, with no server running.
-import type { introspection } from "./graphql-env.d.ts";
-
-export const graphql = initGraphQLTada<{ introspection: introspection }>();
-`;
-
 const TRPC_TS = `import { createTRPCClient, httpBatchLink } from "@trpc/client";
 import type { TRPCRouterOf } from "@graphoria/server/trpc";
 import { getAccessToken } from "@graphoria/react";
@@ -1332,11 +1319,10 @@ export const trpc = createTRPCClient<TRPCRouterOf<typeof config>>({
 `;
 
 const frontendFiles = (values: ProjectValues): Record<(typeof FRONTEND_FILES)[number], string> => ({
-  "bunfig.toml": BUNFIG,
   "web/index.html": indexHtml(values),
   "web/frontend.tsx": values.auth ? frontendTsxAuth(values) : frontendTsx(values),
   "web/App.tsx": values.auth ? appTsxAuth(values) : appTsx(values),
-  "web/graphql.ts": GRAPHQL_TS,
+  "web/queries.graphql": queriesGraphql(values),
   "web/styles.css": STYLES,
 });
 
@@ -1345,16 +1331,21 @@ export const renderProject = (
   versions: Versions,
 ): Record<string, string> => ({
   "package.json": packageJson(values, versions),
-  "tsconfig.json": values.frontend ? tsconfigFrontend(values) : TSCONFIG,
+  "tsconfig.json": tsconfig(values),
+  "bunfig.toml": bunfig(values),
+  "graphql.ts": graphqlTs(values),
   "graphoria.ts": graphoriaConfig(values),
   "repository.ts": repository(values),
   "index.ts": values.frontend ? INDEX_FRONTEND : INDEX,
   ".env": dotEnv(values),
   ".gitignore": gitignore(values),
+  ".vscode/settings.json": VSCODE_SETTINGS,
+  ".vscode/extensions.json": VSCODE_EXTENSIONS,
   Dockerfile: dockerfile(values, versions),
   ".dockerignore": dockerignore(values),
   "docker-compose.yml": dockerCompose(values),
   "seed.sql": SEEDS[values.database](values),
+  ...(values.redis && { "books.graphql": booksGraphql(values) }),
   ...(values.trpc && { "graphoria-env.d.ts": EMPTY_OPERATION_TYPES }),
   ...(values.frontend && frontendFiles(values)),
   ...(hasRestClient(values) && { "web/api.ts": apiTs(values) }),

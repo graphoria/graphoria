@@ -24,7 +24,7 @@ bunx graphoria codegen [--config <path>] [--out <dir>] [--types <file>]
 | `<out>/openapi/openapi_<role>.json`   | The role's OpenAPI document; the superadmin's is what `GET /openapi.json` serves                |
 | `graphoria-env.d.ts`                  | The tRPC output types of the plain-string operations, written only when `@trpc/server` resolves |
 
-The files are written in place once everything is computed, so a failure before the writes writes nothing. The files of a role no longer configured are deleted. A write that fails exits 1, naming the path; the files written before it stay, and the next run repairs them. Keep `.graphoria` out of git: `init` lists it in `.gitignore`.
+The files are written in place once everything is computed, so a failure before the writes writes nothing. The files of a role no longer configured are deleted. A write that fails exits 1, naming the path; the files written before it stay, and the next run repairs them. Commit `.graphoria`: a fresh checkout then type-checks without a database. Leave it out of your formatter's check, since the next run writes the files back as they were. `init` lists it in `.dockerignore`, because the server never reads it.
 
 ## Output types
 
@@ -43,6 +43,93 @@ export {};
 An operation gets an entry when it declares `trpc`, has a `query`, no `output` and no `afterRequest` hook (which reshapes the answer), and validates against the superadmin's schema; its type is the superadmin's, as the router type is role-agnostic. A field outside the selection's required set is `field?: T | null`. Commit the file: a fresh checkout then type-checks without a database. `graphoria.ts` imports it with `import type {} from "./graphoria-env";` (`init --trpc` writes both), and the types ride every `import type config` from there: see [Calling from a client](./TRPC.md#calling-from-a-client).
 
 Codegen skips the file when `@trpc/server` does not resolve, and says so: only `@graphoria/server/trpc` reads it.
+
+## `.graphql` files
+
+A query can live in a `.graphql` file, where an import of it is a typed document:
+
+```graphql
+# books.graphql
+query Books {
+  main_books {
+    id
+    title
+  }
+}
+```
+
+```ts
+import { Books } from "./books.graphql";
+```
+
+Each named operation and each fragment is an export. `# import BookFields from "./book.graphql"`, at the top of a file, brings in a fragment from another one.
+
+TypeScript and Bun read these files separately, and each one has its own setup.
+
+**TypeScript** 7.1 or newer reads them through [gql.tada](https://gql-tada.0no.co/)'s content mapper, which is experimental. Add `gql.tada` and `@gql.tada/content-mapper` (`^0.2.0`) to `dependencies`, since Bun needs both at run time, and declare the mapper in `tsconfig.json`:
+
+```json
+{
+  "compilerOptions": {
+    "plugins": [
+      {
+        "name": "gql.tada/ts-plugin",
+        "schema": "./.graphoria/schemas/schema_anonymous.graphql"
+      }
+    ]
+  },
+  "contentMappers": [
+    {
+      "package": "@gql.tada/content-mapper",
+      "options": { "module": "./graphql.js" }
+    }
+  ]
+}
+```
+
+`module` is the file that exports your `graphql()`. It takes its types from the schema that codegen writes:
+
+```ts
+// graphql.ts
+import { initGraphQLTada } from "gql.tada";
+
+import type { introspection } from "./.graphoria/schemas/schema_anonymous.graphql";
+
+export const graphql = initGraphQLTada<{ introspection: introspection }>();
+```
+
+Then check the project with `tsc --runExternalCode`: a mapper is a program, and `tsc` starts one only with that flag. VS Code's own TypeScript is version 6, which cannot read the imports. Install its [TypeScript 7 extension](https://marketplace.visualstudio.com/items?itemName=TypeScriptTeam.native-preview) and set `"js/ts.experimental.useTsgo": true`. It does not run in a folder that you have not trusted.
+
+**Bun** reads them through `@graphoria/server/graphql-files`, a plugin that calls the same mapper. `bunfig.toml` names it once for each place Bun loads code from:
+
+```toml
+# The server's own imports.
+preload = ["@graphoria/server/graphql-files"]
+
+# Lets `bun --watch` notice a file that your editor replaces when it saves.
+[loader]
+".graphql" = "text"
+
+# `bun test`, which ignores the preload above.
+[test]
+preload = ["@graphoria/server/graphql-files"]
+
+# The page's bundle.
+[serve.static]
+plugins = ["@graphoria/server/graphql-files"]
+```
+
+What to know:
+
+- `tsc` checks a query's fields only when `plugins` has the `gql.tada/ts-plugin` entry with a `schema`. Without it, a wrong field passes.
+- `tsc` misses some syntax errors, such as a `}` too many or a mistyped `query`. Bun stops on them, naming the file, line and column.
+- Start commands in the folder that holds `bunfig.toml`, or with `bun --cwd <folder>`. `graphoria codegen --config ./api/graphoria.ts` from the folder above fails with `Export named … not found`.
+- The plugin reads `contentMappers` from that folder's `tsconfig.json`, not from a file that this one `extends`, although `tsc` accepts both.
+- While a `.graphql` file has an error, `tsc` reports that error and hides the project's other type errors.
+- An image needs `tsconfig.json`, `bunfig.toml`, `graphql.ts` and the `.graphql` files at run time.
+- Before `bun install`, any command that runs code in the folder, `bunx graphoria` included, stops with `preload not found: "@graphoria/server/graphql-files"`.
+- On Bun 1.4.5, the page's error overlay stays open after you fix a `.graphql` file, until you reload the page. On 1.5.0 it closes.
+- To read a `.graphql` file as text, use `Bun.file`. A text import of one fails once the plugin is registered.
 
 ## What it runs
 
@@ -68,7 +155,7 @@ It needs no `ADMIN_SECRET` and no `.env`; Bun loads `.env` when there is one. Wh
 
 Every variable `graphoria.ts` reads must be set too, including one for a service codegen never contacts: the config's top level and default function run. A scaffold's `env()` throws on an unset variable, `REDIS_URL` and `RABBITMQ_*` included.
 
-It logs at `warn` unless `LOG_LEVEL` is set. `SCHEMAS_OUTPUT_DIR` is deprecated and ignored, with a `warn`. A scaffold's gql.tada plugin reads `./.graphoria/schemas/` (`tsconfig.json`): a project that sets `OUTPUT_DIR` updates that path.
+It logs at `warn` unless `LOG_LEVEL` is set. `SCHEMAS_OUTPUT_DIR` is deprecated and ignored, with a `warn`. A scaffold names `./.graphoria/schemas/` in `tsconfig.json` and in `graphql.ts`, and with `--rest` its `types` script names `.graphoria/openapi/`: a project that sets `OUTPUT_DIR` updates them.
 
 ## Output
 

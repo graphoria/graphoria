@@ -2,7 +2,13 @@ import { describe, expect, it } from "bun:test";
 
 import type { DatabaseType } from "../../../config";
 
-import { DEFAULT_PORTS, FRONTEND_FILES, PROJECT_FILES, type ProjectValues } from "../core";
+import {
+  DEFAULT_PORTS,
+  FRONTEND_FILES,
+  PROJECT_FILES,
+  seedSchema,
+  type ProjectValues,
+} from "../core";
 import { typeCheckScaffold } from "../../__test/tscHarness";
 import { renderProject, sampleQuery } from "./templates";
 
@@ -40,9 +46,9 @@ const BASE: ProjectValues = {
 const VERSIONS = { graphoria: "0.6.0", bun: "1.4.2" };
 
 describe("helpdesk renderProject paths", () => {
-  it("lists the helpdesk files in PROJECT_FILES", () => {
+  it("lists the helpdesk files in PROJECT_FILES, all but tickets.graphql", () => {
     const files = renderProject(BASE, VERSIONS);
-    expect(Object.keys(files)).toEqual([...PROJECT_FILES]);
+    expect(Object.keys(files)).toEqual([...PROJECT_FILES, "tickets.graphql"]);
   });
 });
 
@@ -109,6 +115,37 @@ describe("helpdesk operations", () => {
     expect(config).toContain(
       'operations: ["tickets", "assignTicket", "resolveTicket", "addComment"]',
     );
+  });
+
+  it.each([false, true])("imports the tickets query, with --frontend %p", (frontend) => {
+    const files = renderProject({ ...BASE, frontend, virtualColumns: true }, VERSIONS);
+    expect(files["graphoria.ts"]).toContain('import { Tickets } from "./tickets.graphql";\n');
+    expect(files["graphoria.ts"]).toContain("      query: Tickets,\n");
+    expect(files["tickets.graphql"]).toBe(`query Tickets {
+  public_tickets(orderBy: { created_at: DESC }) {
+    id
+    organization
+    requester
+    assignee
+    subject @truncate(length: 36)
+    body
+    status
+    priority
+    ageHours
+    created_at
+    resolved_at
+    public_comments {
+      id
+      ticket_id
+      author
+      body
+      created_at
+    }
+  }
+}
+`);
+    const plain = renderProject({ ...BASE, frontend }, VERSIONS)["tickets.graphql"];
+    expect(plain).toBe(files["tickets.graphql"]!.replace("    ageHours\n", ""));
   });
 
   it("serves the three agent mutations over GraphQL too", () => {
@@ -192,23 +229,28 @@ describe("helpdesk frontend", () => {
   });
 
   it("queries only the caller's tickets and subscribes to changes", () => {
-    const app = renderProject({ ...BASE, frontend: true, auth: true }, VERSIONS)["web/App.tsx"]!;
-    expect(app).toContain("@truncate(length: 36)");
-    expect(app).toContain("useSubscription");
-    expect(app).toContain("_tickets");
+    const files = renderProject({ ...BASE, frontend: true, auth: true }, VERSIONS);
+    expect(files["web/queries.graphql"]).toContain("@truncate(length: 36)");
+    expect(files["web/queries.graphql"]).toContain("_tickets");
+    expect(files["web/App.tsx"]).toContain("useSubscription");
+    expect(files["web/App.tsx"]).toContain("_tickets");
   });
 
   it("leaves ticket refreshes to the table subscription", () => {
     for (const calls of [{}, { rest: true }, { trpc: true }, { rest: true, trpc: true }]) {
-      const app = renderProject({ ...BASE, frontend: true, auth: true, ...calls }, VERSIONS)[
-        "web/App.tsx"
-      ]!;
-      const action = (start: string, end: string) =>
-        app.slice(app.indexOf(start), app.indexOf(end, app.indexOf(start)));
+      const files = renderProject({ ...BASE, frontend: true, auth: true, ...calls }, VERSIONS);
+      const app = files["web/App.tsx"]!;
+      const slice = (text: string, start: string, end: string) =>
+        text.slice(text.indexOf(start), text.indexOf(end, text.indexOf(start)));
+      const action = (start: string, end: string) => slice(app, start, end);
 
       // The poller hashes the subscription's selection, so these are the
       // columns whose change makes it push a fresh list.
-      const subscription = action("subscription TicketEvents", "`);");
+      const subscription = slice(
+        files["web/queries.graphql"]!,
+        "subscription TicketEvents",
+        "\n}\n",
+      );
       expect(subscription).toContain("assignee");
       expect(subscription).toContain("status");
       expect(subscription).toContain("resolved_at");
@@ -290,34 +332,74 @@ describe("helpdesk frontend", () => {
 });
 
 describe("helpdesk types", () => {
+  // What `bun run types` reads in the seed's tickets, as far as the tickets query goes.
+  const ticketsSchema = (schema: string) => `directive @truncate(length: Int!) on FIELD
+
+type Query {
+  ${schema}_tickets(orderBy: TicketsOrder): [Ticket!]!
+}
+
+type Ticket {
+  id: Int!
+  organization: String!
+  requester: String!
+  assignee: String
+  subject: String!
+  body: String!
+  status: String!
+  priority: String!
+  ageHours: Int
+  created_at: String!
+  resolved_at: String
+  ${schema}_comments: [Comment!]!
+}
+
+type Comment {
+  id: Int!
+  ticket_id: Int!
+  author: String!
+  body: String!
+  created_at: String!
+}
+
+input TicketsOrder {
+  created_at: Order
+}
+
+enum Order {
+  ASC
+  DESC
+}
+`;
+
   it("type-checks every engine's helpdesk scaffold", async () => {
     for (const database of DATABASE_TYPES) {
-      const files = renderProject(
-        {
-          ...BASE,
-          database,
-          frontend: true,
-          auth: true,
-          trpc: true,
-          virtualColumns: true,
-          rabbitmq: true,
-          redis: true,
-          ai: true,
-          mcp: true,
-          cron: true,
-          rateLimit: true,
-          dataTools: true,
-          metrics: true,
-          tracing: true,
-        },
-        VERSIONS,
-      );
+      const values: ProjectValues = {
+        ...BASE,
+        database,
+        frontend: true,
+        auth: true,
+        trpc: true,
+        virtualColumns: true,
+        rabbitmq: true,
+        redis: true,
+        ai: true,
+        mcp: true,
+        cron: true,
+        rateLimit: true,
+        dataTools: true,
+        metrics: true,
+        tracing: true,
+      };
+      const files = renderProject(values, VERSIONS);
+      const { compilerOptions } = JSON.parse(files["tsconfig.json"]!);
       const backend = Object.fromEntries(
         Object.entries(files).filter(
-          ([name]) => !["web/App.tsx", "web/frontend.tsx", "web/graphql.ts"].includes(name),
+          ([name]) => !["web/App.tsx", "web/frontend.tsx", "web/queries.graphql"].includes(name),
         ),
       );
-      expect(await typeCheckScaffold(backend)).toBe("");
+      const schema = { [compilerOptions.plugins[0].schema]: ticketsSchema(seedSchema(values)) };
+      expect(await typeCheckScaffold({ ...backend, ...schema })).toBe("");
     }
   }, 60_000);
 });

@@ -31,6 +31,12 @@ updates:
           - "openapi-fetch"
           - "openapi-react-query"
           - "openapi-typescript"
+      # gql.tada and its content mapper, held to the versions `init` writes in the
+      # same way.
+      graphql-files:
+        patterns:
+          - "gql.tada"
+          - "@gql.tada/*"
       minor-and-patch:
         update-types:
           - minor
@@ -48,9 +54,9 @@ updates:
       - dependency-name: "monaco-editor"
         versions:
           - ">=0.58.0"
-      # TypeScript 7 has no JavaScript API, which gql.tada's CLI and ts-plugin
-      # load, and the published packages declare a typescript ^6 peer. Stay on
-      # 6 so type-check runs the compiler consumers actually use.
+      # openapi-typescript needs the JavaScript API of TypeScript 6 or older, so the
+      # workspace stays on 6. The projects `init` writes use 7.1: their tests run it
+      # through the root's `typescript-7` alias.
       - dependency-name: "typescript"
         update-types:
           - "version-update:semver-major"

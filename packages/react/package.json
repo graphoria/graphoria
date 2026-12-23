@@ -62,7 +62,7 @@
   },
   "peerDependencies": {
     "react": "^18.0.0 || ^19.0.0",
-    "typescript": "^6.0.0"
+    "typescript": "^6.0.0 || ^7.1.0"
   },
   "peerDependenciesMeta": {
     "typescript": {

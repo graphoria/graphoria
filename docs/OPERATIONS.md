@@ -476,7 +476,7 @@ operation({
 
 ### Typing `afterRequest` with gql.tada
 
-An operation's `query` accepts a plain string **or** a typed document from [gql.tada](https://gql-tada.0no.co)'s `graphql()`. When you pass a typed document, `afterRequest`'s `output` is inferred as the query result while its return type stays bound to the `output` Zod schema — so the hook maps the raw query shape onto your declared response:
+An operation's `query` accepts a plain string **or** a typed document from [gql.tada](https://gql-tada.0no.co): one its `graphql()` returns, or one you import from a [`.graphql` file](./CODEGEN.md#graphql-files). When you pass a typed document, `afterRequest`'s `output` is inferred as the query result while its return type stays bound to the `output` Zod schema — so the hook maps the raw query shape onto your declared response:
 
 ```typescript
 import { graphql } from "./graphql"; // your gql.tada setup
