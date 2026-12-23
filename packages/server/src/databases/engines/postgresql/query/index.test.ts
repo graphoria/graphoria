@@ -1624,3 +1624,42 @@ describe("PostgreSQL: __typename", () => {
     expect(sql).toContain(`SUM(t1."total_amount") AS sum_total_amount`);
   });
 });
+
+describe("PostgreSQL: objects over the 100 arguments one call takes", () => {
+  const sqlOf = (width: number) =>
+    generateSQL(
+      StorePG,
+      {
+        type: "query",
+        fields: [
+          {
+            name: "dbo_products_single",
+            selections: Array.from({ length: width }, (_, index) => ({
+              name: "product_id",
+              alias: `f${index}`,
+            })),
+          },
+        ],
+      } as unknown as AnalysisResult["operations"][number],
+      {},
+      false,
+      null,
+    );
+
+  it("builds 50 fields with one call", () => {
+    const sql = sqlOf(50);
+
+    expect(sql.match(/json_build_object\(/g)).toHaveLength(2);
+    expect(sql).not.toContain("::text");
+  });
+
+  it("joins the text of several calls from 51 fields on, each key written once", () => {
+    const sql = sqlOf(101);
+
+    expect(sql.match(/json_build_object\(/g)).toHaveLength(4);
+    expect(sql).toContain("SELECT (left(json_build_object('f0', ");
+    expect(sql).toContain(" || ', ' || left(right(json_build_object('f50', ");
+    expect(sql).toContain(" || ', ' || right(json_build_object('f100', ");
+    expect(sql.match(/'f\d+', /g)).toHaveLength(101);
+  });
+});

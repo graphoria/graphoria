@@ -956,7 +956,7 @@ export const processFieldSelectionsFp =
     level: number,
     buildSubquery: (sel: SelectionAnalysis, level: number) => string,
     selectBuilder: (entry: [name: string, selector: string]) => string,
-  ): string => {
+  ): string[] => {
     const selectClauses: [string, string][] = [];
     const subQueries: [string, string][] = [];
 
@@ -1010,9 +1010,7 @@ export const processFieldSelectionsFp =
         }
       });
 
-    const selectList = [...selectClauses, ...subQueries].map(selectBuilder).join(",\n");
-
-    return selectList;
+    return [...selectClauses, ...subQueries].map(selectBuilder);
   };
 
 export const processFieldSelectionsPG = processFieldSelectionsFp("pg");

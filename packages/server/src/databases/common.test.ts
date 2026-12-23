@@ -1933,7 +1933,7 @@ describe("processFieldSelectionsFp virtual columns", () => {
       0,
       () => "",
       ([name, selector]) => `${name}: ${selector}`,
-    );
+    ).join();
 
   it("applies a directive to a virtual column, as to a physical one", () => {
     expect(
