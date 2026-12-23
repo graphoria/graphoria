@@ -38,6 +38,52 @@ const jsonResult = (value: unknown): CallToolResult => ({
   content: [{ type: "text", text: JSON.stringify(value, null, 2) }],
 });
 
+// Made once: a server is built for every request, and a Zod schema is not cheap to make.
+const graphqlExecuteInput = z.object({
+  query: z.string().describe("GraphQL query string"),
+  variables: z.record(z.string(), z.unknown()).optional().describe("GraphQL variables map"),
+});
+
+const graphqlValidateInput = z.object({
+  query: z.string().describe("GraphQL query string"),
+});
+
+const listEntitiesInput = z
+  .object({
+    kind: z
+      .enum(ENTITY_KINDS)
+      .optional()
+      .describe("Filter to one category. Required unless `search` is provided."),
+    search: z
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "Case-insensitive substring match. For tables, matches against resolverName, raw schema/table name, AND tableDescription — useful when the DB has cryptic names but rich descriptions. For operations, matches name and description. Required unless `kind` is provided.",
+      ),
+  })
+  .refine((v) => v.kind !== undefined || v.search !== undefined, {
+    message:
+      'list_entities requires at least one of `kind` or `search`. Pick a kind to browse a category (e.g. kind: "table") or supply a search term (e.g. search: "user").',
+  });
+
+const describeEntityInput = z.object({
+  name: z.string().describe("Entity name (e.g. resolverName for tables)"),
+  kind: z.enum(ENTITY_KINDS).optional(),
+});
+
+const restExecuteInput = z.object({
+  method: z.enum(["GET", "POST", "PUT", "DELETE", "PATCH"]).default("GET"),
+  path: z.string().describe("Path relative to the REST prefix"),
+  query: z.record(z.string(), z.string()).optional(),
+  body: z.unknown().optional(),
+  headers: z.record(z.string(), z.string()).optional(),
+});
+
+const dbQueryArgs = z.object({
+  question: z.string().describe("Natural-language question about the database."),
+});
+
 /**
  * One MCP server for one request: every tool reads through the caller's role,
  * with the caller's session, as its own `/graphql` and `/rest` requests would.
@@ -164,10 +210,7 @@ export const createMcpServer = (
       title: "Execute GraphQL Query",
       description:
         "Executes a GraphQL query against the caller's role schema. Mutations and subscriptions are rejected. Returns { data, errors } JSON.",
-      inputSchema: z.object({
-        query: z.string().describe("GraphQL query string"),
-        variables: z.record(z.string(), z.unknown()).optional().describe("GraphQL variables map"),
-      }),
+      inputSchema: graphqlExecuteInput,
     },
     async ({ query, variables }): Promise<CallToolResult> => {
       const outcome = await executeGraphqlCore(
@@ -198,9 +241,7 @@ export const createMcpServer = (
       title: "Validate GraphQL Query",
       description:
         "Validates a GraphQL query against the caller's role schema without executing it. Returns { valid, errors }.",
-      inputSchema: z.object({
-        query: z.string().describe("GraphQL query string"),
-      }),
+      inputSchema: graphqlValidateInput,
     },
     async ({ query }): Promise<CallToolResult> => {
       try {
@@ -231,24 +272,7 @@ export const createMcpServer = (
       title: "List Entities",
       description:
         "Lists entities exposed to the caller's role: tables, operations, remote schemas, remote REST APIs, stored procedures, queue publishers. Requires at least one of `kind` or `search` — calling with no arguments is rejected to keep result sets focused. Use `kind` to browse a category, `search` to find by name fragment, or both together.",
-      inputSchema: z
-        .object({
-          kind: z
-            .enum(ENTITY_KINDS)
-            .optional()
-            .describe("Filter to one category. Required unless `search` is provided."),
-          search: z
-            .string()
-            .min(1)
-            .optional()
-            .describe(
-              "Case-insensitive substring match. For tables, matches against resolverName, raw schema/table name, AND tableDescription — useful when the DB has cryptic names but rich descriptions. For operations, matches name and description. Required unless `kind` is provided.",
-            ),
-        })
-        .refine((v) => v.kind !== undefined || v.search !== undefined, {
-          message:
-            'list_entities requires at least one of `kind` or `search`. Pick a kind to browse a category (e.g. kind: "table") or supply a search term (e.g. search: "user").',
-        }),
+      inputSchema: listEntitiesInput,
     },
     async ({ kind, search }): Promise<CallToolResult> => {
       try {
@@ -272,10 +296,7 @@ export const createMcpServer = (
       title: "Describe Entity",
       description:
         "Returns detailed information about an entity. For tables, includes columns, relationships, the generated GraphQL list-field and _aggregate-field signatures, and ready-to-run example queries (list / filter / aggregate) using this table's GraphQL field names. For remote schemas/REST, includes their imported SDL/OpenAPI shape.",
-      inputSchema: z.object({
-        name: z.string().describe("Entity name (e.g. resolverName for tables)"),
-        kind: z.enum(ENTITY_KINDS).optional(),
-      }),
+      inputSchema: describeEntityInput,
     },
     async ({ name, kind }): Promise<CallToolResult> => {
       try {
@@ -297,13 +318,7 @@ export const createMcpServer = (
       title: "Execute REST Request",
       description:
         "Executes a request against the caller's REST handler, as the caller. `path` is the path under the REST prefix (e.g. /users/123). Body is auto-JSON-stringified.",
-      inputSchema: z.object({
-        method: z.enum(["GET", "POST", "PUT", "DELETE", "PATCH"]).default("GET"),
-        path: z.string().describe("Path relative to the REST prefix"),
-        query: z.record(z.string(), z.string()).optional(),
-        body: z.unknown().optional(),
-        headers: z.record(z.string(), z.string()).optional(),
-      }),
+      inputSchema: restExecuteInput,
     },
     async ({ method, path, query, body, headers }): Promise<CallToolResult> => {
       try {
@@ -421,9 +436,7 @@ export const createMcpServer = (
       title: "Database Query",
       description:
         "Answer a database question using the Graphoria MCP tools. Injects the user's question plus a workflow reminder (list_entities → describe_entity → graphql_execute) and the aggregate-syntax rules.",
-      argsSchema: z.object({
-        question: z.string().describe("Natural-language question about the database."),
-      }),
+      argsSchema: dbQueryArgs,
     },
     ({ question }) => ({
       messages: [
