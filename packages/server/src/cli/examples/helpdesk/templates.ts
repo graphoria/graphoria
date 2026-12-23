@@ -4,7 +4,6 @@ import type { ProjectValues, Versions } from "../core";
 import { GRAFANA_DASHBOARD } from "../../grafanaDashboard";
 import { EMPTY_OPERATION_TYPES } from "../../operationTypes";
 import {
-  BUNFIG,
   FRONTEND_FILES,
   FRONTEND_SUBSCRIPTION_DEPENDENCIES,
   GRAFANA_DASHBOARD_PROVIDER,
@@ -21,6 +20,7 @@ import {
   VSCODE_SETTINGS,
   apiTs,
   appElement,
+  bunfig,
   dockerCompose,
   dockerfile,
   dockerignore,
@@ -31,6 +31,7 @@ import {
   hasRestClient,
   indexHtml,
   packageJson,
+  queriesImport,
   seedSchema,
   trpcSurface,
   tsconfig,
@@ -426,14 +427,38 @@ const addCommentInput = z.object({
 });
 `;
 
-const operationsConfig = (values: ProjectValues) => {
+const ticketsGraphql = (values: ProjectValues) => {
   const schema = seedSchema(values);
-  return `  operations: {
+  return `query Tickets {
+  ${schema}_tickets(orderBy: { created_at: DESC }) {
+    id
+    organization
+    requester
+    assignee
+    subject @truncate(length: 36)
+    body
+    status
+    priority${values.virtualColumns ? "\n    ageHours" : ""}
+    created_at
+    resolved_at
+    ${schema}_comments {
+      id
+      ticket_id
+      author
+      body
+      created_at
+    }
+  }
+}
+`;
+};
+
+const operationsConfig = (values: ProjectValues) => `  operations: {
     // GET /rest/tickets answers from this process first, then from Redis, and
     // runs the query again once the entry is 10 seconds old. It runs as its
     // caller, so each role's row filter applies.
     tickets: operation({
-      query: "query { ${schema}_tickets(orderBy: { created_at: DESC }) { id organization requester assignee subject @truncate(length: 36) body status priority${values.virtualColumns ? " ageHours" : ""} created_at resolved_at ${schema}_comments { id ticket_id author body created_at } } }",
+      query: Tickets,
       rest: { path: "/tickets", method: "GET" },
 ${trpcSurface(values)}      cache: { ttl: 10_000, max: 100 },
     }),
@@ -454,16 +479,16 @@ ${trpcSurface(values)}      handler: ({ repository }, { id, assignee }) => repos
       graphql: {},
       rest: { path: "/resolve-ticket", body: resolveTicketInput },
 ${trpcSurface(values)}${
-    values.rabbitmq
-      ? `      handler: async ({ repository, queues }, { id }) => {
+  values.rabbitmq
+    ? `      handler: async ({ repository, queues }, { id }) => {
         const resolved = await repository.main.tickets.resolve(id);
         queues.sendMessage("events_ticketResolved", { id });
         return resolved;
       },
 `
-      : `      handler: ({ repository }, { id }) => repository.main.tickets.resolve(id),
+    : `      handler: ({ repository }, { id }) => repository.main.tickets.resolve(id),
 `
-  }    }),
+}    }),
     // POST /rest/add-comment: an agent replies on a ticket.
     addComment: operation.typed<Repository>()({
       type: "mutation",
@@ -475,7 +500,6 @@ ${trpcSurface(values)}      handler: ({ repository }, input) => repository.main.
     }),
   },
 `;
-};
 
 const graphoriaConfig = (
   values: ProjectValues,
@@ -483,6 +507,7 @@ const graphoriaConfig = (
 import type { ConfigurationFn } from "@graphoria/server/config";
 
 import { createRepository, type Repository } from "./repository";
+import { Tickets } from "./tickets.graphql";
 
 // Bun loads these from .env; in Docker Compose they come from the environment.
 const env = (name: string) => {
@@ -823,37 +848,62 @@ if (import.meta.hot) {
 };
 
 const RESOLVE_TICKET_MUTATION = `
-const ResolveTicketMutation = graphql(\`
-  mutation ResolveTicket($input: resolveTicketInput!) {
-    resolveTicket(input: $input) {
-      id
-    }
+mutation ResolveTicket($input: resolveTicketInput!) {
+  resolveTicket(input: $input) {
+    id
   }
-\`);
+}
 `;
 
 const agentMutations = ({ trpc }: ProjectValues) => `
-// The write operations answer an agent's token only.
-const AssignTicketMutation = graphql(\`
-  mutation AssignTicket($input: assignTicketInput!) {
-    assignTicket(input: $input) {
-      id
-    }
+# The write operations answer an agent's token only.
+mutation AssignTicket($input: assignTicketInput!) {
+  assignTicket(input: $input) {
+    id
   }
-\`);
+}
 ${trpc ? "" : RESOLVE_TICKET_MUTATION}
-const AddCommentMutation = graphql(\`
-  mutation AddComment($input: addCommentInput!) {
-    addComment(input: $input) {
-      id
-    }
+mutation AddComment($input: addCommentInput!) {
+  addComment(input: $input) {
+    id
   }
-\`);
+}
 `;
 
+const queriesGraphql = (values: ProjectValues) => {
+  const schema = seedSchema(values);
+  return `query Tickets {
+  ${schema}_tickets(orderBy: { created_at: DESC }) {
+    id
+    subject @truncate(length: 36)
+    status
+    priority
+    assignee
+    created_at${values.virtualColumns ? "\n    ageHours" : ""}
+    ${schema}_comments {
+      id
+      author
+      body
+      created_at
+    }
+  }
+}
+
+# A message is an event, not a state: its arrival just re-fetches the list.
+subscription TicketEvents {
+  ${schema}_tickets {
+    id
+    status
+    assignee
+    resolved_at
+  }
+}
+${values.auth && !hasRestClient(values) ? agentMutations(values) : ""}`;
+};
+
 const agentMutationHooks = ({ trpc }: ProjectValues) =>
-  `  const [, executeAssign] = useMutation(AssignTicketMutation);
-${trpc ? "" : "  const [, executeResolve] = useMutation(ResolveTicketMutation);\n"}  const [, executeComment] = useMutation(AddCommentMutation);
+  `  const [, executeAssign] = useMutation(AssignTicket);
+${trpc ? "" : "  const [, executeResolve] = useMutation(ResolveTicket);\n"}  const [, executeComment] = useMutation(AddComment);
 `;
 
 const RESOLVE_TRPC = `  const resolve = async (id: number) => {
@@ -963,39 +1013,7 @@ const appTsx = (values: ProjectValues) => {
   return `import { useEffect, useState } from "react";
 ${auth ? 'import type { SubmitEvent } from "react";\n' : ""}import { ${mutations ? "useMutation, " : ""}useQuery, useSubscription } from "urql";
 ${auth ? 'import { useAuth } from "@graphoria/react";\n' : ""}
-${restClient ? REST_HOOKS_IMPORT : ""}import { graphql } from "../graphql.ts";
-${values.trpc && auth ? 'import { trpc } from "./trpc.ts";\n' : ""}${auth ? '\nexport type Role = "requester" | "agent";\n' : ""}
-const TicketsQuery = graphql(\`
-  query Tickets {
-    ${schema}_tickets(orderBy: { created_at: DESC }) {
-      id
-      subject @truncate(length: 36)
-      status
-      priority
-      assignee
-      created_at${values.virtualColumns ? "\n      ageHours" : ""}
-      ${schema}_comments {
-        id
-        author
-        body
-        created_at
-      }
-    }
-  }
-\`);
-
-// A message is an event, not a state: its arrival just re-fetches the list.
-const TicketEvents = graphql(\`
-  subscription TicketEvents {
-    ${schema}_tickets {
-      id
-      status
-      assignee
-      resolved_at
-    }
-  }
-\`);
-${mutations ? agentMutations(values) : ""}${
+${restClient ? REST_HOOKS_IMPORT : ""}${queriesImport(queriesGraphql(values))}${values.trpc && auth ? 'import { trpc } from "./trpc.ts";\n' : ""}${auth ? '\nexport type Role = "requester" | "agent";\n' : ""}${
     auth
       ? `
 function SignIn() {
@@ -1057,7 +1075,7 @@ ${
 }
 
 function Inbox(${auth ? "{ role }: { role: Role }" : ""}) {
-${auth ? `  const { logout } = useAuth<Role>();\n` : ""}  const [{ data, fetching, error }, reexecute] = useQuery({ query: TicketsQuery });
+${auth ? `  const { logout } = useAuth<Role>();\n` : ""}  const [{ data, fetching, error }, reexecute] = useQuery({ query: Tickets });
   const [event] = useSubscription({ query: TicketEvents });
 
   useEffect(() => {
@@ -1116,10 +1134,10 @@ ${auth ? AGENT_PANEL : ""}    </main>
 };
 
 const frontendFiles = (values: ProjectValues): Record<(typeof FRONTEND_FILES)[number], string> => ({
-  "bunfig.toml": BUNFIG,
   "web/index.html": indexHtml(values),
   "web/frontend.tsx": frontendTsx(values),
   "web/App.tsx": appTsx(values),
+  "web/queries.graphql": queriesGraphql(values),
   "web/styles.css": STYLES,
 });
 
@@ -1140,6 +1158,7 @@ export const renderProject = (
     values.frontend ? FRONTEND_SUBSCRIPTION_DEPENDENCIES : {},
   ),
   "tsconfig.json": tsconfig(values),
+  "bunfig.toml": bunfig(values),
   "graphql.ts": graphqlTs(values),
   "graphoria.ts": graphoriaConfig(values),
   "repository.ts": repository(values),
@@ -1152,6 +1171,7 @@ export const renderProject = (
   ".dockerignore": dockerignore(values),
   "docker-compose.yml": dockerCompose(values),
   "seed.sql": SEEDS[values.database],
+  "tickets.graphql": ticketsGraphql(values),
   ...(values.trpc && { "graphoria-env.d.ts": EMPTY_OPERATION_TYPES }),
   ...(values.metrics && {
     "prometheus.yml": PROMETHEUS_YML,

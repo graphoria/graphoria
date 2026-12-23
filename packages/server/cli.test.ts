@@ -226,6 +226,7 @@ describe("cli init", () => {
     ".gitignore",
     ".vscode",
     "Dockerfile",
+    "bunfig.toml",
     "docker-compose.yml",
     "graphoria.ts",
     "graphql.ts",
@@ -361,7 +362,7 @@ describe("cli init", () => {
     cwds.push(cwd);
 
     expect(result.exitCode).toBe(0);
-    expect((await readdir(cwd)).sort()).toEqual([...FILES, "bunfig.toml", "web"].sort());
+    expect((await readdir(cwd)).sort()).toEqual([...FILES, "web"].sort());
     const values = await env(cwd);
     expect(values.ADMIN_SECRET).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(values.JWT_SECRET).toMatch(/^[A-Za-z0-9_-]{43}$/);
@@ -433,11 +434,11 @@ describe("cli init", () => {
         ...FILES,
         ".vscode/extensions.json",
         ".vscode/settings.json",
-        "bunfig.toml",
         "web",
         "web/App.tsx",
         "web/frontend.tsx",
         "web/index.html",
+        "web/queries.graphql",
         "web/styles.css",
       ].sort(),
     );
@@ -480,11 +481,11 @@ describe("cli init", () => {
         ...FILES,
         ".vscode/extensions.json",
         ".vscode/settings.json",
-        "bunfig.toml",
         "web",
         "web/App.tsx",
         "web/frontend.tsx",
         "web/index.html",
+        "web/queries.graphql",
         "web/styles.css",
       ].sort(),
     );
@@ -494,7 +495,9 @@ describe("cli init", () => {
     expect(config).toContain("addBook: operation.typed<Repository>()(");
     expect(config).toContain('queues.sendMessage("events_bookAdded"');
     expect(config).toContain('operations: ["addBook"]');
-    expect(await readFile(join(cwd, "web", "App.tsx"), "utf8")).toContain("events_onBookAdded");
+    expect(await readFile(join(cwd, "web", "queries.graphql"), "utf8")).toContain(
+      "events_onBookAdded",
+    );
   });
 
   it("scaffolds RabbitMQ and the AI agent with --rabbitmq --ai", async () => {
@@ -591,7 +594,7 @@ describe("cli init", () => {
     expect(values.CACHE_STORE).toBeUndefined();
     const compose = Bun.YAML.parse(await readFile(join(cwd, "docker-compose.yml"), "utf8"));
     expect(Object.keys(compose.services).sort()).toEqual(["db", "graphoria", "redis"]);
-    expect((await readdir(cwd)).sort()).toEqual(FILES);
+    expect((await readdir(cwd)).sort()).toEqual([...FILES, "books.graphql"].sort());
     expect(result.stdout.toString()).toContain("auth token store");
     expect(result.stdout.toString()).toContain("/rest/books");
   });
@@ -675,6 +678,38 @@ describe("cli init", () => {
     expect(result.stderr.toString()).toContain("web/App.tsx");
     expect((await readdir(cwd, { recursive: true })).sort()).toEqual(["web", "web/App.tsx"]);
     expect(await readFile(join(cwd, "web", "App.tsx"), "utf8")).toBe("mine");
+  });
+
+  it.each([
+    { file: "tickets.graphql", args: ["--example", "helpdesk"] },
+    { file: "tickets.graphql", args: ["--example", "helpdesk", "--no-frontend"] },
+    { file: "books.graphql", args: ["--redis"] },
+  ])("writes nothing when the $file it would create exists, with $args", async ({ file, args }) => {
+    const { cwd, result } = await init(
+      ["--yes", ...args, "--no-install"],
+      undefined,
+      {},
+      { [file]: "mine" },
+    );
+    cwds.push(cwd);
+
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr.toString()).toContain(`  ${file}\n`);
+    expect(await readdir(cwd)).toEqual([file]);
+    expect(await readFile(join(cwd, file), "utf8")).toBe("mine");
+  });
+
+  it("leaves books.graphql alone without --redis", async () => {
+    const { cwd, result } = await init(
+      ["--yes", "--no-install"],
+      undefined,
+      {},
+      { "books.graphql": "mine" },
+    );
+    cwds.push(cwd);
+
+    expect(result.exitCode).toBe(0);
+    expect(await readFile(join(cwd, "books.graphql"), "utf8")).toBe("mine");
   });
 
   it("writes nothing when the tRPC client it would create exists, with --auth --frontend --trpc", async () => {

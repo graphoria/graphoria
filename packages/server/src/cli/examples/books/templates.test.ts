@@ -1,4 +1,6 @@
+import { plugin } from "bun";
 import { afterAll, afterEach, beforeAll, describe, expect, it, spyOn } from "bun:test";
+import { parse as parseGraphQL } from "graphql";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -62,16 +64,29 @@ const values = (database: DatabaseType): ProjectValues => ({
 
 const versions = { graphoria: "0.6.0", bun: "1.4.2" };
 
+// Loads the query a generated config imports. @graphoria/server/graphql-files would read the
+// repository's own tsconfig.json in this process, where no content mapper is configured.
+plugin({
+  name: "books-query",
+  setup(build) {
+    build.onLoad({ filter: /books\.graphql$/ }, async ({ path }) => ({
+      exports: { Books: parseGraphQL(await readFile(path, "utf8")) },
+      loader: "object",
+    }));
+  },
+});
+
 // Writes what a generated config loads, into its own directory: graphoria.ts
 // imports ./repository, which differs per engine, and both import the config
-// helpers from CONFIG_SOURCE. Returns the path of graphoria.ts.
+// helpers from CONFIG_SOURCE; with --redis it also imports ./books.graphql.
+// Returns the path of graphoria.ts.
 const writeProject = async (
   project: string,
   files: Record<string, string>,
   names = ["graphoria.ts", "repository.ts"],
 ) => {
   await mkdir(project, { recursive: true });
-  for (const name of names) {
+  for (const name of [...names, ...("books.graphql" in files ? ["books.graphql"] : [])]) {
     await writeFile(
       join(project, name),
       files[name]!.replaceAll('"@graphoria/server/config"', JSON.stringify(CONFIG_SOURCE)),
@@ -95,6 +110,7 @@ const PATHS = [
   ".vscode/extensions.json",
   ".vscode/settings.json",
   "Dockerfile",
+  "bunfig.toml",
   "docker-compose.yml",
   "graphoria.ts",
   "graphql.ts",
@@ -142,6 +158,12 @@ describe("renderProject paths", () => {
   it.each(ENGINES)("adds graphoria-env.d.ts for --trpc for %s", (database) => {
     expect(Object.keys(renderWith({ trpc: true }, database)).sort()).toEqual(
       [...PATHS, "graphoria-env.d.ts"].sort(),
+    );
+  });
+
+  it.each([{}, { frontend: true }])("adds books.graphql with --redis only: %j", (patch) => {
+    expect(Object.keys(renderWith({ ...patch, redis: true })).sort()).toEqual(
+      [...Object.keys(renderWith(patch)), "books.graphql"].sort(),
     );
   });
 
@@ -209,17 +231,20 @@ describe("generated types", () => {
     expect(renderWith({ redis: true })["graphoria.ts"]).toContain("    books: operation({\n");
   });
 
-  it("writes books' query with the app's graphql() with --frontend, a plain string without", () => {
-    const config = renderWith({ frontend: true, redis: true })["graphoria.ts"]!;
+  it.each([{}, { frontend: true }])("imports books' query from books.graphql: %j", (patch) => {
+    const files = renderWith({ ...patch, redis: true });
 
-    expect(config).toContain('import { graphql } from "./graphql";\n');
-    expect(config).toContain(
-      '      query: graphql(\n        "query { public_books(orderBy: { published_year: DESC }) { id title published_year } }",\n      ),\n',
-    );
-    expect(renderWith({ redis: true, trpc: true })["graphoria.ts"]).toContain(
-      '      query: "query { public_books(orderBy: { published_year: DESC }) { id title published_year } }",\n',
-    );
-    expect(renderWith({ frontend: true })["graphoria.ts"]).not.toContain("./graphql");
+    expect(files["graphoria.ts"]).toContain('import { Books } from "./books.graphql";\n');
+    expect(files["graphoria.ts"]).toContain("      query: Books,\n");
+    expect(files["books.graphql"]).toBe(`query Books {
+  public_books(orderBy: { published_year: DESC }) {
+    id
+    title
+    published_year
+  }
+}
+`);
+    expect(renderWith(patch)["graphoria.ts"]).not.toContain(".graphql");
   });
 
   it.each([{}, { trpc: true }, { frontend: true }])(
@@ -1645,10 +1670,10 @@ describe("renderProject with the frontend", () => {
     renderProject({ ...values(database), frontend: true }, versions);
 
   const WEB_PATHS = [
-    "bunfig.toml",
     "web/App.tsx",
     "web/frontend.tsx",
     "web/index.html",
+    "web/queries.graphql",
     "web/styles.css",
   ];
 
@@ -1754,13 +1779,22 @@ describe("renderProject with the frontend", () => {
     expect(index).toContain("handleSignals(server)");
   });
 
-  it("builds the Tailwind classes", () => {
-    const files = renderWeb("pg");
+  it("loads .graphql files in the server and in bun test, and in the page with the frontend", () => {
+    const everywhere = {
+      preload: ["@graphoria/server/graphql-files"],
+      loader: { ".graphql": "text" },
+      test: { preload: ["@graphoria/server/graphql-files"] },
+    };
 
-    expect(Bun.TOML.parse(files["bunfig.toml"]!)).toEqual({
-      serve: { static: { plugins: ["bun-plugin-tailwind"] } },
+    expect(Bun.TOML.parse(render("pg")["bunfig.toml"]!)).toEqual(everywhere);
+    expect(Bun.TOML.parse(renderWeb("pg")["bunfig.toml"]!)).toEqual({
+      ...everywhere,
+      serve: { static: { plugins: ["bun-plugin-tailwind", "@graphoria/server/graphql-files"] } },
     });
-    expect(files["web/styles.css"]).toBe('@import "tailwindcss";\n');
+  });
+
+  it("builds the Tailwind classes", () => {
+    expect(renderWeb("pg")["web/styles.css"]).toBe('@import "tailwindcss";\n');
   });
 
   it("loads the app and its styles from index.html", () => {
@@ -1804,12 +1838,17 @@ describe("renderProject with the frontend", () => {
   });
 
   it.each(ENGINES)("queries the %s seed by its field names", (database) => {
-    const app = renderWeb(database)["web/App.tsx"]!;
+    const files = renderWeb(database);
+    const app = files["web/App.tsx"]!;
+    const queries = files["web/queries.graphql"]!;
     const schema = SCHEMAS[database];
 
-    expect(app).toContain(`${genResolverName(schema, "authors", "table")}(`);
-    expect(app).toContain(`${genResolverName(schema, "books", "table")}(`);
+    expect(queries).toContain(`${genResolverName(schema, "authors", "table")}(`);
+    expect(queries).toContain(`${genResolverName(schema, "books", "table")}(`);
+    expect(app).toContain(`data?.${genResolverName(schema, "authors", "table")}.map(`);
+    expect(app).toContain(`author.${genResolverName(schema, "books", "table")}?.map(`);
     for (const other of Object.values(SCHEMAS).filter((name) => name !== schema)) {
+      expect(queries).not.toContain(`${other}_`);
       expect(app).not.toContain(`${other}_`);
     }
   });
@@ -1817,9 +1856,9 @@ describe("renderProject with the frontend", () => {
   it.each(ENGINES)(
     "queries the %s seed's books in the cached operation with --redis",
     (database) => {
-      const config = renderProject({ ...values(database), redis: true }, versions)["graphoria.ts"]!;
+      const query = renderProject({ ...values(database), redis: true }, versions)["books.graphql"]!;
 
-      expect(config).toContain(`${genResolverName(SCHEMAS[database], "books", "table")}(`);
+      expect(query).toContain(`${genResolverName(SCHEMAS[database], "books", "table")}(`);
     },
   );
 
@@ -1832,36 +1871,39 @@ describe("renderProject with the frontend", () => {
   ])(
     "adds the book form, refreshing on the queue event or after the write, with --rest $rest",
     ({ rest, call }) => {
-      const queued = renderWith({ frontend: true, rabbitmq: true, rest })["web/App.tsx"]!;
-      const plain = renderWith({ frontend: true, rest })["web/App.tsx"]!;
+      const files = renderWith({ frontend: true, rabbitmq: true, rest });
+      const plainFiles = renderWith({ frontend: true, rest });
+      const queued = files["web/App.tsx"]!;
+      const plain = plainFiles["web/App.tsx"]!;
 
       for (const app of [queued, plain]) {
         expect(app).toContain(call);
         expect(app).toContain("Add book");
       }
+      expect(files["web/queries.graphql"]).toContain(
+        "\nsubscription OnBookAdded {\n  events_onBookAdded {\n",
+      );
       for (const marker of [
-        "const BookAddedSubscription = graphql(",
-        "events_onBookAdded {",
-        "const [subscription] = useSubscription({ query: BookAddedSubscription })",
+        "const [subscription] = useSubscription({ query: OnBookAdded })",
         'if (subscription.data) reexecute({ requestPolicy: "network-only" });',
       ]) {
         expect(queued).toContain(marker);
       }
       expect(plain).toContain('reexecute({ requestPolicy: "network-only" });');
-      for (const marker of ["useSubscription", "events_onBookAdded"]) {
-        expect(plain).not.toContain(marker);
-      }
+      expect(plain).not.toContain("useSubscription");
+      expect(plainFiles["web/queries.graphql"]).not.toContain("events_onBookAdded");
     },
   );
 
   it.each(ENGINES)("queries the %s seed in the queue frontend too", (database) => {
-    const app = renderProject({ ...values(database), frontend: true, rabbitmq: true }, versions)[
-      "web/App.tsx"
-    ]!;
+    const queries = renderProject(
+      { ...values(database), frontend: true, rabbitmq: true },
+      versions,
+    )["web/queries.graphql"]!;
     const schema = SCHEMAS[database];
 
-    expect(app).toContain(`${genResolverName(schema, "authors", "table")}(`);
-    expect(app).toContain(`${genResolverName(schema, "books", "table")}(`);
+    expect(queries).toContain(`${genResolverName(schema, "authors", "table")}(`);
+    expect(queries).toContain(`${genResolverName(schema, "books", "table")}(`);
   });
 
   it.each(ENGINES)(
@@ -1926,24 +1968,16 @@ describe("renderProject with the frontend", () => {
       await rm(dir, { recursive: true, force: true });
     });
 
-    // gql.tada does not resolve from dir: this graphql() parses the query, as gql.tada's does.
-    const PARSING_GRAPHQL = `import { parse } from ${JSON.stringify(Bun.resolveSync("graphql", import.meta.dir))};
-
-export const graphql = (query: string) => parse(query);
-`;
-
     let seq = 0;
     const parse = async (
       frontend: boolean,
       database: DatabaseType,
       patch: Partial<ProjectValues> = {},
     ) => {
-      const project = join(dir, `${database}-${frontend}-${seq++}`);
       const path = await writeProject(
-        project,
+        join(dir, `${database}-${frontend}-${seq++}`),
         renderProject({ ...values(database), frontend, ...patch }, versions),
       );
-      await writeFile(join(project, "graphql.ts"), PARSING_GRAPHQL);
       const configure = (await import(path)).default as (helpers: object) => unknown;
       return ConfigurationZod.parse(configure({}));
     };
@@ -2148,16 +2182,18 @@ describe("renderProject with --auth --frontend", () => {
   });
 
   it.each(ENGINES)("reads the authors signed out and the %s catalog signed in", (database) => {
-    const app = renderAuthWeb(database)["web/App.tsx"]!;
+    const files = renderAuthWeb(database);
+    const app = files["web/App.tsx"]!;
+    const queries = files["web/queries.graphql"]!;
     const schema = TABLES[database];
 
     expect(app).toContain('export type Role = "reader" | "editor";');
-    expect(app).toContain(
-      `query Authors {\n    ${schema}_authors(orderBy: [{ id: ASC }]) {\n      id\n      name\n    }\n  }`,
+    expect(queries).toContain(
+      `query Authors {\n  ${schema}_authors(orderBy: [{ id: ASC }]) {\n    id\n    name\n  }\n}\n`,
     );
-    expect(app).toContain(`${schema}_books(orderBy: [{ published_year: ASC }]) {`);
-    expect(app).toContain("        status\n");
-    expect(app).toContain("return user ? <Catalog role={user.role} /> : <SignIn />;");
+    expect(queries).toContain(`${schema}_books(orderBy: [{ published_year: ASC }]) {`);
+    expect(queries).toContain("      status\n");
+    expect(app).toContain("return user ? <CatalogPage role={user.role} /> : <SignIn />;");
   });
 
   it("signs in through useAuth().login, keeping its own pending state", () => {
@@ -2279,15 +2315,16 @@ describe("renderProject with --auth --frontend", () => {
   });
 
   it("subscribes to the book-added events for an editor only, and to the published ones for both", () => {
-    const queued = renderAuthWeb("pg", { rabbitmq: true })["web/App.tsx"]!;
+    const files = renderAuthWeb("pg", { rabbitmq: true });
+    const queued = files["web/App.tsx"]!;
     const plain = renderAuthWeb("pg")["web/App.tsx"]!;
 
-    expect(queued).toContain("events_onBookAdded {");
-    expect(queued).toContain("events_onBookPublished {");
+    expect(files["web/queries.graphql"]).toContain("events_onBookAdded {");
+    expect(files["web/queries.graphql"]).toContain("events_onBookPublished {");
     expect(queued).toContain(
-      'useSubscription({\n    query: BookAddedSubscription,\n    pause: role !== "editor",',
+      'useSubscription({\n    query: OnBookAdded,\n    pause: role !== "editor",',
     );
-    expect(queued).toContain("useSubscription({\n    query: BookPublishedSubscription,\n  });");
+    expect(queued).toContain("useSubscription({\n    query: OnBookPublished,\n  });");
     for (const subscription of ["subscriptionAdded", "subscriptionPublished"]) {
       expect(queued).toContain(
         `if (${subscription}.data) reexecute({ requestPolicy: "network-only" });`,
@@ -2353,9 +2390,7 @@ describe("renderProject with --auth --frontend --trpc", () => {
   it.each([false, true])("publishes a draft through tRPC, with --rest %p", (rest) => {
     const app = renderTrpcWeb({ rest })["web/App.tsx"]!;
 
-    expect(app).toContain(
-      'import { graphql } from "../graphql.ts";\nimport { trpc } from "./trpc.ts";',
-    );
+    expect(app).toContain(' } from "./queries.graphql";\nimport { trpc } from "./trpc.ts";');
     expect(app).toContain(
       "  const publish = async (id: number) => {\n" +
         "    try {\n" +
@@ -2604,12 +2639,13 @@ enum Order {
   // One tsc run over every engine's graphoria.ts, repository.ts and index.ts,
   // with and without --auth, and the tRPC clients the configs type, plus copies that
   // call the repository or a client wrongly: their errors must be the only
-  // ones. books' answer takes its type from graphql() with --frontend, and
-  // from graphoria-env.d.ts without.
+  // ones. books' answer takes its type from books.graphql, even where
+  // graphoria-env.d.ts gives it another.
   it("type-checks every engine's scaffold and rejects wrong repository and client calls", async () => {
     const projects: TypeCheckProject[] = [];
     const selected = [
       "graphoria.ts",
+      "books.graphql",
       "repository.ts",
       "index.ts",
       "web/trpc.ts",
@@ -2689,7 +2725,7 @@ enum Order {
       "Property 'nope' does not exist on type '{ public_books:",
     );
     expect(errors.find((line) => line.startsWith("pg-trpc/client.ts(7,"))).toContain(
-      "Property 'nope' does not exist on type '{ main_books:",
+      "Property 'nope' does not exist on type '{ public_books:",
     );
   }, 60_000);
 });

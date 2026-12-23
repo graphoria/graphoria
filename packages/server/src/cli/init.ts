@@ -26,6 +26,7 @@ import {
   TRPC_FILES,
   configuresAnonymous,
   hasRestClient,
+  serverQueryFile,
   upSteps,
 } from "./examples/core";
 import { PLAIN_PAINT, paintFor } from "./paint";
@@ -492,6 +493,11 @@ export const nextSteps = (
           "",
           `${paint.name("tRPC")} serves the operations at ${link(ports.app, "/trpc")} (TRPC_ENABLED in .env); a call runs as its caller, as on /rest.`,
           `A client made with @trpc/client types them from graphoria.ts through TRPCRouterOf from @graphoria/server/trpc${answers.auth && answers.frontend ? ", as web/trpc.ts does for the app" : ""}.`,
+          ...(serverQueryFile(answers)
+            ? [
+                `A client in a package of its own also needs the contentMappers entry of tsconfig.json, with "module" pointing at this project's graphql.ts.`,
+              ]
+            : []),
         ]
       : []),
     ...(parts.cron ? ["", parts.cron] : []),
@@ -616,6 +622,8 @@ export const initCommand = async (argv: string[]): Promise<never> => {
   if (args.up) checkDocker();
   const io = args.yes ? NO_PROMPT_IO : interactive() ? TERMINAL_IO : NO_TERMINAL_IO;
   const answers = await collectAnswers(args, io);
+  const queryFile = serverQueryFile(answers);
+  if (queryFile) refuseExisting([queryFile]);
   if (answers.frontend)
     refuseExisting([
       ...FRONTEND_FILES,

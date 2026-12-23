@@ -99,6 +99,7 @@ export const DEFAULT_PORTS: HostPorts = {
 export const PROJECT_FILES = [
   "package.json",
   "tsconfig.json",
+  "bunfig.toml",
   "graphql.ts",
   "graphoria.ts",
   "repository.ts",
@@ -114,10 +115,10 @@ export const PROJECT_FILES = [
 ] as const;
 
 export const FRONTEND_FILES = [
-  "bunfig.toml",
   "web/index.html",
   "web/frontend.tsx",
   "web/App.tsx",
+  "web/queries.graphql",
   "web/styles.css",
 ] as const;
 
@@ -221,6 +222,19 @@ const SIGNED_IN_ROLES: Record<ExampleId, string> = { books: "editor", helpdesk: 
 export const appRole = (answers: Pick<InitAnswers, "example" | "auth" | "frontend">): string => {
   if (answers.auth) return SIGNED_IN_ROLES[answers.example];
   return configuresAnonymous(answers) ? "anonymous" : "superadmin";
+};
+
+/**
+ * The file graphoria.ts imports the query of its cached operation from.
+ *
+ * The books example has that operation with --redis only.
+ */
+export const serverQueryFile = ({
+  example,
+  redis,
+}: Pick<InitAnswers, "example" | "redis">): string | undefined => {
+  if (example === "helpdesk") return "tickets.graphql";
+  return redis ? "books.graphql" : undefined;
 };
 
 const typesScript = (answers: AppAnswers) =>
@@ -951,12 +965,25 @@ providers:
       path: /etc/grafana/dashboards
 `;
 
-// The seed books. With --auth each row carries its status; the drafts come last,
-// so the published books keep the ids they have without --auth.
-export const BUNFIG = `# Bun.serve bundles web/ with Tailwind.
+const BUNFIG_FRONTEND = `
+# Bun.serve bundles web/ with Tailwind, and with the .graphql files the app imports.
 [serve.static]
-plugins = ["bun-plugin-tailwind"]
+plugins = ["bun-plugin-tailwind", "@graphoria/server/graphql-files"]
 `;
+
+export const bunfig = ({
+  frontend,
+}: Pick<ProjectValues, "frontend">) => `# Loads the .graphql files the server imports.
+preload = ["@graphoria/server/graphql-files"]
+
+# Without this, \`bun run dev\` misses a .graphql file that an editor replaces when it saves.
+[loader]
+".graphql" = "text"
+
+# \`bun test\` does not read the preload above.
+[test]
+preload = ["@graphoria/server/graphql-files"]
+${frontend ? BUNFIG_FRONTEND : ""}`;
 
 export const indexHtml = ({ name }: ProjectValues) => `<!doctype html>
 <html lang="en">
@@ -1026,6 +1053,13 @@ export const queryClient = new QueryClient({
 export const REST_PROVIDER_IMPORT = `import { QueryClientProvider } from "@tanstack/react-query";\n`;
 export const REST_QUERY_CLIENT_IMPORT = `import { queryClient } from "./api.ts";\n`;
 export const REST_HOOKS_IMPORT = `import { $api } from "./api.ts";\n`;
+
+/** web/App.tsx's import of the operations in web/queries.graphql. */
+export const queriesImport = (queries: string) => {
+  const operations = queries.matchAll(/^(?:query|mutation|subscription) (\w+)/gm);
+  const names = Array.from(operations, ([, name]) => name).sort();
+  return `import { ${names.join(", ")} } from "./queries.graphql";\n`;
+};
 
 /** web/frontend.tsx's <App />, inside the provider its REST hooks read their client from. */
 export const appElement = (values: ProjectValues, indent: string) =>

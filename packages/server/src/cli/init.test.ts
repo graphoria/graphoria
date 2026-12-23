@@ -1201,6 +1201,16 @@ describe("nextSteps", () => {
     expect(nextSteps(ANSWERS, true)).not.toContain("tRPC");
   });
 
+  it("says what a tRPC client in another package needs, once graphoria.ts imports a query", () => {
+    const mapper =
+      '@graphoria/server/trpc.\nA client in a package of its own also needs the contentMappers entry of tsconfig.json, with "module" pointing at this project\'s graphql.ts.\n';
+
+    expect(nextSteps({ ...ANSWERS, trpc: true, redis: true }, true)).toContain(mapper);
+    expect(nextSteps({ ...ANSWERS, trpc: true, example: "helpdesk" }, true)).toContain(mapper);
+    expect(nextSteps({ ...ANSWERS, trpc: true }, true)).not.toContain("contentMappers");
+    expect(nextSteps({ ...ANSWERS, redis: true }, true)).not.toContain("contentMappers");
+  });
+
   it("names the app's tRPC client only with --auth --frontend", () => {
     expect(
       nextSteps({ ...ANSWERS, trpc: true, auth: true, frontend: true }, true, USERS),

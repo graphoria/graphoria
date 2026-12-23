@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { buildSchema, parse, validate } from "graphql";
+import { Kind, buildSchema, parse, validate } from "graphql";
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,7 +14,6 @@ import { REST_CLIENT_PACKAGES, linkPackages, typeCheckScaffolds } from "../__tes
 import { DEFAULT_PORTS } from "./core";
 
 const CLI = join(import.meta.dir, "../../../cli.ts");
-const CONFIG_SOURCE = join(import.meta.dir, "../../config/index.ts");
 const REST_CLIENT_CALLS = join(import.meta.dir, "../__test/restClientCalls.ts");
 // Holds the workspace's only copy of React, which the hooks and react-dom have to share.
 const REACT_PACKAGE = join(import.meta.dir, "../../../../react");
@@ -37,7 +36,8 @@ const render = (example: ExampleId, flags: readonly Flag[], frontend = true) =>
       ai: false,
       mcp: false,
       auth: flags.includes("auth"),
-      redis: flags.includes("redis"),
+      // Always with the frontend, so that every books app has the server's query beside its own.
+      redis: frontend || flags.includes("redis"),
       dataTools: false,
       frontend,
       rest: flags.includes("rest"),
@@ -65,19 +65,18 @@ const writesOverRest = (example: ExampleId, flags: readonly Flag[]) =>
 // What the app writes, each with its transport: a mutation's root field, a REST path or a tRPC
 // procedure.
 const WRITES = {
-  graphql: /graphql\(`\s+mutation[^{]+\{\s+(\w+)/g,
-  rest: /\$api\.useMutation\("post", "\/([\w-]+)"/g,
-  trpc: /trpc\.(\w+)\.mutate\(/g,
-};
-const writesOf = (app: string) =>
+  graphql: ["web/queries.graphql", /^mutation[^{]+\{\s+(\w+)/gm],
+  rest: ["web/App.tsx", /\$api\.useMutation\("post", "\/([\w-]+)"/g],
+  trpc: ["web/App.tsx", /trpc\.(\w+)\.mutate\(/g],
+} as const;
+const writesOf = (files: Record<string, string>) =>
   Object.entries(WRITES)
-    .flatMap(([transport, write]) =>
-      [...app.matchAll(write)].map(([, name]) => `${transport} ${name}`),
+    .flatMap(([transport, [file, write]]) =>
+      [...files[file]!.matchAll(write)].map(([, name]) => `${transport} ${name}`),
     )
     .sort();
 
-const documentsOf = (app: string) =>
-  [...app.matchAll(/graphql\(`([^`]+)`\)/g)].map(([, document]) => parse(document!));
+const documentOf = (files: Record<string, string>) => parse(files["web/queries.graphql"]!);
 
 const runIn = async (cwd: string, args: readonly string[]): Promise<string> => {
   const child = Bun.spawn([process.execPath, ...args], {
@@ -95,6 +94,9 @@ const runIn = async (cwd: string, args: readonly string[]): Promise<string> => {
   return stdout;
 };
 
+// The query graphoria.ts imports.
+const isServerQuery = (name: string) => /^\w+\.graphql$/.test(name);
+
 // Runs `graphoria codegen`, the first command of `bun run types`, in the project.
 const afterCodegen = async <T>(
   files: Record<string, string>,
@@ -102,13 +104,19 @@ const afterCodegen = async <T>(
 ): Promise<T> => {
   const dir = await mkdtemp(join(tmpdir(), "graphoria-init-app-"));
   try {
-    for (const name of [".env", "graphoria.ts", "repository.ts", "seed.sql"]) {
-      const text = files[name]!;
-      await writeFile(
-        join(dir, name),
-        text.replaceAll('"@graphoria/server/config"', JSON.stringify(CONFIG_SOURCE)),
-      );
+    for (const name of [
+      ".env",
+      "bunfig.toml",
+      "graphoria.ts",
+      "graphql.ts",
+      "repository.ts",
+      "seed.sql",
+      "tsconfig.json",
+      ...Object.keys(files).filter(isServerQuery),
+    ]) {
+      await writeFile(join(dir, name), files[name]!);
     }
+    await linkPackages(dir, ["@graphoria/server", "gql.tada"]);
     await runIn(dir, [CLI, "codegen"]);
     return await read(dir);
   } finally {
@@ -295,11 +303,11 @@ describe("the app", () => {
       ["rest add-comment", "rest assign-ticket", "trpc resolveTicket"],
     ],
   ])("writes over GraphQL unless a flag says otherwise: %s with %p", (example, flags, writes) => {
-    expect(writesOf(render(example, flags)["web/App.tsx"]!)).toEqual(writes);
+    expect(writesOf(render(example, flags))).toEqual(writes);
   });
 
   it.each(EXAMPLE_IDS)(
-    "changes five files of the %s project with --rest where its app writes, and nothing elsewhere",
+    "changes six files of the %s project with --rest where its app writes, and nothing elsewhere",
     (example) => {
       for (const flags of combinations(["auth", "rabbitmq", "trpc"])) {
         const plain = render(example, flags);
@@ -309,13 +317,34 @@ describe("the app", () => {
         );
         expect(changed.sort()).toEqual(
           writesOverRest(example, [...flags, "rest"])
-            ? ["package.json", "tsconfig.json", "web/App.tsx", "web/api.ts", "web/frontend.tsx"]
+            ? [
+                "package.json",
+                "tsconfig.json",
+                "web/App.tsx",
+                "web/api.ts",
+                "web/frontend.tsx",
+                "web/queries.graphql",
+              ]
             : [],
         );
         expect(render(example, [...flags, "rest"], false)).toEqual(render(example, flags, false));
       }
     },
   );
+
+  it.each(EXAMPLE_IDS)("imports every operation of web/queries.graphql: %s", (example) => {
+    for (const flags of combinations(["auth", "rabbitmq", "rest", "trpc"])) {
+      const files = render(example, flags);
+      const names = documentOf(files).definitions.flatMap((definition) =>
+        definition.kind === Kind.OPERATION_DEFINITION ? [definition.name!.value] : [],
+      );
+      const [, imported] = /import \{([^}]+)\} from "\.\/queries\.graphql";/.exec(
+        files["web/App.tsx"]!,
+      )!;
+
+      expect(imported!.split(",").map((name) => name.trim())).toEqual(names.sort());
+    }
+  });
 
   it.each<[ExampleId, Flag[], boolean, string]>([
     ["books", ["auth"], true, "editor"],
@@ -483,6 +512,16 @@ describe("the app", () => {
     expect(projects).toHaveLength(48);
     expect(rest).toHaveLength(12);
 
+    const misspelt = (name: string, file: string, field: string, typo: string) => {
+      const project = projects.find((candidate) => candidate.name === name)!;
+      const files = { ...project.files, [file]: project.files[file]!.replace(field, typo) };
+      return { ...project, name: `${name}-typo`, files };
+    };
+    projects.push(
+      misspelt("books-web", "web/queries.graphql", "name", "nmae"),
+      misspelt("books-api-redis", "books.graphql", "title", "tilte"),
+    );
+
     const { errors } = await typeCheckScaffolds(
       projects.map((project) => {
         const tsconfig = JSON.parse(project.files["tsconfig.json"]!);
@@ -495,12 +534,35 @@ describe("the app", () => {
       { standIns: STAND_INS },
     );
 
-    expect(errors.map((line) => line.slice(0, line.indexOf(","))).sort()).toEqual(
+    const typos = errors.filter((line) => line.includes("-typo/"));
+    expect(typos.sort()).toEqual([
+      expect.stringMatching(/^books-api-redis-typo\/books\.graphql\(.+Cannot query field "tilte"/),
+      expect.stringMatching(/^books-web-typo\/web\/queries\.graphql\(.+Cannot query field "nmae"/),
+    ]);
+    const mistaken = errors.filter((line) => !typos.includes(line));
+    expect(mistaken.map((line) => line.slice(0, line.indexOf(","))).sort()).toEqual(
       rest
         .flatMap((name) => [5, 6, 7, 8, 9, 10].map((line) => `${name}/web/mistakes.ts(${line}`))
         .sort(),
     );
   }, 120_000);
+
+  it("loads graphoria.ts under bun test", async () => {
+    await afterCodegen(render("helpdesk", [], false), async (dir) => {
+      await writeFile(
+        join(dir, "config.test.ts"),
+        `import { expect, it } from "bun:test";
+
+import config from "./graphoria";
+
+it("reads the query of tickets.graphql", () => {
+  expect(config().operations.tickets.query).toStartWith("query Tickets {");
+});
+`,
+      );
+      await runIn(dir, ["test"]);
+    });
+  });
 
   it.each(REST_CLIENTS)(
     "sends each REST write as JSON, with the token of the moment: $example with $flags",
@@ -565,9 +627,8 @@ describe("the app", () => {
       const schema = await schemaOf(render(example, flags));
 
       for (const calls of combinations(["rest", "trpc"])) {
-        const documents = documentsOf(render(example, [...flags, ...calls])["web/App.tsx"]!);
-        expect(documents).not.toBeEmpty();
-        expect(documents.flatMap((document) => validate(schema, document))).toEqual([]);
+        const document = documentOf(render(example, [...flags, ...calls]));
+        expect(validate(schema, document)).toEqual([]);
       }
     },
     30_000,
