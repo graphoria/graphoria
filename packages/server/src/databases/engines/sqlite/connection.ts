@@ -1,4 +1,5 @@
-import { Database as SQLiteDatabase } from "bun:sqlite";
+import { Database as SQLiteDatabase, type Statement } from "bun:sqlite";
+import { LRUCache } from "lru-cache";
 
 import type { SQLiteConnection } from "../../../config";
 import type { VariableDefinition } from "../../../analyzeQuery/types";
@@ -34,9 +35,38 @@ export const schemasOf = (db: Database) => [
   ...Object.keys((db.connection as SQLiteConnection).attach ?? {}),
 ];
 
-export const openDatabase = (db: Database): SQLiteDatabase => {
+const MAX_KEPT_STATEMENTS = 200;
+
+/**
+ * A connection that keeps a statement prepared for as long as its text keeps
+ * coming: preparing one takes longer than running a small query. `query()` would
+ * keep every text for the life of the connection, and a caller writes the texts.
+ */
+class KeepingDatabase extends SQLiteDatabase {
+  readonly #kept = new LRUCache<string, Statement>({
+    max: MAX_KEPT_STATEMENTS,
+    dispose: (statement) => statement.finalize(),
+  });
+
+  kept(query: string): Statement {
+    let statement = this.#kept.get(query);
+    if (!statement) {
+      statement = this.prepare(query);
+      this.#kept.set(query, statement);
+    }
+    return statement;
+  }
+
+  // SQLite holds the file open until the last statement on it is finalized.
+  override close(throwOnError?: boolean) {
+    this.#kept.clear();
+    super.close(throwOnError);
+  }
+}
+
+export const openDatabase = (db: Database): KeepingDatabase => {
   const { filename, attach = {} } = db.connection as SQLiteConnection;
-  const connection = new SQLiteDatabase(filename, { create: true });
+  const connection = new KeepingDatabase(filename, { create: true });
 
   try {
     const { version } = connection.query("SELECT sqlite_version() AS version").get() as {
@@ -99,21 +129,15 @@ export const bindings = (
     variablesDefinition.map((definition, index) => [`$${index + 1}`, values[definition.name]]),
   ) as Record<string, Binding>;
 
-// prepare(), not query(): query() caches every statement text for the life of
-// the connection, and generated statements rarely repeat.
 export const executeQuery = async <T>(
   query: string,
   db: Database,
   variablesDefinition: VariableDefinition[] = [],
   values: Record<string, unknown> = {},
 ) => {
-  const statement = (databasesConnections[db.name] as SQLiteDatabase).prepare(query);
+  const connection = databasesConnections[db.name] as KeepingDatabase;
 
-  try {
-    return statement.all(bindings(variablesDefinition, values)) as T[];
-  } finally {
-    statement.finalize();
-  }
+  return connection.kept(query).all(bindings(variablesDefinition, values)) as T[];
 };
 
 // json_object() hands back text here, where PostgreSQL and MySQL return parsed JSON.

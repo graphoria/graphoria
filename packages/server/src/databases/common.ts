@@ -956,7 +956,7 @@ export const processFieldSelectionsFp =
     level: number,
     buildSubquery: (sel: SelectionAnalysis, level: number) => string,
     selectBuilder: (entry: [name: string, selector: string]) => string,
-  ): string => {
+  ): string[] => {
     const selectClauses: [string, string][] = [];
     const subQueries: [string, string][] = [];
 
@@ -1010,9 +1010,7 @@ export const processFieldSelectionsFp =
         }
       });
 
-    const selectList = [...selectClauses, ...subQueries].map(selectBuilder).join(",\n");
-
-    return selectList;
+    return [...selectClauses, ...subQueries].map(selectBuilder);
   };
 
 export const processFieldSelectionsPG = processFieldSelectionsFp("pg");
@@ -1206,7 +1204,15 @@ export const buildPaginationClauseFp =
         ? null
         : toPositionalPlaceholder(args["limit"], variablesDefinition, dbType);
 
-    const limitClause = limitPlaceholder ?? defaultPage;
+    // PostgreSQL keeps one plan for a prepared statement only when it looks no
+    // dearer than a plan made for the values at hand, and a page size it cannot
+    // see never does: bound, it has the query planned again on every call.
+    const literalLimit =
+      dbType === "pg" && limitPlaceholder && Number.isSafeInteger(requested) && requested! >= 0
+        ? String(requested)
+        : null;
+
+    const limitClause = literalLimit ?? limitPlaceholder ?? defaultPage;
 
     // An aggregate, which may have no limit at all, skips groups without one.
     const hasOffset = grouped
@@ -1235,6 +1241,29 @@ export const buildPaginationClauseFp =
 
     return `${orderByFallback}OFFSET ${offsetPlaceholder} ROWS${fetchClause}`;
   };
+
+/**
+ * Whether a list selects or orders by a virtual column. Its expression names the
+ * columns it reads bare, so `columnsRead` cannot tell which ones they are.
+ */
+export const readsVirtualColumn = (
+  entities: MergedEntities,
+  field: SelectionAnalysis,
+  tableName: string,
+): boolean =>
+  [
+    ...(field.selections ?? []).filter((sel) => !sel.selections).map((sel) => sel.name),
+    ...[field.arguments?.["orderBy"] ?? []].flat().flatMap((entry) => Object.keys(entry)),
+    ...(entities.queriesMap[field.name]?.rolePermission?.orderBy ?? []).map((o) => o.column),
+  ].some((column) => Boolean(entities.isVirtualColumn(tableName, column)));
+
+/**
+ * The columns of `tableAlias` that a piece of generated SQL reads: what a derived
+ * table has to carry for that SQL to read the same under the same alias.
+ */
+export const columnsRead = (tableAlias: string, sql: string): string[] => [
+  ...new Set(sql.match(new RegExp(`\\b${tableAlias}\\."(?:[^"]|"")+"`, "g"))),
+];
 
 export const buildPaginationClausePG = buildPaginationClauseFp("pg");
 export const buildPaginationClauseMSSQL = buildPaginationClauseFp("mssql");

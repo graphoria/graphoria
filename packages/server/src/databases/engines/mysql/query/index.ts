@@ -366,7 +366,7 @@ export const buildSQLForField = (
         [...ancestors, { table: resolverName, alias: tableAlias }],
       ),
     ([name, selector]) => `'${name}', ${selector}`,
-  );
+  ).join(",\n");
 
   const fromClause = `FROM ${dottedQuotedName} ${tableAlias}`;
 

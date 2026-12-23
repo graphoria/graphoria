@@ -70,7 +70,7 @@ export const executeQuery = async <T>(
       ...source,
     });
   // Every literal is hoisted into a bound parameter, so the statement text
-  // carries no caller data and is safe to export.
+  // carries no caller data but a page size and is safe to export.
   const span = startSpan("db.query", {
     kind: "client",
     attributes: {

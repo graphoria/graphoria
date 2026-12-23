@@ -27,8 +27,31 @@ describe("SQLite: generateSQL", () => {
     expect(text).not.toContain("json_agg");
   });
 
-  it("restores the JSON subtype a paginated page's derived table loses", () => {
-    const text = sql(`{ dbo_products(limit: 10, orderBy: [{ product_id: ASC }]) { product_id } }`);
+  const page = `{ dbo_products(limit: 10, orderBy: [{ product_id: ASC }]) { name } }`;
+
+  it("encodes a page's rows outside it, so the ones it skips are never encoded", () => {
+    const text = sql(page).replace(/\s+/g, " ");
+
+    expect(text).toContain("json_group_array(json_object('name', ");
+    expect(text).toContain(
+      `ORDER BY t1."product_id" ASC) FROM ( SELECT t1."name", t1."product_id" FROM "dbo"."products" t1 ORDER BY t1."product_id" ASC LIMIT $1 OFFSET 0 ) t1`,
+    );
+  });
+
+  it("pages a selection that reads no column", () => {
+    const text = sql(`{ dbo_products(limit: 10) { __typename } }`).replace(/\s+/g, " ");
+
+    expect(text).toContain("FROM ( SELECT 1 FROM");
+  });
+
+  // Its expression names columns bare: only the table itself is sure to have them.
+  it("encodes a virtual column inside the page, and restores the JSON subtype that loses", () => {
+    const entities = Object.assign(Object.create(StoreSQLite), {
+      isVirtualColumn: (_table: string, column: string) =>
+        column === "name" ? { expression: "upper(name)", dataType: "text" } : undefined,
+    });
+    const [operation] = analyzeQuery(page, StoreSQLite).operations;
+    const text = generateSQL(entities, operation!, {}, false, null);
 
     expect(text).toContain("json_group_array(json(t1_page.obj) ORDER BY t1_page.__ord)");
   });

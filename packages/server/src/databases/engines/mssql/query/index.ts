@@ -380,7 +380,7 @@ export const buildSQLForField = (
         [...ancestors, { table: resolverName, alias: tableAlias }],
       ),
     ([name, selector]) => `${selector} AS ${wrapIdentifierMSSQL(name)}`,
-  );
+  ).join(",\n");
 
   const fromClause = `FROM ${dottedQuotedName} ${tableAlias}`;
 

@@ -19,8 +19,8 @@ const engines = [
     generate: generatePG,
     column: (column: string) => `"${column}"`,
     sums: `'sum', json_build_object('order_id', t1_agg.sum_order_id, 'amount', t1_agg.sum_total_amount)`,
-    limited: `FROM (SELECT * FROM t1_agg LIMIT $1 OFFSET 0) t1_agg`,
-    paged: `FROM (SELECT * FROM t1_agg ORDER BY t1_agg."customer_id" DESC LIMIT $1 OFFSET $2) t1_agg`,
+    limited: `FROM (SELECT * FROM t1_agg LIMIT 1 OFFSET 0) t1_agg`,
+    paged: `FROM (SELECT * FROM t1_agg ORDER BY t1_agg."customer_id" DESC LIMIT 1 OFFSET $2) t1_agg`,
     skipped: `FROM (SELECT * FROM t1_agg ORDER BY t1_agg."customer_id" DESC LIMIT ALL OFFSET $1) t1_agg`,
   },
   {

@@ -12,17 +12,51 @@ import {
   buildOrderByClausePG,
   buildPaginationClausePG,
   buildWhereClausePG,
+  columnsRead,
   extractAggregationInfo,
   filterBasedOnDirective,
   generateTableAlias,
   isAggregationField,
   isSingleQuery,
   processFieldSelectionsPG,
+  readsVirtualColumn,
   sqlColumnName,
   sqlLiteral,
 } from "../../../common";
 
 import { applyDirectives } from "../../../directives";
+
+// PostgreSQL passes a function at most 100 arguments: a key and a value each.
+const MAX_OBJECT_ENTRIES = 50;
+
+/**
+ * A JSON object of `'key', value` entries. Past what one call takes, the entries
+ * are split over several objects whose text is joined into one, separated as
+ * json_build_object separates them. A key stays a literal, which has no length
+ * limit where a column alias is cut at 63 bytes, and each object is written once,
+ * so a subquery in it runs once.
+ */
+const jsonObject = (entries: string[]): string => {
+  if (entries.length <= MAX_OBJECT_ENTRIES) return `json_build_object(${entries.join(", ")})`;
+
+  const parts: string[] = [];
+  for (let start = 0; start < entries.length; start += MAX_OBJECT_ENTRIES) {
+    const isLast = start + MAX_OBJECT_ENTRIES >= entries.length;
+    let part = `json_build_object(${entries.slice(start, start + MAX_OBJECT_ENTRIES).join(", ")})::text`;
+
+    if (start > 0) part = `right(${part}, -1)`;
+    if (!isLast) part = `left(${part}, -1)`;
+    parts.push(part);
+  }
+
+  return `(${parts.join(" || ', ' || ")})::json`;
+};
+
+// PostgreSQL cuts an identifier at 63 bytes, which would rename a longer key.
+const MAX_IDENTIFIER_BYTES = 63;
+
+// PostgreSQL's limit on the columns of one SELECT.
+const MAX_SELECT_COLUMNS = 1664;
 
 // Generate CTE for aggregations
 const buildAggregationCTE = (
@@ -86,21 +120,19 @@ const buildGroupedQuery = (
 
   if (hasKey) {
     // Add key object with group by fields
-    const keyFields = keys
-      .map((key) => {
-        if (isTypename(key)) return typenameField(key);
+    const keyFields = keys.map((key) => {
+      if (isTypename(key)) return typenameField(key);
 
-        const selector = applyDirectives(
-          `${cteAlias}."${sqlName(key.name)}"`,
-          key.directives,
-          "pg",
-          variablesDefinition,
-        );
-        return `'${key.alias || key.name}', ${selector}`;
-      })
-      .join(", ");
+      const selector = applyDirectives(
+        `${cteAlias}."${sqlName(key.name)}"`,
+        key.directives,
+        "pg",
+        variablesDefinition,
+      );
+      return `'${key.alias || key.name}', ${selector}`;
+    });
 
-    selectClauses.push(`'${keyResolved}', json_build_object(${keyFields})`);
+    selectClauses.push(`'${keyResolved}', ${jsonObject(keyFields)}`);
   }
 
   // Add aggregation results
@@ -112,7 +144,7 @@ const buildGroupedQuery = (
         ...agg.columns.map(({ alias, fieldAlias }) => `'${fieldAlias}', ${cteAlias}.${alias}`),
         ...agg.typenames.map(typenameField),
       ];
-      selectClauses.push(`'${agg.nameResolved}', json_build_object(${aggFields.join(", ")})`);
+      selectClauses.push(`'${agg.nameResolved}', ${jsonObject(aggFields)}`);
     }
   });
 
@@ -133,10 +165,9 @@ const buildGroupedQuery = (
             variablesDefinition,
           );
           return `'${sel.alias || sel.name}', ${selector}`;
-        })
-        .join(", ");
+        });
 
-      if (itemFields) {
+      if (itemFields.length > 0) {
         const joinConditions = groupByFields.map(
           (groupByField) =>
             `${tableAlias}."${sqlName(groupByField)}" = ${cteAlias}."${sqlName(groupByField)}"`,
@@ -147,7 +178,7 @@ const buildGroupedQuery = (
           : `WHERE ${joinConditions.join(" AND ")}`;
 
         selectClauses.push(`'${itemsSelection.alias || itemsSelection.name}', COALESCE((
-          SELECT json_agg(json_build_object(${itemFields}))
+          SELECT json_agg(${jsonObject(itemFields)})
           FROM ${dottedQuotedName} ${tableAlias}
           ${whereConditions}
         ), '[]'::json)`);
@@ -163,7 +194,7 @@ const buildGroupedQuery = (
     ? `(SELECT * FROM ${cteAlias} ${orderByClause} ${paginationClause}) ${cteAlias}`
     : cteAlias;
 
-  return `SELECT json_agg(json_build_object(${selectClauses.join(",\n    ")}) ${orderByClause})
+  return `SELECT json_agg(${jsonObject(selectClauses)} ${orderByClause})
     FROM ${groups}`;
 };
 
@@ -256,9 +287,7 @@ export const generateSQL = (
   const cteClause = buildCTEClause(entities, operation, variablesWithDefault, filteredFields);
 
   return `
-    ${cteClause}SELECT json_build_object(
-      ${fieldQueries.join(",\n")}
-    ) as json_result`;
+    ${cteClause}SELECT ${jsonObject(fieldQueries)} as json_result`;
 };
 
 export const buildSQLForField = (
@@ -327,7 +356,15 @@ export const buildSQLForField = (
   }
 
   // Original logic for non-aggregation queries
-  const selectList = processFieldSelectionsPG(
+  const isArraySelection = !!field.isArray && !withoutArrayWrapper;
+  const isPage = isArraySelection && paginationClause !== "";
+  const asRecord =
+    isPage &&
+    (field.selections?.length ?? 0) <= MAX_SELECT_COLUMNS &&
+    !readsVirtualColumn(entities, field, resolverName) &&
+    !field.selections?.some((sel) => (sel.alias || sel.name).length > MAX_IDENTIFIER_BYTES);
+
+  const selectClauses = processFieldSelectionsPG(
     entities,
     variablesDefinition,
     variables,
@@ -348,28 +385,49 @@ export const buildSQLForField = (
         pageLimits,
         [...ancestors, { table: resolverName, alias: tableAlias }],
       ),
-    ([name, selector]) => `'${name}', ${selector}`,
+    ([name, selector]) => (asRecord ? `${selector} AS "${name}"` : `'${name}', ${selector}`),
   );
 
   const fromClause = `FROM ${dottedQuotedName} ${tableAlias}`;
 
   const orderByClause = buildOrderByClausePG(entities, field, tableAlias);
 
-  const isArraySelection = !!field.isArray && !withoutArrayWrapper;
-
   // json_agg collapses the rows into one, so LIMIT/OFFSET applied next to it
   // trims aggregate rows rather than table rows: the limit does nothing and any
   // non-zero offset skips the only row there is. Paginate inside a derived table
-  // and aggregate that. ROW_NUMBER over the same ordering carries the order out
-  // to the aggregate, which PostgreSQL does not otherwise guarantee.
-  if (isArraySelection && paginationClause) {
+  // and aggregate that.
+  //
+  // The page carries only the columns read above it, under the table's own alias,
+  // so the row and the ordering are written the same on both sides. Its sort is
+  // then a top-N one over narrow rows, and the aggregate repeats an order the
+  // rows already have. `.*` names the row even when a key is spelled like its alias.
+  if (asRecord) {
+    const rowAlias = `${tableAlias}_row`;
+    const selectList = selectClauses.join(", ");
+    const columns = columnsRead(tableAlias, `${selectList} ${orderByClause}`).join(", ");
+
+    return `
+    COALESCE((
+      SELECT json_agg(${rowAlias}.* ${orderByClause})
+      FROM (
+        SELECT ${columns} ${fromClause} ${whereClause} ${orderByClause} ${paginationClause}
+      ) ${tableAlias}, LATERAL (SELECT ${selectList}) ${rowAlias}
+    ), '[]'::json)
+  `;
+  }
+
+  const rowObject = jsonObject(selectClauses);
+
+  // ROW_NUMBER over the same ordering carries the order out to the aggregate,
+  // which PostgreSQL does not otherwise guarantee.
+  if (isPage) {
     const pageAlias = `${tableAlias}_page`;
 
     return `
     COALESCE((
       SELECT json_agg(${pageAlias}.obj ORDER BY ${pageAlias}.__ord)
       FROM (
-        SELECT json_build_object(${selectList}) AS obj, ROW_NUMBER() OVER (${orderByClause}) AS __ord ${fromClause} ${whereClause} ${orderByClause} ${paginationClause}
+        SELECT ${rowObject} AS obj, ROW_NUMBER() OVER (${orderByClause}) AS __ord ${fromClause} ${whereClause} ${orderByClause} ${paginationClause}
       ) ${pageAlias}
     ), '[]'::json)
   `;
@@ -377,7 +435,7 @@ export const buildSQLForField = (
 
   return `
     COALESCE((
-      SELECT ${isArraySelection ? `json_agg(json_build_object(${selectList}) ${orderByClause})` : `json_build_object(${selectList})`} ${fromClause} ${whereClause} ${withoutArrayWrapper ? " LIMIT 1" : ""} ${paginationClause ? ` ${paginationClause}` : ""}
+      SELECT ${isArraySelection ? `json_agg(${rowObject} ${orderByClause})` : rowObject} ${fromClause} ${whereClause} ${withoutArrayWrapper ? " LIMIT 1" : ""} ${paginationClause ? ` ${paginationClause}` : ""}
     ), '${isArraySelection ? "[]" : "null"}'::json)
   `;
 };
