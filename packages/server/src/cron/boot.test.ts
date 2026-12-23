@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { parse } from "graphql";
 
 // `singletons/env` parses process.env at module load, once for the whole run, so
 // the JWT secret that later files sign with has to be set here too.
@@ -101,6 +102,26 @@ describe("a cron job's query", () => {
     ]);
 
     expect((await tick("export", answers)).data.main_items).toHaveLength(101);
+  });
+
+  it("runs a document as it runs a string", async () => {
+    const answers: Answer[] = [];
+    await boot([
+      {
+        name: "export",
+        pattern: "0 0 1 1 *",
+        query: parse(`
+          query Export($last: Int!) { main_items(where: { id: { lte: $last } }) { ...Item } }
+          fragment Item on main_items { id }
+        `),
+        variables: { last: 2 },
+        onTick: (_options: unknown, _context: unknown, response: Answer) => {
+          answers.push(response);
+        },
+      },
+    ]);
+
+    expect((await tick("export", answers)).data.main_items).toEqual([{ id: 1 }, { id: 2 }]);
   });
 
   it("hands onTick a gqlQuery that runs as an operator query", async () => {

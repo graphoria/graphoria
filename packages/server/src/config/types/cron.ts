@@ -1,6 +1,9 @@
 import { z } from "zod";
 
+import type { AnyQueryDocument } from "./operation";
 import type { QueueManager } from "./queue";
+
+import { queryTextOf } from "./operation";
 
 /**
  * Default variables type
@@ -60,10 +63,13 @@ export const createTypedCronJobZod = <TVariables extends DefaultVariables>() =>
     pattern: z.string().min(1, "Cron pattern is required"),
 
     /**
-     * Optional GraphQL query to execute when the cron job runs
+     * Optional GraphQL query to execute when the cron job runs: a string, or a
+     * gql.tada document, which is printed to one
      * If not provided, you must use the gqlQuery function in onTick callback
      */
-    query: z.string().optional(),
+    query: z
+      .preprocess((query: string | AnyQueryDocument) => queryTextOf(query), z.string())
+      .optional(),
 
     /**
      * Optional variables to pass to the GraphQL query

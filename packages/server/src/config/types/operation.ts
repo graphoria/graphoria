@@ -1,7 +1,7 @@
-import { BREAK, Kind, parse, visit } from "graphql";
+import { BREAK, Kind, parse, print, visit } from "graphql";
 import { z } from "zod";
 
-import type { OperationDefinitionNode } from "graphql";
+import type { DocumentNode, OperationDefinitionNode } from "graphql";
 import type { SessionContext } from "../../utils/sessionVariables";
 import type { QueueManager } from "./queue";
 
@@ -16,6 +16,12 @@ export type DefaultInput = Record<string, unknown>;
  * additionally carry their result type on the `__apiType` phantom property.
  */
 export type AnyQueryDocument = { readonly kind: string };
+
+/** A document's text. Any other value as it came, for the schema to check. */
+export const queryTextOf = (query: unknown): unknown =>
+  (query as { kind?: unknown } | null | undefined)?.kind === Kind.DOCUMENT
+    ? print(query as DocumentNode)
+    : query;
 
 /**
  * Extracts a query document's result type (the GraphQL `data` payload) from its

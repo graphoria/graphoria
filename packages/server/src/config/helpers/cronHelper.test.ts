@@ -1,4 +1,7 @@
 import { describe, expect, it } from "bun:test";
+import { parse } from "graphql";
+
+import type { ConfigurationFn } from "..";
 
 import { cron } from "./cronHelper";
 
@@ -37,5 +40,38 @@ describe("cron helper", () => {
     });
 
     expect(true).toBe(true);
+  });
+});
+
+describe("cron() query documents", () => {
+  const nightly = { name: "purge", pattern: "0 0 * * *" };
+
+  it("prints a document to a string", () => {
+    const job = cron({ ...nightly, query: parse("mutation { purge }") });
+
+    expect(job.query).toBe("mutation {\n  purge\n}");
+  });
+
+  it("leaves a string query unchanged", () => {
+    const job = cron({ ...nightly, query: "mutation   { purge }" });
+
+    expect(job.query).toBe("mutation   { purge }");
+  });
+
+  it("refuses an object that is no document", () => {
+    expect(() => cron({ ...nightly, query: { kind: "Field" } })).toThrow(
+      "Invalid input: expected string, received object",
+    );
+  });
+
+  // Type-checked: the boot runs such a job in cron/boot.test.ts.
+  it("types a document as the query of a plain object", () => {
+    const configuration = (() => ({
+      name: "documents",
+      version: "1.0.0",
+      cron: [{ ...nightly, query: parse("mutation { purge }") }],
+    })) satisfies ConfigurationFn;
+
+    expect(configuration().cron).toHaveLength(1);
   });
 });
