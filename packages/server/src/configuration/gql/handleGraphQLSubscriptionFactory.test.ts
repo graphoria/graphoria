@@ -141,6 +141,14 @@ describe("websocketHandlerFactory subscribe to a queue", () => {
     type Order { message: String id: ID }
   `);
   const MESSAGE = { message: "m1", id: "1" };
+  let closeSockets: (() => void)[] = [];
+
+  // The emitter is shared by the whole process: a subscription left open here
+  // counts in the next file's /metrics.
+  afterEach(() => {
+    for (const close of closeSockets) close();
+    closeSockets = [];
+  });
 
   const start = async () => {
     const { handler } = websocketHandlerFactory(
@@ -157,6 +165,7 @@ describe("websocketHandlerFactory subscribe to a queue", () => {
       HEADER,
     );
     const { socket, ws } = fakeSocket();
+    closeSockets.push(() => handler.close!(ws, 1000, ""));
     await handler.message!(ws, JSON.stringify({ type: "connection_init", payload: {} }));
 
     const subscribe = (
