@@ -5,6 +5,9 @@ import type { ConfigurationFn } from "..";
 
 import { cron } from "./cronHelper";
 
+type Equal<A, B> =
+  (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
+
 describe("cron helper", () => {
   it("preserves the onTick callback through validation", () => {
     const onTick = () => {};
@@ -40,6 +43,48 @@ describe("cron helper", () => {
     });
 
     expect(true).toBe(true);
+  });
+});
+
+describe("cron() in a configuration", () => {
+  it("fits a job whose onTick reads typed variables", () => {
+    const cleanup = cron({
+      name: "cleanup",
+      pattern: "0 0 * * *",
+      variables: { maxAge: 30 },
+      onTick: (_options, context) => {
+        const maxAge: number = context.variables.maxAge;
+        void maxAge;
+      },
+    });
+    const configuration = (() => ({
+      name: "typed-variables",
+      version: "1.0.0",
+      cron: [cleanup],
+    })) satisfies ConfigurationFn;
+
+    expect(configuration().cron).toEqual([cleanup]);
+  });
+
+  it("leaves the variables and the answer of a plain object untyped", () => {
+    const configuration = (() => ({
+      name: "plain-object",
+      version: "1.0.0",
+      cron: [
+        {
+          name: "cleanup",
+          pattern: "0 0 * * *",
+          query: "mutation { purge }",
+          onTick: (_options, context, response) => {
+            const variables: Equal<typeof context.variables, Record<string, unknown>> = true;
+            const data: Equal<NonNullable<typeof response>["data"], unknown> = true;
+            void [variables, data];
+          },
+        },
+      ],
+    })) satisfies ConfigurationFn;
+
+    expect(configuration().cron).toHaveLength(1);
   });
 });
 

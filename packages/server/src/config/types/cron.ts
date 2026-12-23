@@ -143,6 +143,15 @@ export type TypedCronJob<TVariables = DefaultVariables> = Omit<
 };
 
 /**
- * Cron job configuration (alias of TypedCronJob, kept for the public config surface)
+ * Cron job configuration, as a configuration's `cron` lists it
  */
-export type CronJobConfig<TVariables = DefaultVariables> = TypedCronJob<TVariables>;
+export type CronJobConfig<TVariables = DefaultVariables> = Omit<
+  TypedCronJob<TVariables>,
+  "onTick"
+> & {
+  // A method, whose parameters compare both ways: a job that `cron()` typed would
+  // not fit among the untyped ones otherwise.
+  onTick?(
+    ...args: Parameters<CronTickCallback<TVariables>>
+  ): ReturnType<CronTickCallback<TVariables>>;
+};
