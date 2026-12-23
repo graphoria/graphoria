@@ -50,8 +50,8 @@
     "@cfworker/json-schema": "^4.1.9",
     "@modelcontextprotocol/server": "^2.6.0",
     "graphql": "^17.1.0",
-    "openai": "^7.79.0",
-    "openapi-types": "13.0.1",
+    "openai": "^7.80.0",
+    "openapi-types": "13.1.1",
     "zod": "4.6.7"
   },
   "devDependencies": {
