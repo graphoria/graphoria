@@ -1206,6 +1206,7 @@ describe("nextSteps", () => {
       '@graphoria/server/trpc.\nA client in a package of its own also needs the contentMappers entry of tsconfig.json, with "module" pointing at this project\'s graphql.ts.\n';
 
     expect(nextSteps({ ...ANSWERS, trpc: true, redis: true }, true)).toContain(mapper);
+    expect(nextSteps({ ...ANSWERS, trpc: true, cron: true }, true)).toContain(mapper);
     expect(nextSteps({ ...ANSWERS, trpc: true, example: "helpdesk" }, true)).toContain(mapper);
     expect(nextSteps({ ...ANSWERS, trpc: true }, true)).not.toContain("contentMappers");
     expect(nextSteps({ ...ANSWERS, redis: true }, true)).not.toContain("contentMappers");

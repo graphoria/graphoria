@@ -33,6 +33,7 @@ import {
   packageJson,
   queriesImport,
   seedSchema,
+  serverQueryFile,
   trpcSurface,
   tsconfig,
 } from "../core";
@@ -356,6 +357,20 @@ const booksGraphql = (values: ProjectValues) => `query Books {
 }
 `;
 
+// Only with --auth do the books carry a status, so only then does the report count drafts.
+const booksReportGraphql = (values: ProjectValues) => `query BooksReport {
+  ${seedSchema(values)}_books {
+    ${values.auth ? "status" : "id"}
+  }
+}
+`;
+
+const serverQueriesGraphql = (values: ProjectValues) =>
+  [
+    ...(values.redis ? [booksGraphql(values)] : []),
+    ...(values.cron ? [booksReportGraphql(values)] : []),
+  ].join("\n");
+
 const BOOKS_OPERATION = (
   values: ProjectValues,
 ) => `    // GET /rest/books answers from this process first, then from Redis, and runs
@@ -414,36 +429,32 @@ const CACHES_CONFIG = `  // A cached operation answers from this process first, 
   },
 `;
 
-// Only with --auth do the books carry a status, so only then are drafts counted.
-const cronLog = (books: string, auth: boolean) =>
-  auth
-    ? `        const drafts = data.${books}.filter((book) => book.status === "draft").length;
-        console.log("[booksReport] books:", data.${books}.length, "drafts:", drafts);
-`
-    : `        console.log("[booksReport] books:", data.${books}.length);
+const CRON_LOG = `        console.log("[booksReport] books:", books.length);
 `;
 
-const cronConfig = (values: ProjectValues) => {
-  const books = `${seedSchema(values)}_books`;
-  const fields = values.auth ? "status: string" : "id: number";
-  return `  // Every minute the server runs the query as the superadmin and hands the
-  // answer to onTick, which logs it to the server's output.
+const CRON_LOG_AUTH = `        const drafts = books.filter((book) => book.status === "draft").length;
+        console.log("[booksReport] books:", books.length, "drafts:", drafts);
+`;
+
+const cronConfig = (
+  values: ProjectValues,
+) => `  // Every minute the server runs the query as the superadmin and hands the
+  // answer to onTick, which logs it to the server's output. cron() types that
+  // answer from the query, in books.graphql. A query that fails never reaches
+  // onTick: the job logs its error.
   cron: [
-    {
+    cron({
       name: "booksReport",
       pattern: "* * * * *",
       // A tick still running when the next one is due makes that one skip.
       protect: true,
-      query: "query { ${books} { ${values.auth ? "status" : "id"} } }",
+      query: BooksReport,
       onTick: (_options, _context, response) => {
-        const data = response?.data as { ${books}: { ${fields} }[] } | null | undefined;
-        // A failed query answers no data: throw, and the job logs the errors.
-        if (!data) throw new Error(\`booksReport: \${JSON.stringify(response?.errors)}\`);
-${cronLog(books, values.auth)}      },
-    },
+        const books = response?.data.${seedSchema(values)}_books ?? [];
+${values.auth ? CRON_LOG_AUTH : CRON_LOG}      },
+    }),
   ],
 `;
-};
 
 // Per engine, the SQL for a book's age: this year minus its published_year.
 // Postgres's EXTRACT answers a numeric, cast back to the column's int.
@@ -487,10 +498,10 @@ const publishBookInput = z.object({ id: z.number().int() });
 
 const graphoriaConfig = (
   values: ProjectValues,
-) => `${values.trpc ? '// The output types of the plain-string operations, which bun run types writes.\nimport type {} from "./graphoria-env";\n' : ""}import { operation, ${values.virtualColumns ? "virtualColumnExpression, " : ""}z } from "@graphoria/server/config";
+) => `${values.trpc ? '// The output types of the plain-string operations, which bun run types writes.\nimport type {} from "./graphoria-env";\n' : ""}import { ${values.cron ? "cron, " : ""}operation, ${values.virtualColumns ? "virtualColumnExpression, " : ""}z } from "@graphoria/server/config";
 import type { ConfigurationFn } from "@graphoria/server/config";
 
-${values.redis ? 'import { Books } from "./books.graphql";\n' : ""}import { createRepository, type Repository } from "./repository";
+${serverQueryFile(values) ? queriesImport(serverQueriesGraphql(values), "./books.graphql") : ""}import { createRepository, type Repository } from "./repository";
 
 // Bun loads these from .env; in Docker Compose they come from the environment.
 const env = (name: string) => {
@@ -1345,7 +1356,7 @@ export const renderProject = (
   ".dockerignore": dockerignore(values),
   "docker-compose.yml": dockerCompose(values),
   "seed.sql": SEEDS[values.database](values),
-  ...(values.redis && { "books.graphql": booksGraphql(values) }),
+  ...(serverQueryFile(values) && { "books.graphql": serverQueriesGraphql(values) }),
   ...(values.trpc && { "graphoria-env.d.ts": EMPTY_OPERATION_TYPES }),
   ...(values.frontend && frontendFiles(values)),
   ...(hasRestClient(values) && { "web/api.ts": apiTs(values) }),

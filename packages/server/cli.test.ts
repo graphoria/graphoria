@@ -684,6 +684,7 @@ describe("cli init", () => {
     { file: "tickets.graphql", args: ["--example", "helpdesk"] },
     { file: "tickets.graphql", args: ["--example", "helpdesk", "--no-frontend"] },
     { file: "books.graphql", args: ["--redis"] },
+    { file: "books.graphql", args: ["--cron"] },
   ])("writes nothing when the $file it would create exists, with $args", async ({ file, args }) => {
     const { cwd, result } = await init(
       ["--yes", ...args, "--no-install"],
@@ -699,7 +700,7 @@ describe("cli init", () => {
     expect(await readFile(join(cwd, file), "utf8")).toBe("mine");
   });
 
-  it("leaves books.graphql alone without --redis", async () => {
+  it("leaves books.graphql alone without --redis or --cron", async () => {
     const { cwd, result } = await init(
       ["--yes", "--no-install"],
       undefined,

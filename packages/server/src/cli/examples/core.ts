@@ -225,16 +225,17 @@ export const appRole = (answers: Pick<InitAnswers, "example" | "auth" | "fronten
 };
 
 /**
- * The file graphoria.ts imports the query of its cached operation from.
+ * The file graphoria.ts imports its queries from.
  *
- * The books example has that operation with --redis only.
+ * The books example has some with --redis, for its cached operation, and with --cron, for its job.
  */
 export const serverQueryFile = ({
   example,
   redis,
-}: Pick<InitAnswers, "example" | "redis">): string | undefined => {
+  cron,
+}: Pick<InitAnswers, "example" | "redis" | "cron">): string | undefined => {
   if (example === "helpdesk") return "tickets.graphql";
-  return redis ? "books.graphql" : undefined;
+  return redis || cron ? "books.graphql" : undefined;
 };
 
 const typesScript = (answers: AppAnswers) =>
@@ -1054,11 +1055,11 @@ export const REST_PROVIDER_IMPORT = `import { QueryClientProvider } from "@tanst
 export const REST_QUERY_CLIENT_IMPORT = `import { queryClient } from "./api.ts";\n`;
 export const REST_HOOKS_IMPORT = `import { $api } from "./api.ts";\n`;
 
-/** web/App.tsx's import of the operations in web/queries.graphql. */
-export const queriesImport = (queries: string) => {
+/** The import of a .graphql file's operations: by default, web/App.tsx's of web/queries.graphql. */
+export const queriesImport = (queries: string, from = "./queries.graphql") => {
   const operations = queries.matchAll(/^(?:query|mutation|subscription) (\w+)/gm);
   const names = Array.from(operations, ([, name]) => name).sort();
-  return `import { ${names.join(", ")} } from "./queries.graphql";\n`;
+  return `import { ${names.join(", ")} } from "${from}";\n`;
 };
 
 /** web/frontend.tsx's <App />, inside the provider its REST hooks read their client from. */

@@ -42,7 +42,8 @@ const render = (example: ExampleId, flags: readonly Flag[], frontend = true) =>
       frontend,
       rest: flags.includes("rest"),
       trpc: flags.includes("trpc"),
-      cron: false,
+      // Always, so that every project type-checks its job against the schema of its own role.
+      cron: true,
       rateLimit: false,
       metrics: false,
       tracing: false,
@@ -94,7 +95,7 @@ const runIn = async (cwd: string, args: readonly string[]): Promise<string> => {
   return stdout;
 };
 
-// The query graphoria.ts imports.
+// The queries graphoria.ts imports.
 const isServerQuery = (name: string) => /^\w+\.graphql$/.test(name);
 
 // Runs `graphoria codegen`, the first command of `bun run types`, in the project.
@@ -520,6 +521,7 @@ describe("the app", () => {
     projects.push(
       misspelt("books-web", "web/queries.graphql", "name", "nmae"),
       misspelt("books-api-redis", "books.graphql", "title", "tilte"),
+      misspelt("books-api-auth", "books.graphql", "status", "statsu"),
     );
 
     const { errors } = await typeCheckScaffolds(
@@ -536,6 +538,7 @@ describe("the app", () => {
 
     const typos = errors.filter((line) => line.includes("-typo/"));
     expect(typos.sort()).toEqual([
+      expect.stringMatching(/^books-api-auth-typo\/books\.graphql\(.+Cannot query field "statsu"/),
       expect.stringMatching(/^books-api-redis-typo\/books\.graphql\(.+Cannot query field "tilte"/),
       expect.stringMatching(/^books-web-typo\/web\/queries\.graphql\(.+Cannot query field "nmae"/),
     ]);

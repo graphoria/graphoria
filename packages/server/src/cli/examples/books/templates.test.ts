@@ -1,6 +1,6 @@
 import { plugin } from "bun";
 import { afterAll, afterEach, beforeAll, describe, expect, it, spyOn } from "bun:test";
-import { parse as parseGraphQL } from "graphql";
+import { Kind, parse as parseGraphQL } from "graphql";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -64,13 +64,18 @@ const values = (database: DatabaseType): ProjectValues => ({
 
 const versions = { graphoria: "0.6.0", bun: "1.4.2" };
 
-// Loads the query a generated config imports. @graphoria/server/graphql-files would read the
+// Loads the queries a generated config imports. @graphoria/server/graphql-files would read the
 // repository's own tsconfig.json in this process, where no content mapper is configured.
 plugin({
-  name: "books-query",
+  name: "books-queries",
   setup(build) {
     build.onLoad({ filter: /books\.graphql$/ }, async ({ path }) => ({
-      exports: { Books: parseGraphQL(await readFile(path, "utf8")) },
+      exports: Object.fromEntries(
+        parseGraphQL(await readFile(path, "utf8")).definitions.map((definition) => [
+          "name" in definition && definition.name!.value,
+          { kind: Kind.DOCUMENT, definitions: [definition] },
+        ]),
+      ),
       loader: "object",
     }));
   },
@@ -78,7 +83,8 @@ plugin({
 
 // Writes what a generated config loads, into its own directory: graphoria.ts
 // imports ./repository, which differs per engine, and both import the config
-// helpers from CONFIG_SOURCE; with --redis it also imports ./books.graphql.
+// helpers from CONFIG_SOURCE; with --redis or --cron it also imports
+// ./books.graphql.
 // Returns the path of graphoria.ts.
 const writeProject = async (
   project: string,
@@ -161,11 +167,18 @@ describe("renderProject paths", () => {
     );
   });
 
-  it.each([{}, { frontend: true }])("adds books.graphql with --redis only: %j", (patch) => {
-    expect(Object.keys(renderWith({ ...patch, redis: true })).sort()).toEqual(
-      [...Object.keys(renderWith(patch)), "books.graphql"].sort(),
-    );
-  });
+  it.each([{}, { frontend: true }])(
+    "adds books.graphql with --redis or --cron only: %j",
+    (patch) => {
+      const paths = Object.keys(renderWith(patch));
+
+      for (const extras of [{ redis: true }, { cron: true }, { redis: true, cron: true }]) {
+        expect(Object.keys(renderWith({ ...patch, ...extras })).sort()).toEqual(
+          [...paths, "books.graphql"].sort(),
+        );
+      }
+    },
+  );
 
   it("lists those in METRICS_FILES and GRAFANA_FILES", () => {
     expect(Array.from<string>([...METRICS_FILES, ...GRAFANA_FILES]).sort()).toEqual(METRICS_PATHS);
@@ -245,6 +258,26 @@ describe("generated types", () => {
 }
 `);
     expect(renderWith(patch)["graphoria.ts"]).not.toContain(".graphql");
+  });
+
+  it("imports the report's query from books.graphql with --cron, beside books' own", () => {
+    const report = renderWith({ cron: true });
+    const both = renderWith({ cron: true, redis: true });
+
+    expect(report["graphoria.ts"]).toContain('import { BooksReport } from "./books.graphql";\n');
+    expect(report["graphoria.ts"]).toContain("      query: BooksReport,\n");
+    expect(report["books.graphql"]).toBe(`query BooksReport {
+  public_books {
+    id
+  }
+}
+`);
+    expect(both["graphoria.ts"]).toContain(
+      'import { Books, BooksReport } from "./books.graphql";\n',
+    );
+    expect(both["books.graphql"]).toBe(
+      `${renderWith({ redis: true })["books.graphql"]}\n${report["books.graphql"]}`,
+    );
   });
 
   it.each([{}, { trpc: true }, { frontend: true }])(
@@ -1190,7 +1223,7 @@ describe("renderProject graphoria.ts", () => {
       name: "booksReport",
       pattern: "* * * * *",
       protect: true,
-      query: "query { public_books { id } }",
+      query: "query BooksReport {\n  public_books {\n    id\n  }\n}",
     });
     expect(ConfigurationZod.parse((await load("pg"))({})).cron).toEqual([]);
   });
@@ -1252,17 +1285,7 @@ describe("renderProject graphoria.ts", () => {
     setEnv();
     const [job] = ConfigurationZod.parse((await load("pg", { cron: true, auth: true }))({})).cron;
 
-    expect(job!.query).toBe("query { public_books { status } }");
-  });
-
-  it("fails the tick with the query's errors when it answered no data", async () => {
-    setEnv();
-    const [job] = ConfigurationZod.parse((await load("pg", { cron: true }))({})).cron;
-    const errors = [{ message: "connection refused" }];
-
-    expect(() => job!.onTick!({} as never, {} as never, { data: null, errors })).toThrow(
-      'booksReport: [{"message":"connection refused"}]',
-    );
+    expect(job!.query).toBe("query BooksReport {\n  public_books {\n    status\n  }\n}");
   });
 
   it.each(SERVER_ENGINES)("adds the add-book operation to the %s scaffold", async (database) => {
@@ -2615,7 +2638,7 @@ describe("renderProject for SQLite", () => {
 });
 
 describe("renderProject types the add-book operation", () => {
-  // What `bun run types` reads in the seed's books, as far as the books query goes.
+  // What `bun run types` reads in the seed's books, as far as graphoria.ts's queries go.
   const booksSchema = (schema: string) => `type Query {
   ${schema}_books(orderBy: BooksOrder): [Book!]!
 }
@@ -2624,6 +2647,7 @@ type Book {
   id: Int!
   title: String!
   published_year: Int!
+  status: String!
 }
 
 input BooksOrder {
