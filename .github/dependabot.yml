@@ -31,6 +31,12 @@ updates:
           - "openapi-fetch"
           - "openapi-react-query"
           - "openapi-typescript"
+      # gql.tada and its content mapper, held to the versions `init` writes in the
+      # same way.
+      graphql-files:
+        patterns:
+          - "gql.tada"
+          - "@gql.tada/*"
       minor-and-patch:
         update-types:
           - minor

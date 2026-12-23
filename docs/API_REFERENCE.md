@@ -8,7 +8,7 @@ Complete exports reference for all Graphoria packages.
 
 ## @graphoria/server
 
-Main server package. Three export paths: `.` (the server runtime), `./config` (configuration helpers + types — `operation`, `cron`, `queue`, virtual-column builders, `z`, `ConfigurationFn`) and `./trpc` (the typed tRPC router of a configuration, types only). Installing `@graphoria/server` alone is enough, except for queues and AI: the RabbitMQ and Kafka adapters ship in `@graphoria/queues` (see [Installing the adapters](./QUEUES.md#installing-the-adapters)) and the AI agent + MCP runtimes in `@graphoria/ai` (see [Installing](./AI.md#installing)). The opt-in tRPC surface needs `@trpc/server` in your own dependencies (see [tRPC](./TRPC.md#enabling-trpc)).
+Main server package. Four export paths: `.` (the server runtime), `./config` (configuration helpers + types — `operation`, `cron`, `queue`, virtual-column builders, `z`, `ConfigurationFn`), `./trpc` (the typed tRPC router of a configuration, types only) and `./graphql-files` (a Bun plugin that loads `.graphql` files). Installing `@graphoria/server` alone is enough, except for queues and AI: the RabbitMQ and Kafka adapters ship in `@graphoria/queues` (see [Installing the adapters](./QUEUES.md#installing-the-adapters)) and the AI agent + MCP runtimes in `@graphoria/ai` (see [Installing](./AI.md#installing)). The opt-in tRPC surface needs `@trpc/server` in your own dependencies (see [tRPC](./TRPC.md#enabling-trpc)).
 
 ### Main Export (`.`)
 
@@ -403,6 +403,12 @@ interface GraphoriaGeneratedOperationOutputs // Global: the output types graphor
 ```
 
 `createTRPCClient<TRPCRouterOf<typeof config>>(…)` types a client from `graphoria.ts`: one procedure per operation made with `operation()` or `operation.typed()` that declares `trpc`, a query or a mutation by its `type` (left out, `rest.method` decides: none or `GET` is a query). A plain-string operation's output comes from `graphoria codegen` (see [Codegen](./CODEGEN.md)). Keep the configuration's literal types with `satisfies ConfigurationFn`.
+
+### GraphQL Files Export (`./graphql-files`)
+
+Import: `import graphqlFiles from "@graphoria/server/graphql-files"`
+
+A `BunPlugin` that loads `.graphql` files as typed gql.tada documents, for `Bun.build` and for `[serve.static] plugins` in `bunfig.toml`. Loading the module also registers it in the process, so the server's own imports need only `preload = ["@graphoria/server/graphql-files"]`. It needs `@gql.tada/content-mapper` installed, and declared in `tsconfig.json`. See [`.graphql` files](./CODEGEN.md#graphql-files).
 
 ---
 
