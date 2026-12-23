@@ -196,11 +196,17 @@ const mssqlClient = async (database: string): Promise<Client> => {
 /**
  * Drops whatever a previous run left behind and recreates the empty schema.
  * Returns a client already pointed at the bench database.
+ *
+ * The harness's raw client connects to the integration suite's own database. On
+ * MySQL and SQL Server only that suite's seed creates it, so a stack that never
+ * ran the suite gets an empty one here.
  */
 const resetSchema = async (engine: BenchEngine): Promise<Client> => {
   if (engine === "mysql") {
-    const admin = bunClient("mysql", CONNECTIONS.mysql.database);
+    // The one database the container creates itself.
+    const admin = bunClient("mysql", "graphoria_test");
     try {
+      await admin.run(`CREATE DATABASE IF NOT EXISTS ${CONNECTIONS.mysql.database}`);
       await admin.run(`DROP DATABASE IF EXISTS ${BENCH_DATABASE}`);
       await admin.run(`CREATE DATABASE ${BENCH_DATABASE}`);
     } finally {
@@ -230,7 +236,9 @@ const resetSchema = async (engine: BenchEngine): Promise<Client> => {
 
   const master = await mssqlClient("master");
   try {
-    await master.run(`IF DB_ID('${BENCH_DATABASE}') IS NULL CREATE DATABASE [${BENCH_DATABASE}]`);
+    for (const name of [CONNECTIONS.mssql.database, BENCH_DATABASE]) {
+      await master.run(`IF DB_ID('${name}') IS NULL CREATE DATABASE [${name}]`);
+    }
   } finally {
     await master.close();
   }
