@@ -15,6 +15,7 @@ import { buildSchema, introspectionFromSchema } from "graphql";
 
 import type { BunRequest } from "bun";
 
+import { analyzeQuery } from "../../analyzeQuery";
 import * as costLimit from "../../analyzeQuery/costLimit";
 import * as depthLimit from "../../analyzeQuery/depthLimit";
 
@@ -2251,6 +2252,31 @@ describe("handleGraphQLRequestFactory — SQL memoization", () => {
       expect(seen).toHaveLength(2);
       expect(seen[1]).toBe(seen[0]);
       expect(seen[0]).toContain('"users"');
+    } finally {
+      restore();
+    }
+  });
+
+  it("reuses it for an operator's analysis, apart from a caller's SQL for the same query", async () => {
+    const entities = tableEntities();
+    const factory = factoryFn(entities);
+    const { seen, restore } = stubSqliteAdapter();
+    try {
+      const query = "query { users { id } }";
+      const analysis = analyzeQuery(query, entities);
+      await factory.operatorQuery(analysis, {}, fakeReq);
+      entities.queriesMap.users.dottedQuotedName = '"users_renamed"';
+      await factory.operatorQuery(analysis, {}, fakeReq);
+
+      expect(seen).toHaveLength(2);
+      expect(seen[1]).toBe(seen[0]!);
+
+      // One text for both, so one analysis: only the caller's gets the default page.
+      await factory.operatorQuery(query, {}, fakeReq);
+      await factory.handler(query, {}, fakeReq, undefined);
+      await factory.operatorQuery(query, {}, fakeReq);
+
+      expect(seen.slice(2).map((sql) => sql.includes("LIMIT"))).toEqual([false, true, false]);
     } finally {
       restore();
     }

@@ -362,20 +362,25 @@ export const handleGraphQLRequestFactory = (
     /** An operator document's verdict, without the depth limit: apart from a caller's. */
     operatorValidationErrors?: readonly GraphQLError[];
     analysis?: AnalysisResult;
-    /**
-     * The SQL of the last request, and what its text depends on. `layout` is the
-     * operation's resolved fields with the name and type of each definition:
-     * flattening an object or list variable and binding a session's claims mint
-     * static_N definitions per request, so two requests can number as many and
-     * place them differently, a caller's value where the other has a claim.
-     * `reads` holds the values the builders branched on.
-     */
-    sqlMemo?: {
-      layout: string;
-      reads: Map<string, unknown>;
-      queries: ReturnType<typeof generateSQL>;
-    };
   }
+
+  /**
+   * The SQL of the last request, and what its text depends on. `layout` is what
+   * the caller and the operator paths set apart, the operation's resolved fields,
+   * and the name and type of each definition: flattening an object or list variable
+   * and binding a session's claims mint static_N definitions per request, so two
+   * requests can number as many and place them differently, a caller's value where
+   * the other has a claim. `reads` holds the values the builders branched on.
+   */
+  interface SqlMemo {
+    layout: string;
+    reads: Map<string, unknown>;
+    queries: ReturnType<typeof generateSQL>;
+  }
+
+  // An operation's analysis is made once, at boot, and a query string's stays in
+  // `queryCache`: either way one object stands for the query on every request.
+  const sqlMemos = new WeakMap<AnalysisResult, SqlMemo>();
 
   const queryCache = new LRUCache<string, CachedQuery>({ max: 1000 });
 
@@ -873,10 +878,9 @@ export const handleGraphQLRequestFactory = (
             const sqlQueries = (() => {
               // Values ride as bound parameters, so a repeated query skips the
               // rebuild where its layout and the few values the builders read are
-              // the same: a limit among them, checked when the SQL was built. Only
-              // the caller path: operator-authored queries exempt page limits, and
-              // MySQL inlines a per-request timeout hint, both of which change the
-              // text.
+              // the same: a limit among them, checked when the SQL was built. An
+              // operator's query is exempt from page limits and MySQL inlines a
+              // timeout hint: both change the text, so both are part of the layout.
               const enforcePageLimits = options?.enforcePageLimits ?? true;
               const build = () =>
                 generateSQL(
@@ -888,20 +892,16 @@ export const handleGraphQLRequestFactory = (
                   options?.timeoutMs,
                 );
 
-              if (
-                entry === undefined ||
-                !enforcePageLimits ||
-                hasControlFlowDirectives(queryAnalysis)
-              ) {
-                return build();
-              }
+              if (hasControlFlowDirectives(queryAnalysis)) return build();
 
               const layout = JSON.stringify([
+                enforcePageLimits,
+                options?.timeoutMs,
                 operation.name,
                 tableFields,
                 resolved.variables.map(({ name, type }) => [name, type]),
               ]);
-              const memo = entry.sqlMemo;
+              const memo = sqlMemos.get(queryAnalysis);
 
               if (
                 memo?.layout === layout &&
@@ -913,7 +913,7 @@ export const handleGraphQLRequestFactory = (
               }
 
               const { built: queries, reads } = recordValueReads(build);
-              entry.sqlMemo = { layout, reads, queries };
+              sqlMemos.set(queryAnalysis, { layout, reads, queries });
 
               return queries;
             })();
