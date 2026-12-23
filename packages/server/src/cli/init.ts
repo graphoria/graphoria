@@ -370,10 +370,8 @@ export const recreateCommand = (answers: InitAnswers, installed: boolean, up = f
     ...(up ? ["--up"] : []),
   ].join(" ");
 
-// What runs the project in Docker: `bun run up` writes the types first, where
-// the project has them.
-export const upCommand = ({ frontend, trpc }: Pick<InitAnswers, "frontend" | "trpc">): string[] =>
-  frontend || trpc ? ["bun", "run", "up"] : ["docker", "compose", "up", "-d", "--build"];
+// Runs the project in Docker, with the types written first.
+const UP_COMMAND = "bun run up";
 
 export const nextSteps = (
   answers: InitAnswers,
@@ -393,7 +391,7 @@ export const nextSteps = (
     ? `${link(ports.app)} (the app) or ${link(ports.app, "/graphiql")}`
     : link(ports.app, "/graphiql");
   const open = `  then open ${urls}`;
-  const restart = ["Start it again later with:", command(upCommand(answers).join(" ")), ""];
+  const restart = ["Start it again later with:", command(UP_COMMAND), ""];
   // After --up, the graphoria container holds the port a host run listens on.
   const stopContainer = up ? [command("docker compose stop graphoria")] : [];
 
@@ -405,18 +403,17 @@ export const nextSteps = (
     ...(answers.tracing ? ["jaeger", "grafana"] : []),
   ].join(" ");
 
-  const typesScript = answers.frontend || answers.trpc;
   const generated = [
-    ...(answers.frontend ? ["web/graphql-env.d.ts, which types the app's queries"] : []),
-    ...(hasRestClient(answers) ? ["web/openapi-env.d.ts, which types its REST calls"] : []),
+    ".graphoria/, whose schema types the queries",
+    ...(hasRestClient(answers) ? ["web/openapi-env.d.ts, which types the app's REST calls"] : []),
     ...(answers.trpc ? ["graphoria-env.d.ts, which types the plain-string operations"] : []),
   ];
 
   const sqliteHost = [
-    `${up ? "Or run" : "Run"} it on this machine; the first ${typesScript ? inline("bun run types") : "boot"} creates ${answers.dbName}.db and seeds it:`,
+    `${up ? "Or run" : "Run"} it on this machine; the first ${inline("bun run types")} creates ${answers.dbName}.db and seeds it:`,
     ...stopContainer,
     ...(services ? [command(`docker compose up -d --wait ${services}`)] : []),
-    ...(typesScript ? [command("bun run types")] : []),
+    command("bun run types"),
     command("bun run dev"),
   ];
 
@@ -434,7 +431,7 @@ export const nextSteps = (
             open,
             "",
             "Or in Docker, with the database file on a volume:",
-            command(upCommand(answers).join(" ")),
+            command(UP_COMMAND),
           ]
       : [
           ...(installed
@@ -442,7 +439,7 @@ export const nextSteps = (
             : [`First run ${inline("bun install")}: the Dockerfile needs its bun.lock.`, ""]),
           ...(up
             ? [`Running in Docker: open ${urls}`, ...restart]
-            : ["Run everything in Docker:", command(upCommand(answers).join(" ")), open, ""]),
+            : ["Run everything in Docker:", command(UP_COMMAND), open, ""]),
           "Or run Graphoria on the host against the database container:",
           ...stopContainer,
           command(
@@ -453,7 +450,7 @@ export const nextSteps = (
           ...(answers.database === "mssql" && services
             ? [command(`docker compose up -d --wait ${services}`)]
             : []),
-          ...(typesScript ? [command("bun run types")] : []),
+          command("bun run types"),
           command("bun run dev"),
         ];
 
@@ -486,14 +483,10 @@ export const nextSteps = (
             : []),
         ]
       : []),
-    ...(typesScript
-      ? [
-          "",
-          `${inline("bun run types")} reads the database, with no server running, and writes`,
-          `${[generated.slice(0, -1).join(", "), generated.at(-1)].filter(Boolean).join(", and ")}. Commit ${["it", "both", "all three"][generated.length - 1]}, and run it again`,
-          "after a change to the tables or to graphoria.ts.",
-        ]
-      : []),
+    "",
+    `${inline("bun run types")} reads the database, with no server running, and writes`,
+    `${[generated.slice(0, -1).join(", "), generated.at(-1)].filter(Boolean).join(", and ")}. Commit ${["it", "both", "all three"][generated.length - 1]}, and run it again`,
+    "after a change to the tables or to graphoria.ts.",
     ...(answers.trpc
       ? [
           "",
@@ -684,7 +677,7 @@ export const initCommand = async (argv: string[]): Promise<never> => {
     console.error(
       failed === INSTALL
         ? "init: bun install failed. The files are written; run `bun install` next."
-        : `init: ${failed.command.join(" ")} failed. The project is written and installed: fix the error above, then run \`${upCommand(answers).join(" ")}\` and open ${url}.`,
+        : `init: ${failed.command.join(" ")} failed. The project is written and installed: fix the error above, then run \`${UP_COMMAND}\` and open ${url}.`,
     );
     process.exit(1);
   }

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { RestCall, RestResult } from "../__test/restClientCalls";
+import type { TypeCheckProject } from "../__test/tscHarness";
 import type { ExampleId } from "./core";
 
 import { devDependencies } from "../../../package.json";
@@ -17,9 +18,10 @@ const CONFIG_SOURCE = join(import.meta.dir, "../../config/index.ts");
 const REST_CLIENT_CALLS = join(import.meta.dir, "../__test/restClientCalls.ts");
 // Holds the workspace's only copy of React, which the hooks and react-dom have to share.
 const REACT_PACKAGE = join(import.meta.dir, "../../../../react");
+const WORKSPACE = join(import.meta.dir, "../../../../../package.json");
 
-// The extras that change what the app imports, declares or calls.
-type Flag = "auth" | "rabbitmq" | "rest" | "trpc";
+// The extras that change what the project imports, declares or calls.
+type Flag = "auth" | "rabbitmq" | "redis" | "rest" | "trpc";
 
 const render = (example: ExampleId, flags: readonly Flag[], frontend = true) =>
   exampleOf(example).renderProject(
@@ -35,7 +37,7 @@ const render = (example: ExampleId, flags: readonly Flag[], frontend = true) =>
       ai: false,
       mcp: false,
       auth: flags.includes("auth"),
-      redis: false,
+      redis: flags.includes("redis"),
       dataTools: false,
       frontend,
       rest: flags.includes("rest"),
@@ -121,14 +123,29 @@ const schemaOf = (files: Record<string, string>) =>
     return buildSchema(await readFile(join(dir, compilerOptions.plugins[0].schema), "utf8"));
   });
 
-// web/openapi-env.d.ts, as the last command of `bun run types` writes it.
-const restTypesOf = (files: Record<string, string>): Promise<string> =>
+// Every file `bun run types` writes that the project's sources import.
+const typesOf = (files: Record<string, string>): Promise<Record<string, string>> =>
   afterCodegen(files, async (dir) => {
+    const { compilerOptions } = JSON.parse(files["tsconfig.json"]!);
+    const written: string[] = [compilerOptions.plugins[0].schema];
+    if (files["graphoria-env.d.ts"]) written.push("graphoria-env.d.ts");
+
     const { types }: { types: string } = JSON.parse(files["package.json"]!).scripts;
-    const [command, ...args] = types.split(" && ").at(-1)!.split(" ");
-    expect(command).toBe("openapi-typescript");
-    await runIn(dir, [Bun.resolveSync("openapi-typescript/bin/cli.js", import.meta.dir), ...args]);
-    return readFile(join(dir, "web/openapi-env.d.ts"), "utf8");
+    const [, openapi] = types.split(" && ");
+    if (openapi) {
+      const [command, ...args] = openapi.split(" ");
+      expect(command).toBe("openapi-typescript");
+      await runIn(dir, [
+        Bun.resolveSync("openapi-typescript/bin/cli.js", import.meta.dir),
+        ...args,
+      ]);
+      written.push("web/openapi-env.d.ts");
+    }
+    return Object.fromEntries(
+      await Promise.all(
+        written.map(async (name) => [name, await readFile(join(dir, name), "utf8")] as const),
+      ),
+    );
   });
 
 // Sends writes through the project's hooks. web/openapi-env.d.ts is left out: the app has to run
@@ -168,10 +185,19 @@ export const Provider: (props: { value: Client; children: ReactNode }) => ReactN
 export const cacheExchange: object;
 export const fetchExchange: object;
 
+type Document<Data, Variables> = { __apiType?: (variables: Variables) => Data };
 type State<Data> = { data?: Data; fetching: boolean; error?: Error };
 type Reexecute = (options: { requestPolicy: "network-only" }) => void;
-export const useQuery: <Data>(args: { query: Data }) => [State<Data>, Reexecute];
-export const useSubscription: <Data>(args: { query: Data; pause?: boolean }) => [State<Data>];
+export const useQuery: <Data, Variables>(args: {
+  query: Document<Data, Variables>;
+}) => [State<Data>, Reexecute];
+export const useSubscription: <Data, Variables>(args: {
+  query: Document<Data, Variables>;
+  pause?: boolean;
+}) => [State<Data>];
+export const useMutation: <Data, Variables>(
+  document: Document<Data, Variables>,
+) => [State<Data>, (variables: Variables) => Promise<State<Data>>];
 `,
   "@urql/core": `export const subscriptionExchange: (options: {
   forwardSubscription: (request: { query?: string; variables?: object }) => {
@@ -188,18 +214,6 @@ export const useSubscription: <Data>(args: { query: Data; pause?: boolean }) => 
 };
 `,
 };
-
-// Stands in for web/graphql.ts: any document answers with every list.
-const GRAPHQL = `type Row = { id: number; [field: string]: any };
-
-export const graphql = (
-  _document: string,
-): {
-  main_authors: (Row & { main_books: Row[] })[];
-  main_books: Row[];
-  main_tickets: (Row & { main_comments: Row[] })[];
-} => null!;
-`;
 
 const KINDRED = { title: "Kindred", publishedYear: 1979, authorId: 3 };
 const REPLY = { ticketId: 4, author: "Ada", body: "Done" };
@@ -303,6 +317,55 @@ describe("the app", () => {
     },
   );
 
+  it.each<[ExampleId, Flag[], boolean, string]>([
+    ["books", ["auth"], true, "editor"],
+    ["books", ["auth"], false, "editor"],
+    ["books", [], true, "anonymous"],
+    ["books", [], false, "superadmin"],
+    ["helpdesk", ["auth"], true, "agent"],
+    ["helpdesk", ["auth"], false, "agent"],
+    ["helpdesk", [], true, "anonymous"],
+    ["helpdesk", [], false, "anonymous"],
+  ])(
+    "names one schema in tsconfig.json and graphql.ts: %s with %p, frontend %p, reads %s's",
+    (example, flags, frontend, role) => {
+      const files = render(example, flags, frontend);
+      const { compilerOptions } = JSON.parse(files["tsconfig.json"]!);
+      const schema = `./.graphoria/schemas/schema_${role}.graphql`;
+
+      expect(compilerOptions.plugins).toEqual([{ name: "gql.tada/ts-plugin", schema }]);
+      expect(files["graphql.ts"]).toContain(`import type { introspection } from "${schema}";`);
+    },
+  );
+
+  it.each(EXAMPLE_IDS)(
+    "installs the %s project's gql.tada and TypeScript at the versions its tests run",
+    async (example) => {
+      const workspace = JSON.parse(await readFile(WORKSPACE, "utf8"));
+      const typescript = workspace.devDependencies["typescript-7"].replace("npm:typescript@", "^");
+      expect(typescript).toMatch(/^\^7\.\d+\.\d+$/);
+
+      for (const flags of combinations(["auth", "rabbitmq", "redis", "rest", "trpc"])) {
+        for (const frontend of [true, false]) {
+          const pkg = JSON.parse(render(example, flags, frontend)["package.json"]!);
+          for (const name of ["gql.tada", "@gql.tada/content-mapper"] as const) {
+            expect(devDependencies[name]).toMatch(/^\d+\.\d+\.\d+$/);
+            expect(pkg.dependencies[name]).toBe(devDependencies[name]);
+          }
+          // openapi-typescript needs the JavaScript API of TypeScript 6, next to the `tsc` of 7.
+          expect(pkg.devDependencies).toMatchObject(
+            frontend && writesOverRest(example, flags)
+              ? {
+                  "@typescript/native": `npm:typescript@${typescript}`,
+                  typescript: "npm:@typescript/typescript6@^6.0.2",
+                }
+              : { typescript },
+          );
+        }
+      }
+    },
+  );
+
   it.each(EXAMPLE_IDS)(
     "installs the %s app's REST client and its generator only where it is written",
     (example) => {
@@ -381,42 +444,63 @@ describe("the app", () => {
     }
   });
 
-  it("type-checks against its own OpenAPI document, where a wrong call does not compile", async () => {
-    const setups = EXAMPLE_IDS.flatMap((example) =>
-      combinations(["auth", "rabbitmq", "trpc"]).map((flags) => ({
-        name: [example, ...flags].join("-"),
+  it("type-checks every project against what `bun run types` writes, where a wrong call does not compile", async () => {
+    const setups = EXAMPLE_IDS.flatMap((example) => [
+      ...combinations(["auth", "rabbitmq", "trpc"]).map((flags) => ({
         example,
-        flags: [...flags, "rest"] as Flag[],
+        flags,
+        frontend: true,
       })),
-    ).filter(({ example, flags }) => writesOverRest(example, flags));
-    expect(setups).toHaveLength(12);
+      ...combinations(["auth", "redis", "trpc"]).map((flags) => ({
+        example,
+        flags,
+        frontend: false,
+      })),
+    ]);
+    const rest: string[] = [];
+    const typed = async ({ example, flags, frontend }: (typeof setups)[number]) => {
+      const name = [example, frontend ? "web" : "api", ...flags].join("-");
+      const plain = { name, files: render(example, flags, frontend) };
+      const withRest = { name: `${name}-rest`, files: render(example, [...flags, "rest"]) };
+      // --rest leaves graphoria.ts as it is, so one run of codegen types both projects.
+      const extra = await typesOf(frontend ? withRest.files : plain.files);
+      if (!frontend) return [{ ...plain, extra }];
+      if (!writesOverRest(example, [...flags, "rest"])) {
+        return [plain, withRest].map((project) => ({ ...project, extra }));
+      }
+      rest.push(withRest.name);
+      const { "web/openapi-env.d.ts": _openapi, ...generated } = extra;
+      return [
+        { ...plain, extra: generated },
+        { ...withRest, extra: { ...extra, "web/mistakes.ts": MISTAKES[example] } },
+      ];
+    };
+    const projects: TypeCheckProject[] = [];
+    // Eight at a time: a run of codegen takes 160 MB.
+    for (let at = 0; at < setups.length; at += 8) {
+      projects.push(...(await Promise.all(setups.slice(at, at + 8).map(typed))).flat());
+    }
+    expect(projects).toHaveLength(48);
+    expect(rest).toHaveLength(12);
 
-    const projects = await Promise.all(
-      setups.map(async ({ name, example, flags }) => {
-        const files = render(example, flags);
+    const { errors } = await typeCheckScaffolds(
+      projects.map((project) => {
+        const tsconfig = JSON.parse(project.files["tsconfig.json"]!);
+        tsconfig.compilerOptions.noUnusedLocals = true;
         return {
-          name,
-          files,
-          extra: {
-            "web/openapi-env.d.ts": await restTypesOf(files),
-            "web/mistakes.ts": MISTAKES[example],
-          },
+          ...project,
+          files: { ...project.files, "tsconfig.json": JSON.stringify(tsconfig) },
         };
       }),
+      { standIns: STAND_INS },
     );
-    const { errors } = await typeCheckScaffolds(projects, {
-      graphql: GRAPHQL,
-      standIns: STAND_INS,
-    });
 
-    // The server's source is compiled with the project's stricter options: its errors are above dir.
-    const own = errors.filter((line) => !line.startsWith("../"));
-    expect(own.map((line) => line.slice(0, line.indexOf(","))).sort()).toEqual(
-      setups
-        .flatMap(({ name }) => [5, 6, 7, 8, 9, 10].map((line) => `${name}/web/mistakes.ts(${line}`))
+    expect(errors.map((line) => line.slice(0, line.indexOf(","))).sort()).toEqual(
+      rest
+        .flatMap((name) => [5, 6, 7, 8, 9, 10].map((line) => `${name}/web/mistakes.ts(${line}`))
         .sort(),
     );
-  }, 60_000);
+  }, 120_000);
 
   it.each(REST_CLIENTS)(
     "sends each REST write as JSON, with the token of the moment: $example with $flags",
@@ -488,28 +572,4 @@ describe("the app", () => {
     },
     30_000,
   );
-
-  // urql and gql.tada are not installed here, so only the errors about a file's own names count:
-  // TS2304 is a name nothing declares, TS6133 a declaration nothing uses.
-  it("declares every name it uses and uses every name it declares, whatever the flags", async () => {
-    const projects = EXAMPLE_IDS.flatMap((example) =>
-      combinations(["auth", "rabbitmq", "rest", "trpc"]).map((flags) => {
-        const files = render(example, flags);
-        const { compilerOptions } = JSON.parse(files["tsconfig.json"]!);
-        const tsconfig = { compilerOptions: { ...compilerOptions, noUnusedLocals: true } };
-        return {
-          name: [example, ...flags].join("-"),
-          files: { ...files, "tsconfig.json": JSON.stringify(tsconfig) },
-        };
-      }),
-    );
-
-    const { errors } = await typeCheckScaffolds(projects, {
-      include: (name) => ["web/App.tsx", "web/api.ts", "web/frontend.tsx"].includes(name),
-    });
-
-    expect(
-      errors.filter((line) => /web\/(App\.tsx|api\.ts|frontend\.tsx).*TS(2304|6133)/.test(line)),
-    ).toEqual([]);
-  }, 60_000);
 });

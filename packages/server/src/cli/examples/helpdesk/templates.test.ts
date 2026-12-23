@@ -2,7 +2,13 @@ import { describe, expect, it } from "bun:test";
 
 import type { DatabaseType } from "../../../config";
 
-import { DEFAULT_PORTS, FRONTEND_FILES, PROJECT_FILES, type ProjectValues } from "../core";
+import {
+  DEFAULT_PORTS,
+  FRONTEND_FILES,
+  PROJECT_FILES,
+  seedSchema,
+  type ProjectValues,
+} from "../core";
 import { typeCheckScaffold } from "../../__test/tscHarness";
 import { renderProject, sampleQuery } from "./templates";
 
@@ -290,34 +296,74 @@ describe("helpdesk frontend", () => {
 });
 
 describe("helpdesk types", () => {
+  // What `bun run types` reads in the seed's tickets, as far as the tickets query goes.
+  const ticketsSchema = (schema: string) => `directive @truncate(length: Int!) on FIELD
+
+type Query {
+  ${schema}_tickets(orderBy: TicketsOrder): [Ticket!]!
+}
+
+type Ticket {
+  id: Int!
+  organization: String!
+  requester: String!
+  assignee: String
+  subject: String!
+  body: String!
+  status: String!
+  priority: String!
+  ageHours: Int
+  created_at: String!
+  resolved_at: String
+  ${schema}_comments: [Comment!]!
+}
+
+type Comment {
+  id: Int!
+  ticket_id: Int!
+  author: String!
+  body: String!
+  created_at: String!
+}
+
+input TicketsOrder {
+  created_at: Order
+}
+
+enum Order {
+  ASC
+  DESC
+}
+`;
+
   it("type-checks every engine's helpdesk scaffold", async () => {
     for (const database of DATABASE_TYPES) {
-      const files = renderProject(
-        {
-          ...BASE,
-          database,
-          frontend: true,
-          auth: true,
-          trpc: true,
-          virtualColumns: true,
-          rabbitmq: true,
-          redis: true,
-          ai: true,
-          mcp: true,
-          cron: true,
-          rateLimit: true,
-          dataTools: true,
-          metrics: true,
-          tracing: true,
-        },
-        VERSIONS,
-      );
+      const values: ProjectValues = {
+        ...BASE,
+        database,
+        frontend: true,
+        auth: true,
+        trpc: true,
+        virtualColumns: true,
+        rabbitmq: true,
+        redis: true,
+        ai: true,
+        mcp: true,
+        cron: true,
+        rateLimit: true,
+        dataTools: true,
+        metrics: true,
+        tracing: true,
+      };
+      const files = renderProject(values, VERSIONS);
+      const { compilerOptions } = JSON.parse(files["tsconfig.json"]!);
       const backend = Object.fromEntries(
         Object.entries(files).filter(
-          ([name]) => !["web/App.tsx", "web/frontend.tsx", "web/graphql.ts"].includes(name),
+          ([name]) => !["web/App.tsx", "web/frontend.tsx"].includes(name),
         ),
       );
-      expect(await typeCheckScaffold(backend)).toBe("");
+      const schema = { [compilerOptions.plugins[0].schema]: ticketsSchema(seedSchema(values)) };
+      expect(await typeCheckScaffold({ ...backend, ...schema })).toBe("");
     }
   }, 60_000);
 });

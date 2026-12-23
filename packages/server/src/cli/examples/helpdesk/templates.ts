@@ -17,7 +17,8 @@ import {
   REST_QUERY_CLIENT_IMPORT,
   SERVER_CONNECTION,
   STYLES,
-  TSCONFIG,
+  VSCODE_EXTENSIONS,
+  VSCODE_SETTINGS,
   apiTs,
   appElement,
   dockerCompose,
@@ -26,12 +27,13 @@ import {
   dotEnv,
   gitignore,
   grafanaDatasources,
+  graphqlTs,
   hasRestClient,
   indexHtml,
   packageJson,
   seedSchema,
   trpcSurface,
-  tsconfigFrontend,
+  tsconfig,
 } from "../core";
 
 const SQLITE_CONNECTION = `      connection: { filename: env("DB_FILE") },
@@ -695,14 +697,6 @@ const SEEDS: Record<DatabaseType, string> = {
   sqlite: sqliteSeed,
 };
 
-const GRAPHQL_TS = `import { initGraphQLTada } from "gql.tada";
-
-// \`bun run types\` writes this file, from the database, with no server running.
-import type { introspection } from "./graphql-env.d.ts";
-
-export const graphql = initGraphQLTada<{ introspection: introspection }>();
-`;
-
 const TRPC_TS = `import { createTRPCClient, httpBatchLink } from "@trpc/client";
 import type { TRPCRouterOf } from "@graphoria/server/trpc";
 import { getAccessToken } from "@graphoria/react";
@@ -969,7 +963,7 @@ const appTsx = (values: ProjectValues) => {
   return `import { useEffect, useState } from "react";
 ${auth ? 'import type { SubmitEvent } from "react";\n' : ""}import { ${mutations ? "useMutation, " : ""}useQuery, useSubscription } from "urql";
 ${auth ? 'import { useAuth } from "@graphoria/react";\n' : ""}
-${restClient ? REST_HOOKS_IMPORT : ""}import { graphql } from "./graphql.ts";
+${restClient ? REST_HOOKS_IMPORT : ""}import { graphql } from "../graphql.ts";
 ${values.trpc && auth ? 'import { trpc } from "./trpc.ts";\n' : ""}${auth ? '\nexport type Role = "requester" | "agent";\n' : ""}
 const TicketsQuery = graphql(\`
   query Tickets {
@@ -1126,7 +1120,6 @@ const frontendFiles = (values: ProjectValues): Record<(typeof FRONTEND_FILES)[nu
   "web/index.html": indexHtml(values),
   "web/frontend.tsx": frontendTsx(values),
   "web/App.tsx": appTsx(values),
-  "web/graphql.ts": GRAPHQL_TS,
   "web/styles.css": STYLES,
 });
 
@@ -1146,12 +1139,15 @@ export const renderProject = (
     versions,
     values.frontend ? FRONTEND_SUBSCRIPTION_DEPENDENCIES : {},
   ),
-  "tsconfig.json": values.frontend ? tsconfigFrontend(values) : TSCONFIG,
+  "tsconfig.json": tsconfig(values),
+  "graphql.ts": graphqlTs(values),
   "graphoria.ts": graphoriaConfig(values),
   "repository.ts": repository(values),
   "index.ts": values.frontend ? INDEX_FRONTEND : INDEX,
   ".env": dotEnv(values),
   ".gitignore": gitignore(values),
+  ".vscode/settings.json": VSCODE_SETTINGS,
+  ".vscode/extensions.json": VSCODE_EXTENSIONS,
   Dockerfile: dockerfile(values, versions),
   ".dockerignore": dockerignore(values),
   "docker-compose.yml": dockerCompose(values),

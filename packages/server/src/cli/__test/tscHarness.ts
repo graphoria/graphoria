@@ -21,11 +21,8 @@ export type TypeCheckProject = {
 };
 
 export type TypeCheckOptions = {
-  // Replaces web/graphql.ts.
-  graphql?: string;
   // The declarations of packages the workspace does not install, by package name.
   standIns?: Record<string, string>;
-  include?: (name: string) => boolean;
 };
 
 const isChecked = (name: string) => /\.(?:ts|tsx|graphql)$/.test(name);
@@ -45,7 +42,7 @@ export const linkPackages = async (
 
 export const typeCheckScaffolds = async (
   projects: readonly TypeCheckProject[],
-  { graphql, standIns = {}, include = isChecked }: TypeCheckOptions = {},
+  { standIns = {} }: TypeCheckOptions = {},
 ): Promise<{ output: string; errors: string[] }> => {
   const dir = await mkdtemp(join(tmpdir(), "graphoria-init-types-"));
   try {
@@ -54,11 +51,10 @@ export const typeCheckScaffolds = async (
       const files: string[] = [];
       const entries = { ...project.files, ...project.extra };
       for (const [name, text] of Object.entries(entries)) {
-        if (!include(name)) continue;
+        if (!isChecked(name)) continue;
         const path = join(dir, project.name, name);
         await mkdir(dirname(path), { recursive: true });
-        const replaced = name === "web/graphql.ts" && graphql ? graphql : text;
-        await writeFile(path, project.edit?.(name, replaced) ?? replaced);
+        await writeFile(path, project.edit?.(name, text) ?? text);
         files.push(name);
       }
 

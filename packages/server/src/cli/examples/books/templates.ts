@@ -17,7 +17,8 @@ import {
   REST_QUERY_CLIENT_IMPORT,
   SERVER_CONNECTION,
   STYLES,
-  TSCONFIG,
+  VSCODE_EXTENSIONS,
+  VSCODE_SETTINGS,
   apiTs,
   appElement,
   dockerCompose,
@@ -26,12 +27,13 @@ import {
   dotEnv,
   gitignore,
   grafanaDatasources,
+  graphqlTs,
   hasRestClient,
   indexHtml,
   packageJson,
   seedSchema,
   trpcSurface,
-  tsconfigFrontend,
+  tsconfig,
 } from "../core";
 
 export type { ExampleId, InitAnswers, ProjectValues, Versions } from "../core";
@@ -344,8 +346,7 @@ const booksCaller = ({ auth, frontend }: ProjectValues) => {
   return frontend ? "" : " Call it with the admin secret.";
 };
 
-// gql.tada comes with --frontend only; without it, graphoria-env.d.ts types the
-// plain string.
+// Without --frontend, graphoria-env.d.ts types the plain string.
 const booksQuery = (values: ProjectValues) => {
   const query = `"query { ${seedSchema(values)}_books(orderBy: { published_year: DESC }) { id title published_year } }"`;
   return values.frontend ? `graphql(\n        ${query},\n      )` : query;
@@ -486,7 +487,7 @@ const graphoriaConfig = (
 import type { ConfigurationFn } from "@graphoria/server/config";
 
 import { createRepository, type Repository } from "./repository";
-${values.frontend && values.redis ? 'import { graphql } from "./web/graphql";\n' : ""}
+${values.frontend && values.redis ? 'import { graphql } from "./graphql";\n' : ""}
 // Bun loads these from .env; in Docker Compose they come from the environment.
 const env = (name: string) => {
   const value = process.env[name];
@@ -923,7 +924,7 @@ const appTsx = (values: ProjectValues) => {
 import type { SubmitEvent } from "react";
 import { ${urqlHooks(values)} } from "urql";
 
-${restClient ? REST_HOOKS_IMPORT : ""}import { graphql } from "./graphql.ts";
+${restClient ? REST_HOOKS_IMPORT : ""}import { graphql } from "../graphql.ts";
 
 const AuthorsQuery = graphql(\`
   query Authors {
@@ -1106,7 +1107,7 @@ import type { SubmitEvent } from "react";
 import { ${urqlHooks(values)} } from "urql";
 import { useAuth } from "@graphoria/react";
 
-${restClient ? REST_HOOKS_IMPORT : ""}import { graphql } from "./graphql.ts";
+${restClient ? REST_HOOKS_IMPORT : ""}import { graphql } from "../graphql.ts";
 ${values.trpc ? 'import { trpc } from "./trpc.ts";\n' : ""}
 export type Role = "reader" | "editor";
 
@@ -1301,14 +1302,6 @@ ${restClient ? addBookRest(values) : addBookGraphQL(values, "addBook")}${values.
 `;
 };
 
-const GRAPHQL_TS = `import { initGraphQLTada } from "gql.tada";
-
-// \`bun run types\` writes this file, from the database, with no server running.
-import type { introspection } from "./graphql-env.d.ts";
-
-export const graphql = initGraphQLTada<{ introspection: introspection }>();
-`;
-
 const TRPC_TS = `import { createTRPCClient, httpBatchLink } from "@trpc/client";
 import type { TRPCRouterOf } from "@graphoria/server/trpc";
 import { getAccessToken } from "@graphoria/react";
@@ -1336,7 +1329,6 @@ const frontendFiles = (values: ProjectValues): Record<(typeof FRONTEND_FILES)[nu
   "web/index.html": indexHtml(values),
   "web/frontend.tsx": values.auth ? frontendTsxAuth(values) : frontendTsx(values),
   "web/App.tsx": values.auth ? appTsxAuth(values) : appTsx(values),
-  "web/graphql.ts": GRAPHQL_TS,
   "web/styles.css": STYLES,
 });
 
@@ -1345,12 +1337,15 @@ export const renderProject = (
   versions: Versions,
 ): Record<string, string> => ({
   "package.json": packageJson(values, versions),
-  "tsconfig.json": values.frontend ? tsconfigFrontend(values) : TSCONFIG,
+  "tsconfig.json": tsconfig(values),
+  "graphql.ts": graphqlTs(values),
   "graphoria.ts": graphoriaConfig(values),
   "repository.ts": repository(values),
   "index.ts": values.frontend ? INDEX_FRONTEND : INDEX,
   ".env": dotEnv(values),
   ".gitignore": gitignore(values),
+  ".vscode/settings.json": VSCODE_SETTINGS,
+  ".vscode/extensions.json": VSCODE_EXTENSIONS,
   Dockerfile: dockerfile(values, versions),
   ".dockerignore": dockerignore(values),
   "docker-compose.yml": dockerCompose(values),

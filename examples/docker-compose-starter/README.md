@@ -49,7 +49,7 @@ docker compose up -d --build
 Copy `Dockerfile`, `.dockerignore` and `docker-compose.yml`. They rely on the following:
 
 - `bun.lock` is committed, and `@graphoria/server` is in `dependencies`: the image runs `bun install --frozen-lockfile --production`.
-- `.dockerignore` keeps `node_modules` and every `.env*` file out of the image. Bun loads `.env` from its working directory, so a baked-in one would carry secrets in a layer. Secrets come from the environment.
+- `.dockerignore` keeps `node_modules`, every `.env*` file and `.graphoria`, which `graphoria codegen` writes, out of the image. Bun loads `.env` from its working directory, so a baked-in one would carry secrets in a layer. Secrets come from the environment.
 - `index.ts` passes no `port`. The server listens on `PORT` (default `3000`), and the healthcheck probes `PORT` and `PREFIX`.
 - `index.ts` starts the server with `createBunServer`, which handles `SIGTERM` itself, also as the container's PID 1: `docker stop` lets in-flight requests finish and the app exits `0`. No init is needed; `init: true` in Compose is harmless.
 - The image runs as the non-root `bun` user, which cannot write under `/app`. Keep `PRINT_SCHEMAS` off, or point `OUTPUT_DIR` at a writable volume.

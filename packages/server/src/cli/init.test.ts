@@ -22,7 +22,6 @@ import {
   projectName,
   recreateCommand,
   sampleQuery,
-  upCommand,
 } from "./init";
 import { DEFAULT_EXAMPLE, EXAMPLE_IDS, INIT_EXAMPLES, seedAuthCommand } from "./initExamples";
 import { DEFAULT_PORTS } from "./examples/core";
@@ -922,20 +921,6 @@ describe("recreateCommand", () => {
   });
 });
 
-describe("upCommand", () => {
-  it("runs bun run up where the project has it, docker compose up -d --build elsewhere", () => {
-    expect(upCommand({ frontend: false, trpc: false })).toEqual([
-      "docker",
-      "compose",
-      "up",
-      "-d",
-      "--build",
-    ]);
-    expect(upCommand({ frontend: true, trpc: false })).toEqual(["bun", "run", "up"]);
-    expect(upCommand({ frontend: false, trpc: true })).toEqual(["bun", "run", "up"]);
-  });
-});
-
 describe("seedAuthCommand", () => {
   it("gives every demo account its own password and seed-auth line", () => {
     const ada = seedAuthCommand(
@@ -1155,10 +1140,10 @@ describe("nextSteps", () => {
 
   it("starts neither Prometheus nor Grafana for a host run", () => {
     expect(nextSteps({ ...ANSWERS, metrics: true }, true)).toContain(
-      "  docker compose up -d --wait db\n  bun run dev\n",
+      "  docker compose up -d --wait db\n  bun run types\n  bun run dev\n",
     );
     expect(nextSteps({ ...ANSWERS, database: "sqlite", dbPort: 0, metrics: true }, true)).toContain(
-      "seeds it:\n  bun run dev\n",
+      "seeds it:\n  bun run types\n  bun run dev\n",
     );
     expect(nextSteps({ ...ANSWERS, metrics: true }, true)).not.toContain("prometheus");
   });
@@ -1187,9 +1172,11 @@ describe("nextSteps", () => {
     expect(steps).toContain(
       "Jaeger shows a trace for each request, down to the SQL it ran, at http://localhost:16686: pick the service named OTEL_SERVICE_NAME in .env.",
     );
-    expect(steps).toContain("  docker compose up -d --wait db jaeger grafana\n  bun run dev\n");
+    expect(steps).toContain(
+      "  docker compose up -d --wait db jaeger grafana\n  bun run types\n  bun run dev\n",
+    );
     expect(nextSteps({ ...ANSWERS, database: "sqlite", dbPort: 0, tracing: true }, true)).toContain(
-      "seeds it:\n  docker compose up -d --wait jaeger grafana\n  bun run dev\n",
+      "seeds it:\n  docker compose up -d --wait jaeger grafana\n  bun run types\n  bun run dev\n",
     );
     expect(nextSteps({ ...ANSWERS, redis: true, tracing: true }, true)).toContain(
       "  docker compose up -d --wait db redis jaeger grafana\n",
@@ -1200,7 +1187,9 @@ describe("nextSteps", () => {
   it("starts Grafana but never Prometheus for a host run with --metrics and --tracing", () => {
     const steps = nextSteps({ ...ANSWERS, metrics: true, tracing: true }, true);
 
-    expect(steps).toContain("  docker compose up -d --wait db jaeger grafana\n  bun run dev\n");
+    expect(steps).toContain(
+      "  docker compose up -d --wait db jaeger grafana\n  bun run types\n  bun run dev\n",
+    );
     expect(steps).not.toContain("prometheus");
   });
 
@@ -1247,30 +1236,29 @@ describe("nextSteps", () => {
     );
   });
 
-  it("runs bun run types before bun run dev whenever the project has the script", () => {
-    expect(nextSteps({ ...ANSWERS, frontend: true }, true)).toContain(
-      "  docker compose up -d --wait db\n  bun run types\n  bun run dev\n",
-    );
-    expect(nextSteps({ ...ANSWERS, database: "mssql", trpc: true }, true)).toContain(
-      "  docker compose run --rm db-init\n  bun run types\n  bun run dev\n",
-    );
-    expect(nextSteps({ ...ANSWERS, database: "sqlite", dbPort: 0, trpc: true }, true)).toContain(
-      "the first `bun run types` creates app.db and seeds it:\n  bun run types\n  bun run dev\n",
-    );
-    expect(nextSteps(ANSWERS, true)).not.toContain("bun run types");
+  it("runs bun run types before bun run dev", () => {
+    for (const patch of [{}, { frontend: true }, { trpc: true }]) {
+      const answers = { ...ANSWERS, ...patch };
+      expect(nextSteps(answers, true)).toContain(
+        "  docker compose up -d --wait db\n  bun run types\n  bun run dev\n",
+      );
+      expect(nextSteps({ ...answers, database: "mssql" }, true)).toContain(
+        "  docker compose run --rm db-init\n  bun run types\n  bun run dev\n",
+      );
+      expect(nextSteps({ ...answers, database: "sqlite", dbPort: 0 }, true)).toContain(
+        "the first `bun run types` creates app.db and seeds it:\n  bun run types\n  bun run dev\n",
+      );
+    }
   });
 
-  it("runs everything in Docker with bun run up whenever the project has the script", () => {
-    expect(nextSteps({ ...ANSWERS, frontend: true }, true)).toContain(
-      "Run everything in Docker:\n  bun run up\n",
-    );
-    expect(nextSteps({ ...ANSWERS, database: "sqlite", dbPort: 0, trpc: true }, true)).toContain(
-      "Or in Docker, with the database file on a volume:\n  bun run up",
-    );
-    expect(nextSteps(ANSWERS, true)).toContain(
-      "Run everything in Docker:\n  docker compose up -d --build\n",
-    );
-    expect(nextSteps(ANSWERS, true)).not.toContain("bun run up");
+  it("runs everything in Docker with bun run up", () => {
+    for (const patch of [{}, { frontend: true }, { trpc: true }]) {
+      const answers = { ...ANSWERS, ...patch };
+      expect(nextSteps(answers, true)).toContain("Run everything in Docker:\n  bun run up\n");
+      expect(nextSteps({ ...answers, database: "sqlite", dbPort: 0 }, true)).toContain(
+        "Or in Docker, with the database file on a volume:\n  bun run up",
+      );
+    }
   });
 
   it("says the project runs in Docker after --up, then how to run it on the host instead", () => {
@@ -1362,20 +1350,20 @@ describe("nextSteps", () => {
   });
 
   it("names the files bun run types writes, and when to run it again", () => {
-    expect(nextSteps({ ...ANSWERS, frontend: true, trpc: true }, true)).toContain(
+    expect(nextSteps(ANSWERS, true)).toContain(
       "`bun run types` reads the database, with no server running, and writes\n" +
-        "web/graphql-env.d.ts, which types the app's queries, and graphoria-env.d.ts, which types the plain-string operations. Commit both, and run it again\n" +
+        ".graphoria/, whose schema types the queries. Commit it, and run it again\n" +
         "after a change to the tables or to graphoria.ts.\n",
     );
     expect(nextSteps({ ...ANSWERS, trpc: true }, true)).toContain(
-      "\ngraphoria-env.d.ts, which types the plain-string operations. Commit it, and run it again\n",
+      "\n.graphoria/, whose schema types the queries, and graphoria-env.d.ts, which types the plain-string operations. Commit both, and run it again\n",
     );
   });
 
   it("names the types of the REST calls too, where the app makes some", () => {
     const rest = { ...ANSWERS, frontend: true, rest: true };
-    const graphql = "web/graphql-env.d.ts, which types the app's queries";
-    const openapi = "web/openapi-env.d.ts, which types its REST calls";
+    const graphql = ".graphoria/, whose schema types the queries";
+    const openapi = "web/openapi-env.d.ts, which types the app's REST calls";
     const trpc = "graphoria-env.d.ts, which types the plain-string operations";
 
     expect(nextSteps(rest, true)).toContain(
@@ -1391,7 +1379,7 @@ describe("nextSteps", () => {
       expect(nextSteps(none, true)).toContain(`\n${graphql}. Commit it, and run it again\n`);
     }
     expect(nextSteps({ ...rest, frontend: false, trpc: true }, true)).toContain(
-      `\n${trpc}. Commit it, and run it again\n`,
+      `\n${graphql}, and ${trpc}. Commit both, and run it again\n`,
     );
   });
 
@@ -1399,20 +1387,22 @@ describe("nextSteps", () => {
     const both = { ...ANSWERS, rabbitmq: true, redis: true };
 
     expect(nextSteps(both, true)).toContain(
-      "  docker compose up -d --wait db rabbitmq redis\n  bun run dev\n",
+      "  docker compose up -d --wait db rabbitmq redis\n  bun run types\n  bun run dev\n",
     );
     expect(nextSteps({ ...both, database: "sqlite", dbPort: 0 }, true)).toContain(
-      "seeds it:\n  docker compose up -d --wait rabbitmq redis\n  bun run dev\n",
+      "seeds it:\n  docker compose up -d --wait rabbitmq redis\n  bun run types\n  bun run dev\n",
     );
     expect(nextSteps({ ...both, database: "mssql" }, true)).toContain(
-      "  docker compose run --rm db-init\n  docker compose up -d --wait rabbitmq redis\n  bun run dev\n",
+      "  docker compose run --rm db-init\n  docker compose up -d --wait rabbitmq redis\n  bun run types\n  bun run dev\n",
     );
     expect(nextSteps({ ...ANSWERS, redis: true, auth: true }, true, USERS)).toContain(
-      "  docker compose up -d --wait db redis\n  bun run dev\n",
+      "  docker compose up -d --wait db redis\n  bun run types\n  bun run dev\n",
     );
-    expect(nextSteps(ANSWERS, true)).toContain("  docker compose up -d --wait db\n  bun run dev\n");
+    expect(nextSteps(ANSWERS, true)).toContain(
+      "  docker compose up -d --wait db\n  bun run types\n  bun run dev\n",
+    );
     expect(nextSteps({ ...ANSWERS, database: "sqlite", dbPort: 0 }, true)).toContain(
-      "seeds it:\n  bun run dev\n",
+      "seeds it:\n  bun run types\n  bun run dev\n",
     );
   });
 

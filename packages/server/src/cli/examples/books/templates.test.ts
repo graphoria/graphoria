@@ -17,6 +17,7 @@ import {
   METRICS_FILES,
   PROJECT_FILES,
   TRPC_FILES,
+  seedSchema,
   upSteps,
 } from "../core";
 import type { ProjectValues } from "../core";
@@ -91,9 +92,12 @@ const PATHS = [
   ".dockerignore",
   ".env",
   ".gitignore",
+  ".vscode/extensions.json",
+  ".vscode/settings.json",
   "Dockerfile",
   "docker-compose.yml",
   "graphoria.ts",
+  "graphql.ts",
   "index.ts",
   "package.json",
   "repository.ts",
@@ -109,7 +113,7 @@ const METRICS_PATHS = [
 ];
 
 describe("renderProject paths", () => {
-  it.each(ENGINES)("renders the same eleven files for %s", (database) => {
+  it.each(ENGINES)("renders the same files for %s", (database) => {
     expect(Object.keys(render(database)).sort()).toEqual(PATHS);
   });
 
@@ -147,14 +151,18 @@ describe("renderProject paths", () => {
 });
 
 describe("generated types", () => {
-  it("runs graphoria codegen from bun run types with --trpc alone", () => {
-    expect(JSON.parse(renderWith({ trpc: true })["package.json"]!).scripts).toEqual({
-      dev: "bun --watch index.ts",
-      start: "bun index.ts",
-      types: "graphoria codegen",
-      up: "docker compose --progress quiet up -d --wait db && bun run --silent types && docker compose --progress quiet up -d --build",
-    });
-  });
+  it.each([{}, { trpc: true }, { frontend: true }])(
+    "every project has the types, type-check and up scripts: %j",
+    (patch) => {
+      expect(JSON.parse(renderWith(patch)["package.json"]!).scripts).toEqual({
+        dev: "bun --watch index.ts",
+        start: "bun index.ts",
+        types: "graphoria codegen",
+        "type-check": "tsc --runExternalCode",
+        up: "docker compose --progress quiet up -d --wait db && bun run --silent types && docker compose --progress quiet up -d --build",
+      });
+    },
+  );
 
   it.each([
     ["pg", "docker compose --progress quiet up -d --wait db && "],
@@ -164,11 +172,9 @@ describe("generated types", () => {
   ] as const)(
     "starts %s's seeded database for bun run types, then everything, with bun run up",
     (database, before) => {
-      for (const patch of [{ frontend: true }, { trpc: true }]) {
-        expect(JSON.parse(renderWith(patch, database)["package.json"]!).scripts.up).toBe(
-          `${before}bun run --silent types && docker compose --progress quiet up -d --build`,
-        );
-      }
+      expect(JSON.parse(render(database)["package.json"]!).scripts.up).toBe(
+        `${before}bun run --silent types && docker compose --progress quiet up -d --build`,
+      );
     },
   );
 
@@ -178,19 +184,16 @@ describe("generated types", () => {
     ["mssql", [["docker", "compose", "run", "--rm", "db-init"]]],
     ["sqlite", []],
   ])("hands init --up bun run up's steps on %s, one by one", (database, before) => {
-    for (const patch of [{ frontend: true }, { trpc: true }]) {
-      const steps = upSteps({ database, frontend: false, trpc: false, ...patch });
-      expect(steps.map(({ command }) => command)).toEqual([
-        ...before,
-        ["bun", "run", "types"],
-        ["docker", "compose", "up", "-d", "--build"],
-      ]);
-    }
+    expect(upSteps({ database }).map(({ command }) => command)).toEqual([
+      ...before,
+      ["bun", "run", "types"],
+      ["docker", "compose", "up", "-d", "--build"],
+    ]);
   });
 
   it("keeps Docker's progress and bun run's script line out of bun run up's steps when quiet", () => {
-    const loud = upSteps({ database: "mssql", frontend: true, trpc: false });
-    const quiet = upSteps({ database: "mssql", frontend: true, trpc: false }, { quiet: true });
+    const loud = upSteps({ database: "mssql" });
+    const quiet = upSteps({ database: "mssql" }, { quiet: true });
 
     expect(quiet.map(({ command }) => command)).toEqual([
       ["docker", "compose", "--progress", "quiet", "run", "--rm", "db-init"],
@@ -202,23 +205,6 @@ describe("generated types", () => {
     );
   });
 
-  it("hands init --up docker compose up -d --build alone where there is no bun run up", () => {
-    expect(upSteps({ database: "pg", frontend: false, trpc: false })).toEqual([
-      {
-        doing: "Building and starting the containers",
-        done: "Built and started the containers",
-        command: ["docker", "compose", "up", "-d", "--build"],
-      },
-    ]);
-  });
-
-  it("has no types or up script without --frontend or --trpc", () => {
-    expect(JSON.parse(renderWith({})["package.json"]!).scripts).toEqual({
-      dev: "bun --watch index.ts",
-      start: "bun index.ts",
-    });
-  });
-
   it("serves books as an operation(), so the tRPC router types it", () => {
     expect(renderWith({ redis: true })["graphoria.ts"]).toContain("    books: operation({\n");
   });
@@ -226,25 +212,24 @@ describe("generated types", () => {
   it("writes books' query with the app's graphql() with --frontend, a plain string without", () => {
     const config = renderWith({ frontend: true, redis: true })["graphoria.ts"]!;
 
-    expect(config).toContain('import { graphql } from "./web/graphql";\n');
+    expect(config).toContain('import { graphql } from "./graphql";\n');
     expect(config).toContain(
       '      query: graphql(\n        "query { public_books(orderBy: { published_year: DESC }) { id title published_year } }",\n      ),\n',
     );
     expect(renderWith({ redis: true, trpc: true })["graphoria.ts"]).toContain(
       '      query: "query { public_books(orderBy: { published_year: DESC }) { id title published_year } }",\n',
     );
-    expect(renderWith({ frontend: true })["graphoria.ts"]).not.toContain("./web/graphql");
+    expect(renderWith({ frontend: true })["graphoria.ts"]).not.toContain("./graphql");
   });
 
-  it("keeps .graphoria out of git and the image whenever bun run types exists", () => {
-    for (const patch of [{ frontend: true }, { trpc: true }]) {
+  it.each([{}, { trpc: true }, { frontend: true }])(
+    "keeps .graphoria in git and out of the image: %j",
+    (patch) => {
       const files = renderWith(patch);
-      expect(files[".gitignore"]).toContain(".graphoria\n");
+      expect(files[".gitignore"]).not.toContain(".graphoria");
       expect(files[".dockerignore"]).toContain(".graphoria\n");
-    }
-    expect(renderWith({})[".gitignore"]).not.toContain(".graphoria");
-    expect(renderWith({})[".dockerignore"]).not.toContain(".graphoria");
-  });
+    },
+  );
 
   it("writes a graphoria-env.d.ts that types nothing yet, imported by graphoria.ts, with --trpc", () => {
     const files = renderWith({ trpc: true });
@@ -264,11 +249,11 @@ describe("generated types", () => {
     expect(procedures({})).toBe(0);
   });
 
-  it("names bun run types and graphoria-env.d.ts in the web clients' comments", () => {
+  it("names bun run types and graphoria-env.d.ts in the comments of what reads them", () => {
     const files = renderWith({ frontend: true, auth: true, trpc: true });
 
-    expect(files["web/graphql.ts"]).toContain("`bun run types`");
-    expect(files["web/graphql.ts"]).not.toContain("bun run dev");
+    expect(files["graphql.ts"]).toContain("`bun run types`");
+    expect(files["graphql.ts"]).not.toContain("bun run dev");
     expect(files["web/trpc.ts"]).toContain("graphoria-env.d.ts");
     expect(files["web/trpc.ts"]).not.toContain("no\n// code generation");
   });
@@ -296,13 +281,19 @@ describe("renderProject Docker recipe", () => {
 });
 
 describe("renderProject package.json", () => {
-  it("depends on the running Graphoria version and TypeScript 6", () => {
+  // What every project depends on.
+  const BASE_DEPENDENCIES = {
+    "@gql.tada/content-mapper": devDependencies["@gql.tada/content-mapper"],
+    "@graphoria/server": "^0.6.0",
+    "gql.tada": devDependencies["gql.tada"],
+  };
+
+  it("depends on the running Graphoria version, gql.tada and TypeScript 7", () => {
     const pkg = JSON.parse(render("pg")["package.json"]!);
 
     expect(pkg.name).toBe("my-api");
-    expect(pkg.dependencies).toEqual({ "@graphoria/server": "^0.6.0" });
-    expect(pkg.devDependencies.typescript).toBe("^6.0.0");
-    expect(pkg.scripts).toEqual({ dev: "bun --watch index.ts", start: "bun index.ts" });
+    expect(pkg.dependencies).toEqual(BASE_DEPENDENCIES);
+    expect(pkg.devDependencies).toEqual({ "@types/bun": "latest", typescript: "^7.1.2" });
   });
 
   it.each([
@@ -318,14 +309,14 @@ describe("renderProject package.json", () => {
   ] as const)("adds the adapter packages for %j", (patch, expected) => {
     const pkg = JSON.parse(renderWith(patch as Partial<ProjectValues>)["package.json"]!);
 
-    expect(pkg.dependencies).toEqual({ "@graphoria/server": "^0.6.0", ...expected });
+    expect(pkg.dependencies).toEqual({ ...BASE_DEPENDENCIES, ...expected });
   });
 
   it("adds @trpc/server with --trpc, at the server's own version", () => {
     const pkg = JSON.parse(renderWith({ trpc: true })["package.json"]!);
 
     expect(pkg.dependencies).toEqual({
-      "@graphoria/server": "^0.6.0",
+      ...BASE_DEPENDENCIES,
       "@trpc/server": devDependencies["@trpc/server"],
     });
     expect(pkg.dependencies["@trpc/server"]).toMatch(/^\d+\.\d+\.\d+$/);
@@ -1657,7 +1648,6 @@ describe("renderProject with the frontend", () => {
     "bunfig.toml",
     "web/App.tsx",
     "web/frontend.tsx",
-    "web/graphql.ts",
     "web/index.html",
     "web/styles.css",
   ];
@@ -1665,7 +1655,7 @@ describe("renderProject with the frontend", () => {
   // The seed's schema, which prefixes its field names: a MySQL schema is its database.
   const SCHEMAS = { pg: "public", mysql: "shop", mssql: "dbo", sqlite: "main" } as const;
 
-  it.each(ENGINES)("renders seventeen files for %s", (database) => {
+  it.each(ENGINES)("adds the frontend's files for %s", (database) => {
     expect(Object.keys(renderWeb(database)).sort()).toEqual([...PATHS, ...WEB_PATHS].sort());
   });
 
@@ -1690,7 +1680,7 @@ describe("renderProject with the frontend", () => {
       "@types/bun": "latest",
       "@types/react": exact("@types/react"),
       "@types/react-dom": exact("@types/react-dom"),
-      typescript: "^6.0.0",
+      typescript: "^7.1.2",
     });
   });
 
@@ -1698,6 +1688,7 @@ describe("renderProject with the frontend", () => {
     const pkg = JSON.parse(renderWeb("pg")["package.json"]!);
 
     expect(Object.keys(pkg.dependencies).sort()).toEqual([
+      "@gql.tada/content-mapper",
       "@graphoria/server",
       "bun-plugin-tailwind",
       "gql.tada",
@@ -1729,17 +1720,8 @@ describe("renderProject with the frontend", () => {
     expect(pkg.dependencies).not.toHaveProperty("urql");
   });
 
-  it("generates the schemas and the types with bun run types, not in dev", () => {
-    expect(JSON.parse(renderWeb("pg")["package.json"]!).scripts).toEqual({
-      dev: "bun --watch index.ts",
-      start: "bun index.ts",
-      types: "graphoria codegen && gql-tada generate output",
-      up: "docker compose --progress quiet up -d --wait db && bun run --silent types && docker compose --progress quiet up -d --build",
-    });
-  });
-
   it("types JSX, the DOM and the anonymous schema's queries", () => {
-    const { compilerOptions } = JSON.parse(renderWeb("pg")["tsconfig.json"]!);
+    const { compilerOptions, contentMappers } = JSON.parse(renderWeb("pg")["tsconfig.json"]!);
 
     expect(compilerOptions.lib).toEqual(["ESNext", "DOM"]);
     expect(compilerOptions.jsx).toBe("react-jsx");
@@ -1748,8 +1730,10 @@ describe("renderProject with the frontend", () => {
       {
         name: "gql.tada/ts-plugin",
         schema: "./.graphoria/schemas/schema_anonymous.graphql",
-        tadaOutputLocation: "./web/graphql-env.d.ts",
       },
+    ]);
+    expect(contentMappers).toEqual([
+      { package: "@gql.tada/content-mapper", options: { module: "./graphql.js" } },
     ]);
   });
 
@@ -1770,14 +1754,13 @@ describe("renderProject with the frontend", () => {
     expect(index).toContain("handleSignals(server)");
   });
 
-  it("builds the Tailwind classes and ignores the printed schemas", () => {
+  it("builds the Tailwind classes", () => {
     const files = renderWeb("pg");
 
     expect(Bun.TOML.parse(files["bunfig.toml"]!)).toEqual({
       serve: { static: { plugins: ["bun-plugin-tailwind"] } },
     });
     expect(files["web/styles.css"]).toBe('@import "tailwindcss";\n');
-    expect(files[".gitignore"]!.split("\n")).toContain(".graphoria");
   });
 
   it("loads the app and its styles from index.html", () => {
@@ -1814,9 +1797,9 @@ describe("renderProject with the frontend", () => {
     expect(plain).not.toContain("graphql-ws");
   });
 
-  it("types the queries from the generated introspection", () => {
-    expect(renderWeb("pg")["web/graphql.ts"]).toContain(
-      'import type { introspection } from "./graphql-env.d.ts";',
+  it("types the queries from the schema bun run types writes", () => {
+    expect(renderWeb("pg")["graphql.ts"]).toContain(
+      'import type { introspection } from "./.graphoria/schemas/schema_anonymous.graphql";',
     );
   });
 
@@ -1943,7 +1926,7 @@ describe("renderProject with the frontend", () => {
       await rm(dir, { recursive: true, force: true });
     });
 
-    // gql.tada is not installed here: this graphql() parses the query, as gql.tada's does.
+    // gql.tada does not resolve from dir: this graphql() parses the query, as gql.tada's does.
     const PARSING_GRAPHQL = `import { parse } from ${JSON.stringify(Bun.resolveSync("graphql", import.meta.dir))};
 
 export const graphql = (query: string) => parse(query);
@@ -1960,8 +1943,7 @@ export const graphql = (query: string) => parse(query);
         project,
         renderProject({ ...values(database), frontend, ...patch }, versions),
       );
-      await mkdir(join(project, "web"));
-      await writeFile(join(project, "web/graphql.ts"), PARSING_GRAPHQL);
+      await writeFile(join(project, "graphql.ts"), PARSING_GRAPHQL);
       const configure = (await import(path)).default as (helpers: object) => unknown;
       return ConfigurationZod.parse(configure({}));
     };
@@ -2372,7 +2354,7 @@ describe("renderProject with --auth --frontend --trpc", () => {
     const app = renderTrpcWeb({ rest })["web/App.tsx"]!;
 
     expect(app).toContain(
-      'import { graphql } from "./graphql.ts";\nimport { trpc } from "./trpc.ts";',
+      'import { graphql } from "../graphql.ts";\nimport { trpc } from "./trpc.ts";',
     );
     expect(app).toContain(
       "  const publish = async (id: number) => {\n" +
@@ -2598,23 +2580,32 @@ describe("renderProject for SQLite", () => {
 });
 
 describe("renderProject types the add-book operation", () => {
-  // gql.tada is not installed here: this graphql() types every document's
-  // answer as the books query's.
-  const TYPED_GRAPHQL = `export const graphql = (
-  _query: string,
-): {
-  readonly kind: "Document";
-  __apiType?: (variables: Record<string, never>) => {
-    public_books: { id: number; title: string; published_year: number }[];
-  };
-} => ({ kind: "Document" });
+  // What `bun run types` reads in the seed's books, as far as the books query goes.
+  const booksSchema = (schema: string) => `type Query {
+  ${schema}_books(orderBy: BooksOrder): [Book!]!
+}
+
+type Book {
+  id: Int!
+  title: String!
+  published_year: Int!
+}
+
+input BooksOrder {
+  published_year: Order
+}
+
+enum Order {
+  ASC
+  DESC
+}
 `;
 
   // One tsc run over every engine's graphoria.ts, repository.ts and index.ts,
   // with and without --auth, and the tRPC clients the configs type, plus copies that
   // call the repository or a client wrongly: their errors must be the only
-  // ones. books' answer takes its type from the app's graphql() with
-  // --frontend, and from graphoria-env.d.ts without.
+  // ones. books' answer takes its type from graphql() with --frontend, and
+  // from graphoria-env.d.ts without.
   it("type-checks every engine's scaffold and rejects wrong repository and client calls", async () => {
     const projects: TypeCheckProject[] = [];
     const selected = [
@@ -2622,21 +2613,27 @@ describe("renderProject types the add-book operation", () => {
       "repository.ts",
       "index.ts",
       "web/trpc.ts",
-      "web/graphql.ts",
+      "graphql.ts",
       "graphoria-env.d.ts",
       "tsconfig.json",
     ];
     const write = (
       project: string,
-      rendered: Record<string, string>,
+      patch: Partial<ProjectValues>,
+      database: DatabaseType = "pg",
       edit = (text: string) => text,
     ) => {
+      const rendered = renderWith(patch, database);
+      const { compilerOptions } = JSON.parse(rendered["tsconfig.json"]!);
       const entry: TypeCheckProject = {
         name: project,
-        files: Object.fromEntries(
-          Object.entries(rendered).filter(([name]) => selected.includes(name)),
-        ),
-        edit: (name, text) => (name === "web/graphql.ts" ? TYPED_GRAPHQL : edit(text)),
+        files: {
+          ...Object.fromEntries(
+            Object.entries(rendered).filter(([name]) => selected.includes(name)),
+          ),
+          [compilerOptions.plugins[0].schema]: booksSchema(seedSchema(values(database))),
+        },
+        edit: (_name, text) => edit(text),
       };
       projects.push(entry);
       return entry;
@@ -2653,24 +2650,24 @@ describe("renderProject types the add-book operation", () => {
       virtualColumns: true,
     };
     for (const database of ENGINES) {
-      write(database, renderWith(everything, database));
-      write(`${database}-plain`, renderWith({}, database));
-      write(`${database}-auth`, renderWith({ ...everything, auth: true }, database));
+      write(database, everything, database);
+      write(`${database}-plain`, {}, database);
+      write(`${database}-auth`, { ...everything, auth: true }, database);
     }
-    write("typo", renderWith(everything), (text) =>
+    write("typo", everything, "pg", (text) =>
       text.replace("repository.main.books.add(", "repository.main.books.ad("),
     );
-    write("publish-typo", renderWith({ ...everything, auth: true }), (text) =>
+    write("publish-typo", { ...everything, auth: true }, "pg", (text) =>
       text.replace("repository.main.books.publish(", "repository.main.books.publsh("),
     );
-    const pgTrpc = write("pg-trpc", renderWith({ redis: true, trpc: true, auth: true }));
+    const pgTrpc = write("pg-trpc", { redis: true, trpc: true, auth: true });
     pgTrpc.extra = {
       "graphoria-env.d.ts":
         "declare global {\n  interface GraphoriaGeneratedOperationOutputs {\n    books: { main_books: { id: number; title: string; published_year: number }[] };\n  }\n}\nexport {};\n",
       "client.ts":
         'import { createTRPCClient } from "@trpc/client";\nimport type { TRPCRouterOf } from "@graphoria/server/trpc";\n\nimport type config from "./graphoria";\n\nconst trpc = createTRPCClient<TRPCRouterOf<typeof config>>({ links: [] });\nvoid trpc.books.query().then((answer) => answer.nope);\n',
     };
-    const pgAuth = write("pg-auth", renderWith({ ...everything, auth: true }));
+    const pgAuth = write("pg-auth", { ...everything, auth: true });
     pgAuth.extra = {
       "web/probe.ts":
         'import { trpc } from "./trpc.ts";\n\nvoid trpc.publishBook.mutate({ id: 1 });\nvoid trpc.publishBook.mutate({ id: "1" });\nvoid trpc.books.query().then((answer) => answer.nope);\n',
