@@ -186,6 +186,14 @@ type AppAnswers = Pick<InitAnswers, "example" | "frontend" | "rest" | "auth">;
 export const hasRestClient = ({ example, frontend, rest, auth }: AppAnswers): boolean =>
   frontend && rest && (example === "books" || auth);
 
+/** Whether graphoria.ts configures the anonymous role, whose `rateLimit` then beats .env's. */
+export const configuresAnonymous = ({
+  example,
+  auth,
+  frontend,
+}: Pick<InitAnswers, "example" | "auth" | "frontend">): boolean =>
+  example === "helpdesk" || auth || frontend;
+
 const SIGNED_IN_ROLES: Record<ExampleId, string> = { books: "editor", helpdesk: "agent" };
 
 // The role whose schema types the app's queries and whose OpenAPI document types its REST calls:
@@ -433,8 +441,10 @@ export const trpcSurface = ({ trpc }: ProjectValues) => (trpc ? "      trpc: {},
 
 // The anonymous ceiling sits on the anonymous role in graphoria.ts when the
 // project grants one there.
-export const rateLimitEnv = ({ rateLimit, auth, frontend }: ProjectValues) =>
-  rateLimit ? `RATE_LIMIT_MAX=600\n${auth || frontend ? "" : "RATE_LIMIT_ANONYMOUS_MAX=60\n"}` : "";
+export const rateLimitEnv = (values: ProjectValues) =>
+  values.rateLimit
+    ? `RATE_LIMIT_MAX=600\n${configuresAnonymous(values) ? "" : "RATE_LIMIT_ANONYMOUS_MAX=60\n"}`
+    : "";
 
 export const metricsEnv = (values: ProjectValues) =>
   values.metrics ? `METRICS_ENABLED=true\nMETRICS_SECRET=${values.metricsSecret}\n` : "";

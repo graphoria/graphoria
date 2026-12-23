@@ -24,6 +24,7 @@ import {
   REST_CLIENT_FILES,
   TRPC_ENV_FILES,
   TRPC_FILES,
+  configuresAnonymous,
   hasRestClient,
   upSteps,
 } from "./examples/core";
@@ -504,7 +505,7 @@ export const nextSteps = (
     ...(answers.rateLimit
       ? [
           "",
-          `${paint.name("Rate limits")}: an anonymous caller gets 60 requests a minute per address (${answers.auth || answers.frontend ? "rateLimit in graphoria.ts" : "RATE_LIMIT_ANONYMOUS_MAX in .env"}), any other caller 600, the admin secret included (RATE_LIMIT_MAX in .env); past that, 429 with Retry-After. ${answers.redis ? "Redis holds the counts, shared by every process." : "Each process counts on its own."}`,
+          `${paint.name("Rate limits")}: an anonymous caller gets 60 requests a minute per address (${configuresAnonymous(answers) ? "rateLimit in graphoria.ts" : "RATE_LIMIT_ANONYMOUS_MAX in .env"}), any other caller 600, the admin secret included (RATE_LIMIT_MAX in .env); past that, 429 with Retry-After. ${answers.redis ? "Redis holds the counts, shared by every process." : "Each process counts on its own."}`,
         ]
       : []),
     ...(answers.metrics

@@ -15,12 +15,10 @@ const seedAuthBlock: InitExample["seedAuthBlock"] = (users, paint, when) => [
   ...users.map((user) => seedAuthCommand(user, paint)),
 ];
 
-const mcpBlurb: InitExample["mcpBlurb"] = ({ auth, frontend }) =>
+const mcpBlurb: InitExample["mcpBlurb"] = ({ auth }) =>
   auth
     ? "without a header a client reads no ticket; send a requester's or an agent's token, or the admin secret."
-    : frontend
-      ? "without a header a client reads what anyone reads; send the admin secret to read everything."
-      : "without a header a client reads no table; send the admin secret.";
+    : "without a header a client reads what anyone reads; send the admin secret to read everything.";
 
 const guide = (ctx: GuideContext) => {
   const { values, users, paint, link } = ctx;

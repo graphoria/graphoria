@@ -1084,6 +1084,12 @@ describe("nextSteps", () => {
       caller:
         "without a header a client reads the authors; send a reader's or an editor's token, or the admin secret.",
     },
+    {
+      what: "in the helpdesk without auth, which grants anonymous every table",
+      answers: { ...ANSWERS, example: "helpdesk" as const, mcp: true },
+      caller:
+        "without a header a client reads what anyone reads; send the admin secret to read everything.",
+    },
   ])("points MCP clients at /mcp and says what they read $what", ({ answers, caller }) => {
     expect(nextSteps(answers, true, USERS)).toContain(
       "The MCP server answers MCP clients at http://localhost:3000/mcp. Its tools run as the caller, as on /graphql:\n" +
@@ -1117,6 +1123,11 @@ describe("nextSteps", () => {
       what: ".env without an anonymous grant",
       answers: { ...ANSWERS, rateLimit: true },
       anonymous: "RATE_LIMIT_ANONYMOUS_MAX in .env",
+    },
+    {
+      what: "graphoria.ts in the helpdesk without auth",
+      answers: { ...ANSWERS, example: "helpdesk" as const, rateLimit: true },
+      anonymous: "rateLimit in graphoria.ts",
     },
   ])("says what the rate limits allow, the anonymous one from $what", ({ answers, anonymous }) => {
     const limits = `Rate limits: an anonymous caller gets 60 requests a minute per address (${anonymous}), any other caller 600, the admin secret included (RATE_LIMIT_MAX in .env); past that, 429 with Retry-After.`;
