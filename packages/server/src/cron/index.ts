@@ -1,5 +1,5 @@
 import { Cron } from "croner";
-import { parse } from "graphql";
+import { Kind, parse } from "graphql";
 
 import type { GqlQueryFn } from "../types/common";
 import type { CronJob } from "../types/configuration";
@@ -44,6 +44,17 @@ const assertParses = (config: CronJob) => {
   } catch (error) {
     throw new Error(
       `Cron job "${config.name}" has a query that does not parse: ${(error as Error).message}`,
+    );
+  }
+};
+
+// Every tick of the job would answer `{ data: {} }`, and report nothing wrong.
+const assertHoldsOperation = (config: CronJob) => {
+  if (config.query === undefined) return;
+  const { definitions } = parse(config.query);
+  if (!definitions.some(({ kind }) => kind === Kind.OPERATION_DEFINITION)) {
+    throw new Error(
+      `Cron job "${config.name}" has a query that holds no operation, so a tick would run nothing`,
     );
   }
 };
@@ -242,6 +253,7 @@ export const startCronJobs = async (
   // stop the jobs it had started.
   for (const jobConfig of jobs) {
     assertParses(jobConfig);
+    assertHoldsOperation(jobConfig);
     assertSessionless(jobConfig);
     assertProcedureBlockOf(jobConfig, assertQuery);
   }
@@ -341,6 +353,7 @@ export const startCronJobs = async (
         throw new Error(`Cron job with name "${config.name}" already exists`);
       }
       assertParses(config);
+      assertHoldsOperation(config);
       assertSessionless(config);
       assertProcedureBlockOf(config, assertQuery);
       const scheduled = createScheduledJob(config, gqlQuery);

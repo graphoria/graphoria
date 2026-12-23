@@ -178,3 +178,28 @@ describe("a cron job whose query does not parse", () => {
     expect(() => getCronJobs()!.schedule(nightly as never)).toThrow(MESSAGE);
   });
 });
+
+describe("a cron job whose query holds no operation", () => {
+  const nightly = {
+    name: "nightly",
+    pattern: "0 0 1 1 *",
+    query: "fragment Item on main_items { id }",
+  };
+  const MESSAGE =
+    'Cron job "nightly" has a query that holds no operation, so a tick would run nothing';
+
+  it("fails the boot, naming the job", async () => {
+    await expect(boot([nightly])).rejects.toThrow(MESSAGE);
+  });
+
+  it("fails the boot when the query is a document, as an imported fragment is", async () => {
+    await expect(boot([{ ...nightly, query: parse(nightly.query) }])).rejects.toThrow(MESSAGE);
+  });
+
+  it("is refused by schedule()", async () => {
+    await boot([]);
+    const { getCronJobs } = await import("../singletons/cron");
+
+    expect(() => getCronJobs()!.schedule(nightly as never)).toThrow(MESSAGE);
+  });
+});
