@@ -89,7 +89,7 @@ Flags answer the questions ahead of time, and `--yes` takes the default for the 
 | ------------------------------------- | ---------------------------------------------------------------------------------------- |
 | `--example books\|helpdesk`           | A small authors-and-books API, or a multi-tenant ticket inbox                            |
 | `--database pg\|mysql\|mssql\|sqlite` | The database engine                                                                      |
-| `--frontend`                          | A React app (urql, gql.tada, Tailwind) served by the same Bun server                     |
+| `--frontend`                          | A React app (urql, Tailwind) served by the same Bun server                               |
 | `--auth`                              | Login with two roles, and row filters that limit what each one reads                     |
 | `--rabbitmq`                          | A message broker, with events the example publishes and consumes                         |
 | `--rest`                              | The React app's writes over REST instead of GraphQL, through a typed client              |

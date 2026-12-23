@@ -24,7 +24,7 @@ bunx graphoria codegen [--config <path>] [--out <dir>] [--types <file>]
 | `<out>/openapi/openapi_<role>.json`   | The role's OpenAPI document; the superadmin's is what `GET /openapi.json` serves                |
 | `graphoria-env.d.ts`                  | The tRPC output types of the plain-string operations, written only when `@trpc/server` resolves |
 
-The files are written in place once everything is computed, so a failure before the writes writes nothing. The files of a role no longer configured are deleted. A write that fails exits 1, naming the path; the files written before it stay, and the next run repairs them. Keep `.graphoria` out of git: `init` lists it in `.gitignore`.
+The files are written in place once everything is computed, so a failure before the writes writes nothing. The files of a role no longer configured are deleted. A write that fails exits 1, naming the path; the files written before it stay, and the next run repairs them. Commit `.graphoria`: a fresh checkout then type-checks without a database. Leave it out of your formatter's check, since the next run writes the files back as they were. `init` lists it in `.dockerignore`, because the server never reads it.
 
 ## Output types
 
@@ -98,7 +98,7 @@ import type { introspection } from "./.graphoria/schemas/schema_anonymous.graphq
 export const graphql = initGraphQLTada<{ introspection: introspection }>();
 ```
 
-Then check the project with `tsc --runExternalCode`: a mapper is a program, and `tsc` starts one only with that flag. VS Code's own TypeScript is version 6, which cannot read the imports. Install its [TypeScript 7 extension](https://marketplace.visualstudio.com/items?itemName=TypeScriptTeam.native-preview) and set `"js/ts.experimental.useTsgo": true`.
+Then check the project with `tsc --runExternalCode`: a mapper is a program, and `tsc` starts one only with that flag. VS Code's own TypeScript is version 6, which cannot read the imports. Install its [TypeScript 7 extension](https://marketplace.visualstudio.com/items?itemName=TypeScriptTeam.native-preview) and set `"js/ts.experimental.useTsgo": true`. It does not run in a folder that you have not trusted.
 
 **Bun** reads them through `@graphoria/server/graphql-files`, a plugin that calls the same mapper. `bunfig.toml` names it once for each place Bun loads code from:
 
@@ -155,7 +155,7 @@ It needs no `ADMIN_SECRET` and no `.env`; Bun loads `.env` when there is one. Wh
 
 Every variable `graphoria.ts` reads must be set too, including one for a service codegen never contacts: the config's top level and default function run. A scaffold's `env()` throws on an unset variable, `REDIS_URL` and `RABBITMQ_*` included.
 
-It logs at `warn` unless `LOG_LEVEL` is set. `SCHEMAS_OUTPUT_DIR` is deprecated and ignored, with a `warn`. A scaffold's gql.tada plugin reads `./.graphoria/schemas/` (`tsconfig.json`): a project that sets `OUTPUT_DIR` updates that path.
+It logs at `warn` unless `LOG_LEVEL` is set. `SCHEMAS_OUTPUT_DIR` is deprecated and ignored, with a `warn`. A scaffold names `./.graphoria/schemas/` in `tsconfig.json` and in `graphql.ts`, and with `--rest` its `types` script names `.graphoria/openapi/`: a project that sets `OUTPUT_DIR` updates them.
 
 ## Output
 

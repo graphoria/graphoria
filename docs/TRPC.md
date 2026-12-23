@@ -57,6 +57,21 @@ The server entry can pass the server the same module, `createBunServer({ configu
 
 The output types of plain-string operations come from `graphoria-env.d.ts`, which [`graphoria codegen`](./CODEGEN.md) writes beside `graphoria.ts`. `graphoria.ts` imports it, `import type {} from "./graphoria-env";` (`init --trpc` writes both; add the line to an existing project), and every `import type config` then carries the types, whichever install of `@graphoria/server` the client resolves, since `GraphoriaGeneratedOperationOutputs` is a global interface. A client that reads the server's emitted declarations (project references) does not get the file, since declaration emit drops that import: add `graphoria-env.d.ts` to its `files`. Keep one configuration per TypeScript program: two generated files that type the same operation differently collide (TS2717), and an operation one of them leaves out takes the other's type.
 
+An operation that imports its query from a [`.graphql` file](./CODEGEN.md#graphql-files), as in a project from `init`, takes its output type from gql.tada's content mapper. A client in a package of its own needs the mapper too: without it, `tsc` reports `Cannot find module './books.graphql'` in `graphoria.ts`, and the call answers `any`. Install TypeScript 7.1 or newer and `@gql.tada/content-mapper` in that package, check it with `tsc --runExternalCode`, and point this entry of its `tsconfig.json` at the `graphql.ts` next to `graphoria.ts`:
+
+```json
+{
+  "contentMappers": [
+    {
+      "package": "@gql.tada/content-mapper",
+      "options": { "module": "../api/graphql.js" }
+    }
+  ]
+}
+```
+
+A client that reads the server's emitted declarations needs no mapper.
+
 The caller is resolved as on `/graphql` and `/rest/*`: `Authorization: Bearer <token>` for the token's role, the admin secret (`x-admin-secret` by default) for the superadmin role, the anonymous role without a credential or with a bad or revoked token.
 
 ## Queries and mutations
