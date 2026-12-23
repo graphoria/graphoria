@@ -287,6 +287,21 @@ describe("websocketHandlerFactory subscribe to a queue", () => {
 
 describe("websocketHandlerFactory connection_init", () => {
   let records: AuditEvent[];
+  let restoreTokenService: () => void;
+
+  // A boot leaves its token service installed for the whole process, and an
+  // earlier file's may have been given an admin secret other than the env's.
+  beforeAll(async () => {
+    const { createJWTService } = await import("../../authentication/jwt");
+    const { getTokenService, setTokenService } = await import("../../singletons/authentication");
+    const { env } = await import("../../singletons/env");
+    const previous = getTokenService();
+
+    setTokenService(createJWTService(env));
+    restoreTokenService = () => setTokenService(previous);
+  });
+
+  afterAll(() => restoreTokenService());
 
   beforeEach(() => {
     records = [];
