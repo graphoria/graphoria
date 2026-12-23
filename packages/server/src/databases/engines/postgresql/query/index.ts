@@ -50,6 +50,39 @@ const jsonObject = (entries: string[]): string => {
   return `(${parts.join(" || ', ' || ")})::json`;
 };
 
+// PostgreSQL cuts an identifier at 63 bytes, which would rename a longer key.
+const MAX_IDENTIFIER_BYTES = 63;
+
+// PostgreSQL's limit on the columns of one SELECT.
+const MAX_SELECT_COLUMNS = 1664;
+
+/** Whether the rows of this list can be records, whose column names are the response keys. */
+const fitsRecord = (entities: MergedEntities, field: SelectionAnalysis, tableName: string) => {
+  const ordered = [
+    ...[field.arguments?.["orderBy"] ?? []].flat().flatMap((entry) => Object.keys(entry)),
+    ...(entities.queriesMap[field.name]?.rolePermission?.orderBy ?? []).map((o) => o.column),
+  ];
+
+  // A virtual column's expression names its columns bare, so the page cannot
+  // tell which ones it has to carry.
+  const isVirtual = (column: string) => Boolean(entities.isVirtualColumn(tableName, column));
+
+  return (
+    (field.selections?.length ?? 0) <= MAX_SELECT_COLUMNS &&
+    !ordered.some(isVirtual) &&
+    !field.selections?.some(
+      (sel) =>
+        (sel.alias || sel.name).length > MAX_IDENTIFIER_BYTES ||
+        (!sel.selections && isVirtual(sel.name)),
+    )
+  );
+};
+
+/** The columns of `tableAlias` that a piece of generated SQL reads. */
+const columnsRead = (tableAlias: string, sql: string) => [
+  ...new Set(sql.match(new RegExp(`\\b${tableAlias}\\."(?:[^"]|"")+"`, "g"))),
+];
+
 // Generate CTE for aggregations
 const buildAggregationCTE = (
   entities: MergedEntities,
@@ -348,6 +381,10 @@ export const buildSQLForField = (
   }
 
   // Original logic for non-aggregation queries
+  const isArraySelection = !!field.isArray && !withoutArrayWrapper;
+  const isPage = isArraySelection && paginationClause !== "";
+  const asRecord = isPage && fitsRecord(entities, field, resolverName);
+
   const selectClauses = processFieldSelectionsPG(
     entities,
     variablesDefinition,
@@ -369,23 +406,42 @@ export const buildSQLForField = (
         pageLimits,
         [...ancestors, { table: resolverName, alias: tableAlias }],
       ),
-    ([name, selector]) => `'${name}', ${selector}`,
+    ([name, selector]) => (asRecord ? `${selector} AS "${name}"` : `'${name}', ${selector}`),
   );
-
-  const rowObject = jsonObject(selectClauses);
 
   const fromClause = `FROM ${dottedQuotedName} ${tableAlias}`;
 
   const orderByClause = buildOrderByClausePG(entities, field, tableAlias);
 
-  const isArraySelection = !!field.isArray && !withoutArrayWrapper;
-
   // json_agg collapses the rows into one, so LIMIT/OFFSET applied next to it
   // trims aggregate rows rather than table rows: the limit does nothing and any
   // non-zero offset skips the only row there is. Paginate inside a derived table
-  // and aggregate that. ROW_NUMBER over the same ordering carries the order out
-  // to the aggregate, which PostgreSQL does not otherwise guarantee.
-  if (isArraySelection && paginationClause) {
+  // and aggregate that.
+  //
+  // The page carries only the columns read above it, under the table's own alias,
+  // so the row and the ordering are written the same on both sides. Its sort is
+  // then a top-N one over narrow rows, and the aggregate repeats an order the
+  // rows already have. `.*` names the row even when a key is spelled like its alias.
+  if (asRecord) {
+    const rowAlias = `${tableAlias}_row`;
+    const selectList = selectClauses.join(", ");
+    const columns = columnsRead(tableAlias, `${selectList} ${orderByClause}`).join(", ");
+
+    return `
+    COALESCE((
+      SELECT json_agg(${rowAlias}.* ${orderByClause})
+      FROM (
+        SELECT ${columns} ${fromClause} ${whereClause} ${orderByClause} ${paginationClause}
+      ) ${tableAlias}, LATERAL (SELECT ${selectList}) ${rowAlias}
+    ), '[]'::json)
+  `;
+  }
+
+  const rowObject = jsonObject(selectClauses);
+
+  // ROW_NUMBER over the same ordering carries the order out to the aggregate,
+  // which PostgreSQL does not otherwise guarantee.
+  if (isPage) {
     const pageAlias = `${tableAlias}_page`;
 
     return `

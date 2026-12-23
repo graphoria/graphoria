@@ -27,8 +27,8 @@ const wide = Array.from({ length: WIDTH }, (_, index) => ({
 const aliases = (fields: { key: string; column: string }[]) =>
   fields.map(({ key, column }) => `${key}: ${column}`).join(" ");
 
-const widened = (row: Row): Row =>
-  Object.fromEntries(wide.map(({ key, column }) => [key, row[column]]));
+const widened = (row: Row, fields = wide): Row =>
+  Object.fromEntries(fields.map(({ key, column }) => [key, row[column]]));
 
 describe.skipIf(!integrationEnabled)("integration wide selections", () => {
   for (const engine of ENGINES) {
@@ -72,7 +72,31 @@ describe.skipIf(!integrationEnabled)("integration wide selections", () => {
           );
 
           expect(few.length).toBeGreaterThan(1);
-          expectSame(many, few.map(widened));
+          expectSame(
+            many,
+            few.map((row) => widened(row)),
+          );
+        });
+      }
+
+      // PostgreSQL makes a page's rows records while their keys fit an identifier
+      // and one SELECT, which stops at 1664 columns.
+      for (const width of engine === "pg" ? [WIDTH, 1664, 1665] : [WIDTH]) {
+        it(`answers a page of ${width} short keys`, async () => {
+          const fields = Array.from({ length: width }, (_, index) => ({
+            key: `f${index}`,
+            column: COLUMNS[index % COLUMNS.length]!,
+          }));
+          const args = "(orderBy: [{ id: DESC }], limit: 3, offset: 1)";
+          const { few, many } = await run<{ few: Row[]; many: Row[] }>(
+            `{ few: ${tasks}${args} { ${narrow} } many: ${tasks}${args} { ${aliases(fields)} } }`,
+          );
+
+          expect(few.length).toBeGreaterThan(1);
+          expectSame(
+            many,
+            few.map((row) => widened(row, fields)),
+          );
         });
       }
 

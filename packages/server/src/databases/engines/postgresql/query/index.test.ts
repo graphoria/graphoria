@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 
-import type { AnalysisResult } from "../../../../analyzeQuery/types";
+import type { AnalysisResult, SelectionAnalysis } from "../../../../analyzeQuery/types";
 
 import { StorePG } from "../../../../__test/dataset/store";
 import {
@@ -793,8 +793,8 @@ describe("PostgreSQL: Common", () => {
   });
 
   // The paginated shape differs from every other array selection: LIMIT/OFFSET
-  // has to trim rows before json_agg collapses them, so the rows are built in a
-  // derived table and ROW_NUMBER carries the ordering out to the aggregate.
+  // has to trim rows before json_agg collapses them, so the page is a derived
+  // table of the columns read above it, and each of its rows becomes a record.
   it("Should generate query with limit", () => {
     expect(genSql(StorePG, prodLimitQuery)).toBe(
       format(`
@@ -805,18 +805,15 @@ describe("PostgreSQL: Common", () => {
               (
                 SELECT
                   json_agg(
-                    t1_page.obj
+                    t1_row.*
                     ORDER BY
-                      t1_page.__ord
+                      t1."product_id" ASC
                   )
                 FROM
                   (
                     SELECT
-                      json_build_object('product_id', t1."product_id", 'name', t1."name") AS obj,
-                      ROW_NUMBER() OVER (
-                        ORDER BY
-                          t1."product_id" ASC
-                      ) AS __ord
+                      t1."product_id",
+                      t1."name"
                     FROM
                       "dbo"."products" t1
                     ORDER BY
@@ -825,13 +822,82 @@ describe("PostgreSQL: Common", () => {
                       $1
                     OFFSET
                       0
-                  ) t1_page
+                  ) t1,
+                  LATERAL (
+                    SELECT
+                      t1."product_id" AS "product_id",
+                      t1."name" AS "name"
+                  ) t1_row
               ),
               '[]'::json
             )
           ) as json_result
         `),
     );
+  });
+
+  describe("a page's rows", () => {
+    const limit = prodLimitQuery.operations[0]!.fields[0]!.arguments!["limit"];
+    const pageOf = (field: Partial<SelectionAnalysis>, entities = StorePG) => {
+      const [operation] = prodLimitQuery.operations;
+      const fields = [{ ...operation!.fields[0]!, ...field }];
+      return generateSQL(entities, { ...operation!, fields }, {}, false, null).replace(/\s+/g, " ");
+    };
+
+    it("carry a column that only the ordering reads", () => {
+      const sql = pageOf({
+        selections: [{ name: "name" }],
+        arguments: { limit, orderBy: { list_price: "DESC" } },
+      });
+
+      expect(sql).toContain(`SELECT t1."name", t1."list_price" FROM "dbo"."products" t1`);
+      expect(sql).toContain(`LATERAL (SELECT t1."name" AS "name") t1_row`);
+    });
+
+    it("carry the column a relationship joins on", () => {
+      const sql = pageOf({
+        selections: [
+          { name: "name" },
+          { name: "dbo_product_categories", selections: [{ name: "category_id" }], isArray: true },
+        ],
+      });
+
+      expect(sql).toContain(`WHERE t1."product_id" = t2."product_id"`);
+      expect(sql).toContain(`FROM ( SELECT t1."name", t1."product_id" FROM "dbo"."products" t1`);
+    });
+
+    // PostgreSQL would cut the name, and the answer would carry the cut key.
+    it("stay JSON objects when a key is longer than an identifier can be", () => {
+      const key = (length: number) =>
+        pageOf({ selections: [{ name: "name", alias: "k".repeat(length) }] });
+
+      expect(key(63)).toContain("t1_row.*");
+      expect(key(64)).not.toContain("t1_row");
+      expect(key(64)).toContain(`json_build_object('${"k".repeat(64)}', t1."name")`);
+    });
+
+    it("stay JSON objects past the columns one SELECT can have", () => {
+      const wide = (length: number) =>
+        pageOf({
+          selections: Array.from({ length }, (_, i) => ({ name: "name", alias: `f${i}` })),
+        });
+
+      expect(wide(1664)).toContain("t1_row.*");
+      expect(wide(1665)).not.toContain("t1_row");
+    });
+
+    it("stay JSON objects when one is selected or ordered by a virtual column", () => {
+      const entities = Object.assign(Object.create(StorePG), {
+        isVirtualColumn: (_table: string, column: string) =>
+          column === "label" ? { expression: "upper(name)", dataType: "text" } : undefined,
+      });
+
+      expect(pageOf({ selections: [{ name: "label" }] }, entities)).not.toContain("t1_row");
+      expect(pageOf({ arguments: { limit, orderBy: { label: "ASC" } } }, entities)).not.toContain(
+        "t1_row",
+      );
+      expect(pageOf({}, entities)).toContain("t1_row.*");
+    });
   });
 
   it("Should generate GROUP BY query with aggregations", () => {
