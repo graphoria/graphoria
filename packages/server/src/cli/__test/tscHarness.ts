@@ -21,14 +21,14 @@ export type TypeCheckProject = {
 };
 
 export type TypeCheckOptions = {
-  // Replaces web/graphql.ts: gql.tada is not installed in the workspace.
+  // Replaces web/graphql.ts.
   graphql?: string;
-  // The declarations of packages the workspace does not install either, by package name.
+  // The declarations of packages the workspace does not install, by package name.
   standIns?: Record<string, string>;
   include?: (name: string) => boolean;
 };
 
-const isTypeScript = (name: string) => /\.(?:ts|tsx)$/.test(name);
+const isChecked = (name: string) => /\.(?:ts|tsx|graphql)$/.test(name);
 
 // Symlinks installed packages into <dir>/node_modules, as `from` resolves them.
 export const linkPackages = async (
@@ -45,71 +45,84 @@ export const linkPackages = async (
 
 export const typeCheckScaffolds = async (
   projects: readonly TypeCheckProject[],
-  { graphql, standIns = {}, include = isTypeScript }: TypeCheckOptions = {},
+  { graphql, standIns = {}, include = isChecked }: TypeCheckOptions = {},
 ): Promise<{ output: string; errors: string[] }> => {
   const dir = await mkdtemp(join(tmpdir(), "graphoria-init-types-"));
   try {
-    const files: string[] = [];
-    let tsconfig: { compilerOptions?: Record<string, unknown> } | undefined;
-
     for (const project of projects) {
       await mkdir(join(dir, project.name), { recursive: true });
-      tsconfig ??= JSON.parse(project.files["tsconfig.json"]!);
+      const files: string[] = [];
       const entries = { ...project.files, ...project.extra };
       for (const [name, text] of Object.entries(entries)) {
         if (!include(name)) continue;
         const path = join(dir, project.name, name);
         await mkdir(dirname(path), { recursive: true });
-        const replaced =
-          name === "web/graphql.ts" && graphql
-            ? graphql
-            : text.replaceAll('"@graphoria/server/config"', JSON.stringify(CONFIG_SOURCE));
+        const replaced = name === "web/graphql.ts" && graphql ? graphql : text;
         await writeFile(path, project.edit?.(name, replaced) ?? replaced);
-        files.push(`${project.name}/${name}`);
+        files.push(name);
       }
+
+      // One per project: the content mapper resolves its options from this file.
+      const tsconfig = JSON.parse(project.files["tsconfig.json"]!);
+      await writeFile(
+        join(dir, project.name, "tsconfig.json"),
+        JSON.stringify({
+          ...tsconfig,
+          compilerOptions: {
+            ...tsconfig.compilerOptions,
+            noEmit: true,
+            typeRoots: [
+              dirname(dirname(Bun.resolveSync("@types/bun/package.json", import.meta.dir))),
+            ],
+            paths: {
+              "@graphoria/server": [SERVER_SOURCE],
+              "@graphoria/server/config": [CONFIG_SOURCE],
+              "@graphoria/server/trpc": [TRPC_SOURCE],
+              "@graphoria/react": [REACT_SOURCE],
+            },
+          },
+          files,
+        }),
+      );
     }
 
-    // web/ imports these by name, as the scaffold installs them.
+    // The projects import these by name, as the scaffold installs them.
     await linkPackages(dir, [
+      "@gql.tada/content-mapper",
       "@trpc/client",
       ...REST_CLIENT_PACKAGES,
       "@types/react",
       "@types/react-dom",
+      "gql.tada",
     ]);
     for (const [name, declarations] of Object.entries(standIns)) {
       await mkdir(join(dir, "node_modules", name), { recursive: true });
       await writeFile(join(dir, "node_modules", name, "index.d.ts"), declarations);
     }
 
-    await writeFile(
-      join(dir, "tsconfig.json"),
-      JSON.stringify({
-        compilerOptions: {
-          ...tsconfig!.compilerOptions,
-          noEmit: true,
-          typeRoots: [
-            dirname(dirname(Bun.resolveSync("@types/bun/package.json", import.meta.dir))),
-          ],
-          paths: {
-            "@graphoria/server": [SERVER_SOURCE],
-            "@graphoria/server/config": [CONFIG_SOURCE],
-            "@graphoria/server/trpc": [TRPC_SOURCE],
-            "@graphoria/react": [REACT_SOURCE],
-          },
-        },
-        files,
-      }),
-    );
+    // TypeScript starts the content mapper as `node`, which the suite does not need otherwise.
+    const bin = join(dir, "bin");
+    await mkdir(bin);
+    await symlink(process.execPath, join(bin, "node"));
 
+    const typescript = dirname(Bun.resolveSync("typescript-7/package.json", import.meta.dir));
     const tsc = Bun.spawnSync(
-      [process.execPath, Bun.resolveSync("typescript/bin/tsc", import.meta.dir), "-p", dir],
-      { cwd: dir },
+      [
+        process.execPath,
+        join(typescript, "bin/tsc"),
+        "-b",
+        "--runExternalCode",
+        ...projects.map(({ name }) => name),
+      ],
+      { cwd: dir, env: { PATH: bin } },
     );
     const output = tsc.stdout.toString() + tsc.stderr.toString();
-    return {
-      output,
-      errors: output.split("\n").filter((line) => line.includes("error TS")),
-    };
+    const errors = output.split("\n").filter((line) => /\berror (?:TS|gql\.tada)\d+:/.test(line));
+    if (tsc.exitCode !== 0 && !errors.length) throw new Error(`tsc failed:\n${output}`);
+
+    // The errors above dir are in the server's source, which each project compiles with its
+    // own options.
+    return { output, errors: errors.filter((line) => !line.startsWith("../")) };
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -119,6 +132,6 @@ export const typeCheckScaffold = async (
   files: Record<string, string>,
   options: TypeCheckOptions = {},
 ): Promise<string> => {
-  const { output } = await typeCheckScaffolds([{ name: "project", files }], options);
-  return output;
+  const { errors } = await typeCheckScaffolds([{ name: "project", files }], options);
+  return errors.join("\n");
 };

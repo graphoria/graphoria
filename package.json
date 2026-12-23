@@ -44,7 +44,8 @@
     "@types/react-dom": "^19.3.0",
     "oxfmt": "^0.83.0",
     "oxlint": "1.98.0",
-    "typescript": "6.0.3"
+    "typescript": "6.0.3",
+    "typescript-7": "npm:typescript@7.1.2"
   },
   "overrides": {
     "dompurify": "^3.5.0",
