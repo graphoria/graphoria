@@ -330,7 +330,7 @@ export default (({ operation }) => ({
 })) satisfies ConfigurationFn;
 ```
 
-The `satisfies ConfigurationFn` clause keeps your config strictly typed without forcing you to annotate every field. The helpers passed to your function (`z`, `operation`, `cron`, `virtualColumnExpression`, …) are all type-aware — your editor will autocomplete every option as you type.
+The `satisfies ConfigurationFn` clause keeps your config strictly typed without forcing you to annotate every field. The helpers passed to your function (`z`, `operation`, `virtualColumnExpression`, …) are all type-aware — your editor will autocomplete every option as you type.
 
 ## 3. Create the entry point
 

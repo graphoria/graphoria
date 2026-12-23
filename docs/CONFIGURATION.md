@@ -1346,8 +1346,10 @@ The wait before the n-th reconnect is `initialDelay × multiplier^(n-1)`, capped
 Scheduled jobs with optional GraphQL query execution.
 
 Declare cron jobs as plain objects in the `cron` array — they're typed by
-`ConfigurationFn`, so `onTick` and every other field is checked for you. See
-[CRON.md](./CRON.md) for the full tick-callback reference.
+`ConfigurationFn`, so `onTick` and every other field is checked for you. Wrap a job in
+`cron()` to type its variables and its answer from a
+[gql.tada document](./CRON.md#typing-a-job-with-gqltada). See [CRON.md](./CRON.md) for the
+full tick-callback reference.
 
 ```typescript
 cron: [
@@ -1357,7 +1359,8 @@ cron: [
     timezone: "America/New_York",
     query: `mutation { deleteExpiredSessions { affected_rows } }`,
     onTick: async (options, context, response) => {
-      console.log(`Cleaned up ${response?.data?.deleteExpiredSessions?.affected_rows} sessions`);
+      const data = response?.data as { deleteExpiredSessions: { affected_rows: number } };
+      console.log(`Cleaned up ${data.deleteExpiredSessions.affected_rows} sessions`);
     },
   },
   {
@@ -1379,7 +1382,7 @@ cron: [
 type CronJobConfig<TVariables = Record<string, unknown>> = {
   name: string;
   pattern: string; // Cron expression or ISO 8601 date
-  query?: string; // GraphQL query to execute
+  query?: string | AnyQueryDocument; // GraphQL query to execute, as text or a gql.tada document
   variables?: TVariables;
   timezone?: string;
   paused?: boolean;

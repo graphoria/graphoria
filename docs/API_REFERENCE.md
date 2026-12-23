@@ -254,6 +254,8 @@ Define a typed cron job with Zod validation.
 cron({ name: "cleanup", pattern: "0 2 * * *", query: "mutation { ... }" });
 ```
 
+`query` is a string or a gql.tada document. A document types the job's `variables` and what `onTick` gets, see [Typing a job with gql.tada](./CRON.md#typing-a-job-with-gqltada).
+
 #### `queue`
 
 Queue configuration helpers:
@@ -331,6 +333,7 @@ Re-exported Zod library for convenience.
 | `SubscriberHandler`           | `(message, { cache }) => void`                                                                                    |
 | `CacheContext`                | `{ invalidate: (operationName, pattern?) => boolean }`                                                            |
 | `TopicConfig`                 | `{ type?, durable?, autoDelete? }`                                                                                |
+| `AnyQueryDocument`            | A gql.tada document, which a job's or an operation's `query` takes in place of a string                           |
 | `CronJobConfig`               | Full cron job config                                                                                              |
 | `CronTickCallback`            | `(options, context, response?) => void`                                                                           |
 | `VirtualColumnType`           | `{ name, dataType, isNullable, virtual?, function?, params?, expression? }`                                       |
@@ -370,7 +373,7 @@ type OperationTypes<TType, TInput, TOutput, TTrpc> // What a typed client reads 
 
 | Export                   | Description                                                          |
 | ------------------------ | -------------------------------------------------------------------- |
-| `TypedCronJob`           | Cron job type with typed variables                                   |
+| `TypedCronJob`           | What `cron()` returns: a job with typed variables and answer         |
 | `TickContext`            | `{ name, pattern, variables, executionCount, nextRun, previousRun }` |
 | `DefaultVariables`       | `Record<string, unknown>`                                            |
 | `CronJobType`            | Zod-inferred cron job input type                                     |
