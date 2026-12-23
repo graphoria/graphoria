@@ -1242,6 +1242,29 @@ export const buildPaginationClauseFp =
     return `${orderByFallback}OFFSET ${offsetPlaceholder} ROWS${fetchClause}`;
   };
 
+/**
+ * Whether a list selects or orders by a virtual column. Its expression names the
+ * columns it reads bare, so `columnsRead` cannot tell which ones they are.
+ */
+export const readsVirtualColumn = (
+  entities: MergedEntities,
+  field: SelectionAnalysis,
+  tableName: string,
+): boolean =>
+  [
+    ...(field.selections ?? []).filter((sel) => !sel.selections).map((sel) => sel.name),
+    ...[field.arguments?.["orderBy"] ?? []].flat().flatMap((entry) => Object.keys(entry)),
+    ...(entities.queriesMap[field.name]?.rolePermission?.orderBy ?? []).map((o) => o.column),
+  ].some((column) => Boolean(entities.isVirtualColumn(tableName, column)));
+
+/**
+ * The columns of `tableAlias` that a piece of generated SQL reads: what a derived
+ * table has to carry for that SQL to read the same under the same alias.
+ */
+export const columnsRead = (tableAlias: string, sql: string): string[] => [
+  ...new Set(sql.match(new RegExp(`\\b${tableAlias}\\."(?:[^"]|"")+"`, "g"))),
+];
+
 export const buildPaginationClausePG = buildPaginationClauseFp("pg");
 export const buildPaginationClauseMSSQL = buildPaginationClauseFp("mssql");
 export const buildPaginationClauseMySQL = buildPaginationClauseFp("mysql");

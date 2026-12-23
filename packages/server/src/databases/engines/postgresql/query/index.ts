@@ -12,12 +12,14 @@ import {
   buildOrderByClausePG,
   buildPaginationClausePG,
   buildWhereClausePG,
+  columnsRead,
   extractAggregationInfo,
   filterBasedOnDirective,
   generateTableAlias,
   isAggregationField,
   isSingleQuery,
   processFieldSelectionsPG,
+  readsVirtualColumn,
   sqlColumnName,
   sqlLiteral,
 } from "../../../common";
@@ -55,33 +57,6 @@ const MAX_IDENTIFIER_BYTES = 63;
 
 // PostgreSQL's limit on the columns of one SELECT.
 const MAX_SELECT_COLUMNS = 1664;
-
-/** Whether the rows of this list can be records, whose column names are the response keys. */
-const fitsRecord = (entities: MergedEntities, field: SelectionAnalysis, tableName: string) => {
-  const ordered = [
-    ...[field.arguments?.["orderBy"] ?? []].flat().flatMap((entry) => Object.keys(entry)),
-    ...(entities.queriesMap[field.name]?.rolePermission?.orderBy ?? []).map((o) => o.column),
-  ];
-
-  // A virtual column's expression names its columns bare, so the page cannot
-  // tell which ones it has to carry.
-  const isVirtual = (column: string) => Boolean(entities.isVirtualColumn(tableName, column));
-
-  return (
-    (field.selections?.length ?? 0) <= MAX_SELECT_COLUMNS &&
-    !ordered.some(isVirtual) &&
-    !field.selections?.some(
-      (sel) =>
-        (sel.alias || sel.name).length > MAX_IDENTIFIER_BYTES ||
-        (!sel.selections && isVirtual(sel.name)),
-    )
-  );
-};
-
-/** The columns of `tableAlias` that a piece of generated SQL reads. */
-const columnsRead = (tableAlias: string, sql: string) => [
-  ...new Set(sql.match(new RegExp(`\\b${tableAlias}\\."(?:[^"]|"")+"`, "g"))),
-];
 
 // Generate CTE for aggregations
 const buildAggregationCTE = (
@@ -383,7 +358,11 @@ export const buildSQLForField = (
   // Original logic for non-aggregation queries
   const isArraySelection = !!field.isArray && !withoutArrayWrapper;
   const isPage = isArraySelection && paginationClause !== "";
-  const asRecord = isPage && fitsRecord(entities, field, resolverName);
+  const asRecord =
+    isPage &&
+    (field.selections?.length ?? 0) <= MAX_SELECT_COLUMNS &&
+    !readsVirtualColumn(entities, field, resolverName) &&
+    !field.selections?.some((sel) => (sel.alias || sel.name).length > MAX_IDENTIFIER_BYTES);
 
   const selectClauses = processFieldSelectionsPG(
     entities,

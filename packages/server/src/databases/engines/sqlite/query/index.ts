@@ -12,12 +12,14 @@ import {
   buildOrderByClauseSQLite,
   buildPaginationClauseSQLite,
   buildWhereClauseSQLite,
+  columnsRead,
   extractAggregationInfo,
   filterBasedOnDirective,
   generateTableAlias,
   isAggregationField,
   isSingleQuery,
   processFieldSelectionsSQLite,
+  readsVirtualColumn,
   sqlColumnName,
   sqlLiteral,
   sqliteJsonValue,
@@ -348,9 +350,25 @@ export const buildSQLForField = (
 
   // json_group_array collapses the rows into one, so a LIMIT beside it trims
   // aggregate rows, not table rows. Paginate in a derived table and aggregate
-  // that, carrying the order out through ROW_NUMBER. A derived-table column loses
-  // the JSON subtype json_object() gave it, and json() restores it: without it
-  // every element arrives as a string.
+  // that. It carries only the columns read above it, under the table's own alias,
+  // so the rows a page skips are never encoded, and json_object() keeps the JSON
+  // subtype it would lose as a derived table's column.
+  if (isArraySelection && paginationClause && !readsVirtualColumn(entities, field, resolverName)) {
+    const columns = columnsRead(tableAlias, `${selectList} ${orderByClause}`).join(", ") || "1";
+
+    return `
+    COALESCE(json((
+      SELECT json_group_array(json_object(${selectList}) ${orderByClause})
+      FROM (
+        SELECT ${columns} ${fromClause} ${whereClause} ${orderByClause} ${paginationClause}
+      ) ${tableAlias}
+    )), json('[]'))
+  `;
+  }
+
+  // A virtual column is read inside the page, where its bare names resolve, so the
+  // order goes out through ROW_NUMBER. The object loses its JSON subtype on the
+  // way, and json() restores it: without it every element arrives as a string.
   if (isArraySelection && paginationClause) {
     const pageAlias = `${tableAlias}_page`;
 
