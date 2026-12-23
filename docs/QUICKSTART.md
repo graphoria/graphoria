@@ -222,10 +222,10 @@ Every minute the server runs the job's `query` as the superadmin and hands the a
 
 Tick `Rate limits` in the extras list, or pass `--rate-limit` (`--no-rate-limit` answers no, and so does `--yes` alone). The project then gets:
 
-| File           | What it holds                                                                              |
-| -------------- | ------------------------------------------------------------------------------------------ |
-| `.env`         | `RATE_LIMIT_MAX=600`, plus `RATE_LIMIT_ANONYMOUS_MAX=60` without `--auth` or `--frontend`. |
-| `graphoria.ts` | With `--auth` or `--frontend`, `rateLimit: { max: 60 }` on the anonymous role.             |
+| File           | What it holds                                                                                                      |
+| -------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `.env`         | `RATE_LIMIT_MAX=600`, plus `RATE_LIMIT_ANONYMOUS_MAX=60` in the books example without `--auth` or `--frontend`.    |
+| `graphoria.ts` | With `--auth` or `--frontend`, and always in the helpdesk example, `rateLimit: { max: 60 }` on the anonymous role. |
 
 A caller without a token or a secret gets 60 requests a minute per client address, and any other caller 600: a reader, an editor, and the admin secret too, which is not exempt. One bucket per caller covers every endpoint (`/graphql`, `/rest/*`, `/trpc/*`, `/mcp`, the console's login and AI routes), and past the ceiling the answer is `429` with `Retry-After`. The anonymous ceiling sits on the anonymous role when `graphoria.ts` grants that role, since a role's own `rateLimit` beats both variables, and in `RATE_LIMIT_ANONYMOUS_MAX` otherwise. Each process counts on its own, so `bun run cluster` multiplies the ceilings by its worker count; with `--redis`, `RATE_LIMIT_STORE=redis` shares the counts. See [Rate limiting](./CONFIGURATION.md#rate-limiting).
 

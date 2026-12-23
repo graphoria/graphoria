@@ -81,6 +81,12 @@ describe("helpdesk roles", () => {
     ]!;
     expect(config).toContain("rateLimit: { max: 60 }");
   });
+
+  it("leaves the anonymous ceiling out of .env, where the role's own would beat it", () => {
+    const env = renderProject({ ...BASE, auth: false, rateLimit: true }, VERSIONS)[".env"]!;
+    expect(env).toContain("RATE_LIMIT_MAX=600");
+    expect(env).not.toContain("RATE_LIMIT_ANONYMOUS_MAX");
+  });
 });
 
 describe("helpdesk operations", () => {
