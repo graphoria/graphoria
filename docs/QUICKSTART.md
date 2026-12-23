@@ -153,7 +153,7 @@ Tick `MCP server` in the extras list, or pass `--mcp` (`--no-mcp` answers no, an
 | `package.json` | `@graphoria/ai` as a dependency.                                      |
 | `graphoria.ts` | `ai: { mcp: { enabled: true } }`, beside `enabled: true` with `--ai`. |
 
-`POST /mcp` answers [MCP](./MCP.md) clients, such as the MCP Inspector (`npx @modelcontextprotocol/inspector`, pointed at `http://localhost:3000/mcp`). It calls no LLM, so it needs neither `--ai` nor Ollama, and it runs under `docker compose up` as well as `bun run dev`. Its tools run as the caller, as on `/graphql`: a client without a header reads what the anonymous role reads (no table by default, the seed tables with `--frontend`, the authors with `--auth`), so give it the admin secret in the `x-admin-secret` header, or with `--auth` a reader's or an editor's token.
+`POST /mcp` answers [MCP](./MCP.md) clients, such as the MCP Inspector (`npx @modelcontextprotocol/inspector`, pointed at `http://localhost:3000/mcp`). It calls no LLM, so it needs neither `--ai` nor Ollama, and it runs under `docker compose up` as well as `bun run dev`. Its tools run as the caller, as on `/graphql`: a client without a header reads what the anonymous role reads (no table by default, the seed tables with `--frontend`, the authors with `--auth`; in the helpdesk example, every seed table without `--auth` and none with it), so give it the admin secret in the `x-admin-secret` header, or with `--auth` a reader's or an editor's token (a requester's or an agent's in the helpdesk example).
 
 ### Add login with two roles with `--auth`
 
