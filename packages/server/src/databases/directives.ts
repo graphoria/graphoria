@@ -3,7 +3,7 @@ import type { VariableDefinition } from "../analyzeQuery/types";
 
 import { isString } from "es-toolkit/compat";
 
-import { mappingDbTypeCharVar } from "./core/placeholders";
+import { mappingDbTypeCharVar, variablePosition } from "./core/placeholders";
 
 // Directive handler type
 export type DirectiveHandler = (
@@ -162,10 +162,9 @@ export const applyDirectives = (
       Object.fromEntries(
         Object.entries(directive.arguments).map(([key, value]) => {
           if (isString(value) && (value as string).startsWith("$")) {
-            const varName = (value as string).substring(1);
-            const index = variablesDefinition.findIndex((v) => v.name === varName);
-            if (index >= 0) {
-              return [key, `${mappingDbTypeCharVar[dbType]}${index + 1}`];
+            const position = variablePosition(variablesDefinition, (value as string).substring(1));
+            if (position !== undefined) {
+              return [key, `${mappingDbTypeCharVar[dbType]}${position + 1}`];
             }
           }
           return [key, value];

@@ -1515,6 +1515,31 @@ describe("SQLite directive forms", () => {
   });
 });
 
+describe("a directive's variables", () => {
+  // A scan of the definitions for each would make twice the directives take four
+  // times as long, on the event loop.
+  test("are found without reading every definition again for each", () => {
+    const LENGTH = 1_000;
+    let reads = 0;
+    const definitions = Array.from({ length: LENGTH }, (_, index) => ({
+      type: "Int",
+      required: true,
+      get name() {
+        reads++;
+        return `length_${index}`;
+      },
+    }));
+
+    for (let index = 0; index < LENGTH; index++) {
+      const directives = [{ name: "truncate", arguments: { length: `$length_${index}` } }];
+      expect(applyDirectives("name", directives, "pg", definitions)).toBe(
+        `LEFT(name, $${index + 1})`,
+      );
+    }
+    expect(reads).toBe(LENGTH);
+  });
+});
+
 describe("DIRECTIVE_RESULT_TYPES", () => {
   test("declares what every directive answers", () => {
     expect(Object.keys(DIRECTIVE_RESULT_TYPES).sort()).toEqual(
