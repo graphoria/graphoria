@@ -173,10 +173,10 @@ export const flattenObjectVariables = (
   const resolvedObjectVarNames = new Set<string>();
   const nestedReferencedVars = new Set<string>();
   const resolvedMap = new Map<string, unknown>();
-  const declaredVariableNames = new Set(variables.map((variable) => variable.name));
+  const declared = variables.filter(({ name }) => !isHoistedName(name));
+  const declaredVariableNames = new Set(declared.map((variable) => variable.name));
 
-  for (const varDef of variables) {
-    if (varDef.name.startsWith("static_")) continue;
+  for (const varDef of declared) {
     if (PRIMITIVE_GRAPHQL_TYPES.has(varDef.type)) continue;
 
     // A variable the request leaves out takes the default written in the document,
@@ -623,9 +623,7 @@ export const resolveVariables = (
     };
   }
 
-  const existingStaticCount = operation.variables!.filter((v) =>
-    v.name.startsWith("static_"),
-  ).length;
+  const existingStaticCount = operation.variables!.filter((v) => isHoistedName(v.name)).length;
 
   const flattenResult = flattenObjectVariables(
     operation.variables!,
