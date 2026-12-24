@@ -33,6 +33,27 @@ const permissions = {
       main_tasks: { columns: "ALL" as const, filter: { main_owners: { id: { eq: 1 } } } },
     },
   },
+  // The owners of a task the role cannot read, and a filter on the tasks that
+  // goes back through the owners.
+  crossed: {
+    tables: {
+      main_owners: {
+        columns: "ALL" as const,
+        filter: { main_tasks: { title: { eq: "private" } } },
+      },
+      main_tasks: { columns: "ALL" as const, filter: { main_owners: { name: { eq: "al" } } } },
+    },
+  },
+  // The tasks of the owner its token names.
+  claimed: {
+    tables: {
+      main_owners: { columns: "ALL" as const },
+      main_tasks: {
+        columns: "ALL" as const,
+        filter: { owner_id: { eq: "$session.claims.owner" } },
+      },
+    },
+  },
 };
 
 beforeAll(async () => {
@@ -82,8 +103,9 @@ const ask = async (
   role: keyof typeof permissions,
   query: string,
   variables: Record<string, unknown> = {},
+  claims: Record<string, unknown> = {},
 ) => {
-  const answer = await engine.execute(query, variables, { role });
+  const answer = await engine.execute(query, variables, { role, session: { role, claims } });
   if (!("data" in answer)) throw new Error(answer.errors[0]!.message);
   return answer.data.rows;
 };
@@ -163,5 +185,101 @@ describe("a caller's where beside the role's filter", () => {
         { w: null },
       ),
     ).toEqual([{ id: 1 }, { id: 2 }]);
+  });
+});
+
+describe("a caller's where through a relationship", () => {
+  const OWNERS_WHERE = "query ($w: main_ownersWhereInput)";
+  const OWNERS = `${OWNERS_WHERE} { rows: main_owners(where: $w, orderBy: [{ id: ASC }]) { id } }`;
+
+  const PRIVATE = { main_tasks: { title: { like: "priv%" } } };
+  const VISIBLE = { main_tasks: { title: { like: "vis%" } } };
+
+  // Task 2, "private", is owner 2's, and `member` reads only task 1.
+  it.each([
+    [
+      "a list",
+      '{ rows: main_owners(where: { main_tasks: { title: { like: "priv%" } } }) { id } }',
+      {},
+    ],
+    ["a list, in a variable", OWNERS, PRIVATE],
+    [
+      "a list, the relationship's part in a variable",
+      `${WHERE} { rows: main_owners(where: { main_tasks: $w }) { id } }`,
+      PRIVATE.main_tasks,
+    ],
+    [
+      "an aggregate",
+      `${OWNERS_WHERE} { rows: main_owners_aggregate(where: $w, groupBy: [name]) { count } }`,
+      PRIVATE,
+    ],
+    // Task 3, "hidden", hangs from the owner of task 1.
+    [
+      "a list, two relationships deep",
+      TASKS,
+      { main_owners: { main_tasks: { title: { eq: "hidden" } } } },
+    ],
+  ] as const)("matches no row the role cannot read: %s", async (_case, query, w) => {
+    expect(await ask("member", query, { w })).toEqual([]);
+  });
+
+  it("matches no row the role cannot read: a single row", async () => {
+    const single = `${OWNERS_WHERE} { rows: main_owners_single(where: $w) { id } }`;
+
+    expect(await ask("member", single, { w: PRIVATE })).toBeNull();
+    expect(await ask("member", single, { w: VISIBLE })).toEqual({ id: 1 });
+  });
+
+  it("matches no row the role cannot read: a nested selection", async () => {
+    const nested = `${OWNERS_WHERE} { rows: main_tasks { id main_owners(where: $w) { id } } }`;
+
+    expect(await ask("member", nested, { w: { main_tasks: { title: { eq: "hidden" } } } })).toEqual(
+      [{ id: 1, main_owners: null }],
+    );
+    expect(await ask("member", nested, { w: VISIBLE })).toEqual([
+      { id: 1, main_owners: { id: 1 } },
+    ]);
+  });
+
+  it("still matches the rows the role reads", async () => {
+    expect(await ask("member", OWNERS, { w: VISIBLE })).toEqual([{ id: 1 }]);
+    // An owner with any task at all: owner 2's is not the role's to know of.
+    expect(await ask("member", OWNERS, { w: { main_tasks: {} } })).toEqual([{ id: 1 }]);
+  });
+
+  it("is held to a filter that goes through a relationship itself", async () => {
+    expect(await ask("viaOwner", OWNERS, { w: PRIVATE })).toEqual([]);
+    expect(
+      await ask("viaOwner", OWNERS, { w: { main_tasks: { title: { eq: "hidden" } } } }),
+    ).toEqual([{ id: 1 }]);
+  });
+
+  it("is held to each caller's own claims, the same text sent twice", async () => {
+    expect(await ask("claimed", OWNERS, { w: PRIVATE }, { owner: 1 })).toEqual([]);
+    expect(await ask("claimed", OWNERS, { w: PRIVATE }, { owner: 2 })).toEqual([{ id: 2 }]);
+  });
+
+  it("fails where the token carries no claim for the related table's filter", async () => {
+    expect(await ask("claimed", OWNERS, { w: { name: { eq: "bo" } } })).toEqual([{ id: 2 }]);
+    await expect(ask("claimed", OWNERS, { w: PRIVATE })).rejects.toThrow(
+      "Session variable $session.claims.owner not found in JWT claims",
+    );
+  });
+
+  // A variable whose name starts with `static_` is left as it is, so the tables
+  // its value reaches are not known when the role's filters are bound.
+  it("is refused where the filter it needs was not bound", async () => {
+    const query =
+      "query ($static_w: main_ownersWhereInput) { rows: main_owners(where: $static_w) { id } }";
+
+    await expect(ask("member", query, { static_w: { main_tasks: {} } })).rejects.toThrow(
+      'The role\'s filter on "main_tasks" is not bound',
+    );
+  });
+
+  it("leaves the role's own filter as its operator wrote it", async () => {
+    // Owner 2, by a task the role cannot read.
+    expect(await ask("crossed", OWNERS, { w: {} })).toEqual([{ id: 2 }]);
+    expect(await ask("crossed", TASKS, { w: {} })).toEqual([{ id: 1 }, { id: 3 }]);
   });
 });

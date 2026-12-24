@@ -708,6 +708,37 @@ describe("buildWhereClauseFp", () => {
       );
     });
 
+    it.each([
+      [
+        "pg",
+        'WHERE EXISTS ( SELECT 1 FROM second_table t2 WHERE t1."second_id" = t2."id" AND (t2."id" = $1 AND t2."id" = $2) )',
+      ],
+      [
+        "mysql",
+        "WHERE EXISTS ( SELECT 1 FROM second_table t2 WHERE t1.`second_id` = t2.`id` AND (t2.`id` = $1 AND t2.`id` = $2) )",
+      ],
+      [
+        "mssql",
+        "WHERE EXISTS ( SELECT 1 FROM second_table t2 WHERE t1.[second_id] = t2.[id] AND (t2.[id] = @1 AND t2.[id] = @2) )",
+      ],
+      [
+        "sqlite",
+        'WHERE EXISTS ( SELECT 1 FROM second_table t2 WHERE t1."second_id" = t2."id" AND (t2."id" = $1 AND t2."id" = $2) )',
+      ],
+    ] as const)("holds on a table the caller's reaches: %s", (dbType, sql) => {
+      const where = { second_table: { id: { eq: "$v" } } };
+
+      expect(build(filteredEntities(undefined, OWN), where, { second_table: BOUND }, dbType)).toBe(
+        sql,
+      );
+    });
+
+    it("throws where the one on a table the caller's reaches is not bound", () => {
+      expect(() => build(filteredEntities(undefined, OWN), { second_table: {} })).toThrow(
+        'The role\'s filter on "second_table" is not bound',
+      );
+    });
+
     it("goes through a relationship as it is written", () => {
       const own = { second_table: OWN };
 

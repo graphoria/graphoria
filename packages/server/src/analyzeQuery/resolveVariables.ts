@@ -333,6 +333,28 @@ const roleFilterBinder = (
     return parameterizeConstants(claimed, sink) as object;
   });
 
+/** Adds every key of a `where`, at any depth: the relationships it goes through are among them. */
+const addKeys = (where: unknown, keys: Set<string>): Set<string> => {
+  if (where !== null && typeof where === "object" && !Array.isArray(where)) {
+    for (const [key, nested] of Object.entries(where)) addKeys(nested, keys.add(key));
+  }
+  return keys;
+};
+
+/** The role's filters on a field's table and on each table its `where` reaches. */
+const roleFiltersOn = (
+  tableName: string,
+  where: unknown,
+  roleFilterOf: RoleFilterOf,
+): SelectionAnalysis["roleFilters"] => {
+  const filters = [...addKeys(where, new Set([tableName]))].flatMap((name) => {
+    const filter = roleFilterOf(name);
+    return filter ? [[name, filter] as const] : [];
+  });
+
+  return filters.length > 0 ? Object.fromEntries(filters) : undefined;
+};
+
 /**
  * The claims an operator document reads: the session it runs with, and the
  * claim of each hoisted `"$session.<path>"` literal, by the literal's variable.
@@ -411,7 +433,7 @@ const substituteResolvedRefs = (value: unknown, resolvedMap: Map<string, unknown
  * Returns a new field tree with:
  * 1. `$varName` argument references replaced with their resolved objects from `resolvedMap`
  * 2. `$session.*` placeholders replaced with actual JWT claim values in ALL arguments
- * 3. The role's filter on each field's table, bound, in `roleFilters`
+ * 3. The role's filters each field is held to, bound, in `roleFilters`
  *
  * Does NOT mutate the input fields — returns a new array.
  */
@@ -456,7 +478,10 @@ export const resolveFieldArguments = (
     }
 
     // A column may share a table's name, but selects nothing under itself.
-    const roleFilter = field.selections && roleFilterOf?.(field.name);
+    const roleFilters =
+      field.selections && roleFilterOf
+        ? roleFiltersOn(field.name, newArguments?.["where"], roleFilterOf)
+        : undefined;
 
     // Recurse into nested selections
     const newSelections = field.selections
@@ -464,12 +489,12 @@ export const resolveFieldArguments = (
       : field.selections;
 
     // Only create a new field object if something changed
-    if (newArguments !== field.arguments || newSelections !== field.selections || roleFilter) {
+    if (newArguments !== field.arguments || newSelections !== field.selections || roleFilters) {
       return {
         ...field,
         arguments: newArguments,
         selections: newSelections,
-        ...(roleFilter && { roleFilters: { [field.name]: roleFilter } }),
+        ...(roleFilters && { roleFilters }),
       };
     }
 
