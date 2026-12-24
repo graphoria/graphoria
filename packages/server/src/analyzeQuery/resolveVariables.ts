@@ -405,7 +405,10 @@ const bindClaims = (
  * value is inserted as-is — it is not walked further, so its own `$static_N` leaves survive for SQL
  * parameter binding. Refs absent from `resolvedMap` (scalar vars, `$session.*`) pass through.
  */
-const substituteResolvedRefs = (value: unknown, resolvedMap: Map<string, unknown>): unknown => {
+export const substituteResolvedRefs = (
+  value: unknown,
+  resolvedMap: Map<string, unknown>,
+): unknown => {
   if (isString(value)) {
     if (value.startsWith("$")) {
       const varName = value.substring(1);

@@ -34,6 +34,7 @@ import type { QuerySource } from "../../logging/slowQuery";
 import type { CallerContext } from "../rest/handleRESTRequestFactory";
 
 import { analyzeQuery } from "../../analyzeQuery";
+import { assertArgumentValues } from "../../analyzeQuery/argumentLimit";
 import { scoreQueryCost } from "../../analyzeQuery/costLimit";
 import { depthLimitRule, isDepthLimitError } from "../../analyzeQuery/depthLimit";
 import { CONTROL_FLOW_DIRECTIVES } from "../../analyzeQuery/directiveUtils";
@@ -663,9 +664,9 @@ export const handleGraphQLRequestFactory = (
       session?: SessionContext,
       // `enforcePageLimits: false` is for operator-authored queries (REST
       // operations, cron jobs, the `gqlQuery` handed to operation hooks). They
-      // are configuration, not caller input, so a page cap could only reject
-      // the operator's own intent. Use `gql.operatorQuery` rather than passing
-      // this by hand.
+      // are configuration, not caller input, so a page cap or the bound on the
+      // values their arguments hold could only reject the operator's own
+      // intent. Use `gql.operatorQuery` rather than passing this by hand.
       //
       // `timeoutMs` is the per-operation override only. Left undefined, each
       // engine stays on its own default — the pool's on Postgres and SQL
@@ -757,10 +758,18 @@ export const handleGraphQLRequestFactory = (
 
           assertVariableFields(entities.schema, operation.variableDefinitions, variables);
 
+          const selected = resolveOperationSelections(
+            operation,
+            queryAnalysis.fragments,
+            variables,
+            entities,
+          );
+          if (options?.enforcePageLimits !== false) assertArgumentValues(selected, variables);
+
           // Single pass: validate, flatten object vars, resolve field args + session vars
           // Returns an immutable ResolvedOperation — original operation is not mutated
           const resolved = resolveVariables(
-            resolveOperationSelections(operation, queryAnalysis.fragments, variables, entities),
+            selected,
             variables,
             session,
             options?.readsClaims,
