@@ -9,6 +9,7 @@ import type {
   VariableDefinition,
 } from "./types";
 
+import { settleFilterValues } from "../databases/filterValues";
 import { EntitySource } from "../types/resolver";
 import {
   assertClaimOperand,
@@ -563,6 +564,7 @@ export const buildFinalVariables = (
  * 2. Flattens object-type variables into static_N primitive references
  * 3. Produces new fields with argument references and session variables resolved
  * 4. Builds the final variable list and merged value map
+ * 5. Settles the values the operation's filters compare (`settleFilterValues`)
  *
  * With `readsClaims`, for an operator document, a `"$session.<path>"` literal is
  * the session's claim, and the call fails where the session has none.
@@ -657,12 +659,15 @@ export const resolveVariables = (
   );
 
   const finalVarDefs = resolvedVarDefs.length > 0 ? resolvedVarDefs : operation.variables!;
+  const values = { ...allVariables, ...sink.runtimeVariables };
+
+  if (entities) settleFilterValues(fields, entities.queriesMap, values);
 
   return {
     fields,
     // Appended, never reordered: the builders emit `$n` from a definition's
     // index in this list, and the driver binds it from the same list.
     variables: [...finalVarDefs, ...sink.generatedVariables],
-    allVariables: { ...allVariables, ...sink.runtimeVariables },
+    allVariables: values,
   };
 };

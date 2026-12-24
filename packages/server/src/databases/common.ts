@@ -53,7 +53,7 @@ export interface GroupByInfo {
 // config schema so the two cannot drift.
 const OPERATORS = new Set<string>(FILTER_OPERATORS);
 
-const isOperatorObject = (obj: object): boolean =>
+export const isOperatorObject = (obj: object): boolean =>
   Object.keys(obj).some((key) => OPERATORS.has(key));
 
 let valueReads: Map<string, unknown> | undefined;
@@ -84,7 +84,7 @@ export const recordValueReads = <T>(build: () => T): { built: T; reads: Map<stri
 // query document is hoisted into a generated variable (analyzeQuery/valueExtractors),
 // so the operand arrives as "$name" — testing that string for truthiness would make
 // `is_null: false` behave exactly like `is_null: true`. Resolve the real boolean.
-const NULL_CHECK_OPERATORS = new Set(["is_null", "is_not_null", "not_null"]);
+export const NULL_CHECK_OPERATORS = new Set(["is_null", "is_not_null", "not_null"]);
 
 const definitionOf = (
   definitions: VariableDefinition[],

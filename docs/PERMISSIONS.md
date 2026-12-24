@@ -352,6 +352,9 @@ These requests now fail with a `400`:
 
 - A `where` that goes through a relationship to a table whose `filter` reads a claim, when the caller's token does not carry it.
 - A plain value where a column's filter belongs, sent in a variable: `{ "id": 5 }` instead of `{ "id": { "eq": 5 } }`. It was ignored, so every row came back.
+- A `like` pattern the database cannot take: one that ends in an unpaired backslash on PostgreSQL, one longer than 50 000 bytes on SQLite, one longer than 4 000 characters on SQL Server. The database itself failed on it, but only once it had a row to compare.
+
+On SQL Server, a number or a boolean sent in a variable for a text column is now compared as text. The query failed on the first row whose text is not a number.
 
 ---
 
