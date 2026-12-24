@@ -155,6 +155,41 @@ describe.skipIf(!integrationEnabled)("rls · escape attempts", () => {
         expect(idsOf(response.data?.[taskTags], "task_id")).toEqual([1, 1]);
       });
 
+      // ── A condition that fails on a row ───────────────────────────────────
+
+      // An engine may test it before the role's filter drops the row, and an error
+      // would say that a row got that far. The two filters of a pair differ in a
+      // condition that a row of Umbrella's, task 8 or user 5, meets or does not.
+      const long = { notes: { like: "a".repeat(60_000) } };
+      const failing: [name: string, table: string, met: object, unmet: object][] = [
+        [
+          "a like pattern that ends in a backslash",
+          tasks,
+          { title: { like: "Umbrella\\" } },
+          { title: { like: "Acme\\" } },
+        ],
+        [
+          "a like pattern too long to match",
+          tasks,
+          { title: { like: "Umbrella%" }, ...long },
+          { title: { like: "Acme%" }, ...long },
+        ],
+        [
+          "a number compared with a text",
+          users,
+          { id: { eq: 5 }, email: { eq: 5 } },
+          { id: { eq: 0 }, email: { eq: 5 } },
+        ],
+      ];
+
+      for (const [name, table, met, unmet] of failing) {
+        it(`tells nothing of a hidden row by ${name}`, async () => {
+          const query = `query Probe($where: ${table}WhereInput) { ${table}(where: $where) { id } }`;
+
+          expect(await asAna(query, { where: met })).toEqual(await asAna(query, { where: unmet }));
+        });
+      }
+
       // ── A `where` that goes through a relationship ────────────────────────
 
       // No row of `tasks` is in the answer, but one of an unfiltered table is

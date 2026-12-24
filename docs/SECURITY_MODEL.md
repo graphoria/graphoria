@@ -147,7 +147,7 @@ Server instances and SQLite files — not mocks — on a two-tenant fixture wher
 appearing in the other's response is the failure condition. The suites live in
 `packages/server/src/__test/integration/rls/` and run with `bun run test:integration`.
 
-Eighty-six cases per engine, three hundred and forty-four in total. Each is listed against the
+Eighty-nine cases per engine, three hundred and fifty-six in total. Each is listed against the
 claim it holds.
 
 ### C1 — A role's row filter reaches every read of the table
@@ -190,7 +190,10 @@ hidden one matches.
 
 ### C2 — A caller-supplied argument cannot widen a row filter
 
-The role filter and the caller's `where` are combined, never substituted.
+The role filter and the caller's `where` are combined, never substituted. The database may test the
+caller's condition first, so one that fails on some rows would tell of a hidden row by its error:
+such a `like` pattern is refused before any row is read, and SQL Server compares a number with a text
+column as text, where it would quote the row's own text in the error.
 
 | Test (`escape.test.ts`)                                                      |
 | ---------------------------------------------------------------------------- |
@@ -200,6 +203,9 @@ The role filter and the caller's `where` are combined, never substituted.
 | narrows the caller's own rows by a variable-supplied where                   |
 | holds a contradicting where in an aggregate, a single row and a relationship |
 | keeps a where on the relationship the role filter goes through               |
+| tells nothing of a hidden row by a like pattern that ends in a backslash     |
+| tells nothing of a hidden row by a like pattern too long to match            |
+| tells nothing of a hidden row by a number compared with a text               |
 
 ### C3 — A withheld column cannot be read sideways
 

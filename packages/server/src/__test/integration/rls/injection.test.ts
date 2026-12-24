@@ -125,15 +125,13 @@ describe.skipIf(!integrationEnabled)("rls · injection", () => {
         });
 
       /**
-       * PostgreSQL rejects a LIKE pattern ending in a lone escape character,
-       * where MySQL tolerates it and SQL Server takes an explicit ESCAPE
-       * clause. That is a dialect disagreement about malformed patterns, not a
-       * leak: nothing is returned and nothing is altered. Recorded as a finding
-       * rather than papered over, and allowed here so the case can still assert
-       * what matters.
+       * PostgreSQL fails on a LIKE pattern ending in a lone escape character once
+       * it has a row to match, where MySQL tolerates it and SQL Server takes an
+       * explicit ESCAPE clause. The server refuses it there before any row is
+       * read, and it is allowed here so the case can still assert what matters.
        */
       const isMalformedPattern = (message: string | undefined) =>
-        Boolean(message?.includes("LIKE pattern must not end with escape character"));
+        Boolean(message?.includes("does not end in an unpaired backslash"));
 
       /**
        * Every table still holds the rows the seed put there. A payload that
