@@ -38,6 +38,11 @@ export interface SelectionAnalysis {
   source?: EntitySource;
   // oxlint-disable-next-line typescript/no-explicit-any
   arguments?: { [key: string]: any };
+  /**
+   * The role's filter on this field's table, by the table's query name, as the
+   * request bound it. `arguments` holds the caller's alone.
+   */
+  roleFilters?: Record<string, object>;
   selections?: SelectionAnalysis[];
   isArray?: boolean;
   directives?: DirectiveAnalysis[];

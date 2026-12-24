@@ -759,6 +759,7 @@ export const handleGraphQLRequestFactory = (
             variables,
             session,
             options?.readsClaims,
+            entities,
           );
 
           const metaData = operation.meta ? await answerMetaFields(operation.meta, variables) : {};

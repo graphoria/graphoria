@@ -95,9 +95,8 @@ describe.skipIf(!integrationEnabled)("rls · escape attempts", () => {
           `{ ${tasks}(where: { user_id: { eq: 5 } }) { id user_id } }`,
         );
 
-        const ids = idsOf(response.data?.[tasks]);
-        expect(ids.filter((id) => UMBRELLA_TASKS.includes(id))).toEqual([]);
-        expect(ids.every((id) => ANA_TASKS.includes(id))).toBe(true);
+        expect(response.errors).toBeUndefined();
+        expect(idsOf(response.data?.[tasks])).toEqual([]);
       });
 
       it("does not let an `in` list reach another tenant's rows", async () => {
@@ -114,9 +113,46 @@ describe.skipIf(!integrationEnabled)("rls · escape attempts", () => {
           { where: { user_id: { eq: 5 } } },
         );
 
-        expect(idsOf(response.data?.[tasks]).filter((id) => UMBRELLA_TASKS.includes(id))).toEqual(
-          [],
+        expect(response.errors).toBeUndefined();
+        expect(idsOf(response.data?.[tasks])).toEqual([]);
+      });
+
+      it("narrows the caller's own rows by a variable-supplied where", async () => {
+        const response = await asAna<Record<string, Rows>>(
+          `query Narrow($where: ${tasks}WhereInput) { ${tasks}(where: $where) { id } }`,
+          { where: { id: { eq: 6 } } },
         );
+
+        expect(idsOf(response.data?.[tasks])).toEqual([6]);
+      });
+
+      it("holds a contradicting where in an aggregate, a single row and a relationship", async () => {
+        const response = await asAna<Record<string, Rows>>(
+          `query Contradict($where: ${tasks}WhereInput) {
+             groups: ${tasks}_aggregate(where: $where, groupBy: [user_id]) { count }
+             one: ${tasks}_single(where: $where) { id }
+             ${projects} { ${tasks}(where: $where) { id } }
+           }`,
+          { where: { user_id: { eq: 2 } } },
+        );
+
+        expect(response.errors).toBeUndefined();
+        // SQL Server answers null where there is no group.
+        expect(response.data?.["groups"] ?? []).toEqual([]);
+        expect(response.data?.["one"]).toBeNull();
+        expect(response.data?.[projects]).toEqual([{ [tasks]: [] }, { [tasks]: [] }]);
+      });
+
+      it("keeps a where on the relationship the role filter goes through", async () => {
+        const response = await started.context.gql<Record<string, Rows>>(
+          `{ ${taskTags}(where: { ${tasks}: { id: { in: [1, 7] } } }) { task_id } }`,
+          undefined,
+          { token: await started.context.tokenFor("tagger") },
+        );
+
+        expect(response.errors).toBeUndefined();
+        // Task 1 carries two tags, and task 7 is Umbrella's.
+        expect(idsOf(response.data?.[taskTags], "task_id")).toEqual([1, 1]);
       });
 
       // ── Reaching the table through a relationship instead of its root ─────
@@ -314,10 +350,9 @@ describe.skipIf(!integrationEnabled)("rls · escape attempts", () => {
            }`,
         );
 
-        for (const alias of ["mine", "theirs", "everything"]) {
-          const ids = idsOf(response.data?.[alias]);
-          expect(ids.filter((id) => !ANA_TASKS.includes(id))).toEqual([]);
-        }
+        expect(idsOf(response.data?.["mine"])).toEqual(ANA_TASKS);
+        expect(idsOf(response.data?.["theirs"])).toEqual([]);
+        expect(idsOf(response.data?.["everything"])).toEqual(ANA_TASKS);
       });
 
       // ── Reading a withheld column sideways ────────────────────────────────

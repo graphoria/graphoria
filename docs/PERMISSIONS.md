@@ -338,6 +338,16 @@ permissions: {
 
 The `filter` and `orderBy` fields are **optional** — existing configs without them work unchanged.
 
+### Upgrading from 0.8.4
+
+For a role with a row `filter`, a query can return fewer rows than it did, with no error. The query of an operation can too, because it runs as its caller's role.
+
+- A `where` sent whole in a variable (`where: $where`) was ignored beside the `filter`, and so was a condition on a column or relationship that the `filter` also names. Both now narrow the result.
+
+These requests now fail with a `400`:
+
+- A plain value where a column's filter belongs, sent in a variable: `{ "id": 5 }` instead of `{ "id": { "eq": 5 } }`. It was ignored, so every row came back.
+
 ---
 
 ## Quick Reference

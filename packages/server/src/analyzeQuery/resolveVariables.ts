@@ -1,5 +1,6 @@
-import { isString } from "es-toolkit";
+import { isString, memoize } from "es-toolkit";
 
+import type { MergedEntities } from "../configuration/getSchemas/mergeEntities";
 import type { SessionContext } from "../utils/sessionVariables";
 import type {
   OperationAnalysis,
@@ -261,9 +262,8 @@ const parameterize = (sink: VariableSink, value: unknown): unknown => {
  * Replaces `$session.*` placeholders in any argument value.
  * Walks all arguments, not just `where`.
  *
- * Substituted claim values are bound as parameters on the way out. Doing it
- * here rather than in the `where` pass below matters: a claim whose value
- * happens to begin with `$` would otherwise be indistinguishable from a
+ * Substituted claim values are bound as parameters on the way out: a claim whose
+ * value happens to begin with `$` would otherwise be indistinguishable from a
  * variable reference, and would resolve to some other parameter's value.
  */
 const resolveSessionInArguments = (
@@ -290,32 +290,48 @@ const resolveSessionInArguments = (
   return result;
 };
 
-/**
- * Binds every literal still sitting in a `where` argument.
- *
- * Only `where` is walked. `orderBy` carries direction enums and `limit`/`offset`
- * are consumed by the pagination builder, and neither is emitted as a bound
- * value, so parameterizing them would change the SQL rather than protect it.
- */
-const parameterizeWhereLiterals = (value: unknown, sink: VariableSink): unknown => {
+/** Binds the constants a role filter was configured with. */
+const parameterizeConstants = (value: unknown, sink: VariableSink): unknown => {
   if (value === null || value === undefined) return value;
 
-  if (Array.isArray(value)) return value.map((item) => parameterizeWhereLiterals(item, sink));
+  if (Array.isArray(value)) return value.map((item) => parameterizeConstants(item, sink));
 
   if (typeof value === "object") {
     return Object.fromEntries(
       Object.entries(value as Record<string, unknown>).map(([key, nested]) => [
         key,
-        parameterizeWhereLiterals(nested, sink),
+        parameterizeConstants(nested, sink),
       ]),
     );
   }
 
-  // Already a reference — the analyzer hoisted it out of the document.
+  // Already a reference: a claim is bound first.
   if (isString(value) && value.startsWith("$")) return value;
 
   return parameterize(sink, value);
 };
+
+/** The role's filter on a table, bound, or `undefined` where it has none. */
+export type RoleFilterOf = (tableName: string) => object | undefined;
+
+/** Binds a role's filter at its first use: the operation's fields share its parameters. */
+const roleFilterBinder = (
+  entities: Pick<MergedEntities, "queriesMap">,
+  session: SessionContext | undefined,
+  sink: VariableSink,
+): RoleFilterOf =>
+  memoize((tableName: string) => {
+    const filter = entities.queriesMap[tableName]?.rolePermission?.filter as
+      | Record<string, unknown>
+      | undefined;
+    if (!filter) return undefined;
+
+    const claimed = session
+      ? replaceSessionVariables(filter, session, (value) => parameterize(sink, value))
+      : filter;
+
+    return parameterizeConstants(claimed, sink) as object;
+  });
 
 /**
  * The claims an operator document reads: the session it runs with, and the
@@ -395,6 +411,7 @@ const substituteResolvedRefs = (value: unknown, resolvedMap: Map<string, unknown
  * Returns a new field tree with:
  * 1. `$varName` argument references replaced with their resolved objects from `resolvedMap`
  * 2. `$session.*` placeholders replaced with actual JWT claim values in ALL arguments
+ * 3. The role's filter on each field's table, bound, in `roleFilters`
  *
  * Does NOT mutate the input fields — returns a new array.
  */
@@ -404,6 +421,7 @@ export const resolveFieldArguments = (
   session?: SessionContext,
   sink?: VariableSink,
   claims?: DocumentClaims,
+  roleFilterOf?: RoleFilterOf,
 ): SelectionAnalysis[] => {
   return fields.map((field) => {
     // Sent upstream as text, not bound into SQL: its `$name`s stay for the proxy.
@@ -435,25 +453,23 @@ export const resolveFieldArguments = (
       if (claims && claims.hoisted.size > 0 && sink) {
         newArguments = bindClaims(newArguments, claims.hoisted, sink) as Record<string, unknown>;
       }
-
-      // Bind whatever literals remain in `where`. After the two passes above the
-      // only ones left are the constants a role filter was configured with.
-      if (sink && newArguments["where"] !== undefined) {
-        newArguments["where"] = parameterizeWhereLiterals(newArguments["where"], sink);
-      }
     }
+
+    // A column may share a table's name, but selects nothing under itself.
+    const roleFilter = field.selections && roleFilterOf?.(field.name);
 
     // Recurse into nested selections
     const newSelections = field.selections
-      ? resolveFieldArguments(field.selections, resolvedMap, session, sink, claims)
+      ? resolveFieldArguments(field.selections, resolvedMap, session, sink, claims, roleFilterOf)
       : field.selections;
 
     // Only create a new field object if something changed
-    if (newArguments !== field.arguments || newSelections !== field.selections) {
+    if (newArguments !== field.arguments || newSelections !== field.selections || roleFilter) {
       return {
         ...field,
         arguments: newArguments,
         selections: newSelections,
+        ...(roleFilter && { roleFilters: { [field.name]: roleFilter } }),
       };
     }
 
@@ -523,6 +539,9 @@ export const buildFinalVariables = (
  * With `readsClaims`, for an operator document, a `"$session.<path>"` literal is
  * the session's claim, and the call fails where the session has none.
  *
+ * `entities` are the role's, for the filters it has on the tables the operation
+ * reads: the SQL builders refuse a table whose filter was not bound here.
+ *
  * Returns a `ResolvedOperation` — the input `operation` is NEVER mutated.
  */
 export const resolveVariables = (
@@ -530,6 +549,7 @@ export const resolveVariables = (
   variables: Record<string, unknown>,
   session?: SessionContext,
   readsClaims = false,
+  entities?: Pick<MergedEntities, "queriesMap">,
 ): ResolvedOperation => {
   // 1. Validate
   validateVariables(operation.variables, variables);
@@ -559,7 +579,14 @@ export const resolveVariables = (
       startIndex: 0,
     };
 
-    const fields = resolveFieldArguments(operation.fields, new Map(), session, sink, claims);
+    const fields = resolveFieldArguments(
+      operation.fields,
+      new Map(),
+      session,
+      sink,
+      claims,
+      entities && roleFilterBinder(entities, session, sink),
+    );
 
     return {
       fields,
@@ -593,6 +620,7 @@ export const resolveVariables = (
     session,
     sink,
     claims,
+    entities && roleFilterBinder(entities, session, sink),
   );
 
   // 4. Build final variable list and merged values

@@ -163,7 +163,7 @@ const handleGraphQLSubscriptionFactory = (
             schemaEntity,
           );
           assertVariableFields(schemaEntity.schema, operation.variableDefinitions, variables ?? {});
-          resolved = resolveVariables(operation, variables || {}, session);
+          resolved = resolveVariables(operation, variables || {}, session, false, schemaEntity);
         } catch (error) {
           ws.send(
             JSON.stringify({

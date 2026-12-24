@@ -225,12 +225,12 @@ describe("a role's filter", () => {
     });
   });
 
-  it("replaces a where in a fragment naming another owner", async () => {
+  it("holds beside a where in a fragment naming another owner", async () => {
     expect(
       await asAna(
         `{ ...R } fragment R on Query { main_tasks(${BY_ID}, where: { owner: { eq: "bo" } }) { id } }`,
       ),
-    ).toEqual({ data: { main_tasks: [{ id: 1 }, { id: 3 }] } });
+    ).toEqual({ data: { main_tasks: [] } });
   });
 
   it("holds on every occurrence a fragment merges", async () => {

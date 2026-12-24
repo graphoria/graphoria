@@ -234,7 +234,19 @@ export const ordGroupByNestedWhereQuery = analyzeQuery(
   StoreMSSQL,
 );
 
-// Analyzed as a role whose filter on orders goes through a relationship.
+// Analyzed as a role whose filter on orders goes through a relationship, the
+// filter's constant bound as a request binds it.
+const roleFilterEntities = {
+  ...StoreMSSQL,
+  queriesMap: {
+    ...StoreMSSQL.queriesMap,
+    dbo_orders_aggregate: {
+      ...StoreMSSQL.queriesMap["dbo_orders_aggregate"]!,
+      rolePermission: { filter: { dbo_customers: { customer_id: { eq: 3 } } } },
+    },
+  },
+};
+
 const ordGroupByRoleFilter = analyzeQuery(
   `
     {
@@ -243,22 +255,19 @@ const ordGroupByRoleFilter = analyzeQuery(
       }
     }
   `,
-  {
-    ...StoreMSSQL,
-    queriesMap: {
-      ...StoreMSSQL.queriesMap,
-      dbo_orders_aggregate: {
-        ...StoreMSSQL.queriesMap["dbo_orders_aggregate"]!,
-        rolePermission: { filter: { dbo_customers: { customer_id: { eq: 3 } } } },
-      },
-    },
-  },
+  roleFilterEntities,
 );
 
 export const ordGroupByRoleFilterQuery: AnalysisResult = {
   ...ordGroupByRoleFilter,
   operations: ordGroupByRoleFilter.operations.map((operation) => {
-    const { fields, variables } = resolveVariables(operation, {});
+    const { fields, variables } = resolveVariables(
+      operation,
+      {},
+      undefined,
+      false,
+      roleFilterEntities,
+    );
     return { ...operation, fields, variables };
   }),
 };
