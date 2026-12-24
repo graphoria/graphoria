@@ -7,7 +7,6 @@ import type { DatabaseType, RelationshipCondition, VirtualColumn } from "../type
 
 import { limitValueOf } from "../analyzeQuery/limitValue";
 import { isTypename } from "../analyzeQuery/metaFields";
-import { isHoistedName } from "../analyzeQuery/valueExtractors";
 import { FILTER_OPERATORS } from "../config/types/auth";
 import { isAscii } from "../utils/isAscii";
 import { fitsCodePage, sqlCollationCodePage } from "./core/codePage";
@@ -134,6 +133,23 @@ export const generateTableAlias = (level: number): string => `t${level}`;
  */
 export type QueryPathFrame = { table: string; alias: string };
 
+type RoleFilters = NonNullable<SelectionAnalysis["roleFilters"]>;
+
+const boundRoleFilter = (
+  entities: MergedEntities,
+  tableName: string,
+  roleFilters: RoleFilters,
+): object | undefined => {
+  const filter = roleFilters[tableName];
+
+  // Skipping it would return every row.
+  if (!filter && entities.queriesMap[tableName]?.rolePermission?.filter) {
+    throw new Error(`The role's filter on "${tableName}" is not bound`);
+  }
+
+  return filter;
+};
+
 export const buildConditions = (
   entities: MergedEntities,
   dbType: DatabaseType,
@@ -146,9 +162,9 @@ export const buildConditions = (
   /** Query name of the table being filtered — resolves its virtual columns. */
   tableName?: string,
   ancestors: readonly QueryPathFrame[] = [],
+  /** Holds the table to the role's filter on it, which itself is built without. */
+  roleFilters?: RoleFilters,
 ): string => {
-  if (!whereArgs) return "";
-
   const conditions: string[] = [];
 
   // Every operand is the `$name` of a definition by now, and null, which holds
@@ -172,9 +188,9 @@ export const buildConditions = (
     return placeholder;
   };
 
-  const whereArg: Record<string, object> = resolveVariable(whereArgs, variables);
+  const whereArg = resolveVariable<Record<string, object> | null | undefined>(whereArgs, variables);
 
-  for (const [fieldName, value] of Object.entries(whereArg)) {
+  for (const [fieldName, value] of Object.entries(whereArg ?? {})) {
     if (isOperatorObject(value)) {
       for (const [operator, operand] of Object.entries(value)) {
         // All values are now variable references (e.g., "$varName" or ["$var1", "$var2"])
@@ -260,9 +276,6 @@ export const buildConditions = (
       conditions.push(existsClause);
     } else if (
       isString(value) &&
-      // Hoisted ones are left alone: a role filter merged over `where: $w`
-      // spreads that text into one key per character.
-      !isHoistedName(value.substring(1)) &&
       toPositionalPlaceholder(value, variablesDefinition, dbType) &&
       (resolveVariable(value, variables) ?? null) !== null
     ) {
@@ -270,6 +283,26 @@ export const buildConditions = (
       // for no filter.
       throw new Error(`Filter on column "${fieldName}" was not read from ${value}`);
     }
+  }
+
+  const roleFilter =
+    roleFilters && tableName ? boundRoleFilter(entities, tableName, roleFilters) : undefined;
+
+  if (roleFilter) {
+    const roleConditions = buildConditions(
+      entities,
+      dbType,
+      variablesDefinition,
+      variables,
+      roleFilter,
+      tableAlias,
+      level,
+      aliasMap,
+      tableName,
+      ancestors,
+    );
+
+    if (roleConditions) conditions.push(roleConditions);
   }
 
   return conditions.length > 0 ? conditions.join(" AND ") : "";
@@ -688,6 +721,7 @@ export const buildWhereClauseFp =
         aliasMap,
         field.name ?? aliasMap[tableAlias],
         ancestors,
+        field.roleFilters ?? {},
       ),
       // `ancestors` already ends with this join's parent, and the child is the field
       // being emitted, so the scope needs no splicing here.
