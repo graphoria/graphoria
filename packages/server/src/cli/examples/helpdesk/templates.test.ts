@@ -188,6 +188,25 @@ describe("helpdesk events and jobs", () => {
     expect(config).toContain('"*/1 * * * *"');
   });
 
+  it("imports the SLA report's query from tickets.graphql with --cron, beside the tickets'", () => {
+    const plain = renderProject(BASE, VERSIONS);
+    const files = renderProject({ ...BASE, cron: true }, VERSIONS);
+
+    expect(files["graphoria.ts"]).toContain(
+      'import { SlaReport, Tickets } from "./tickets.graphql";\n',
+    );
+    expect(files["graphoria.ts"]).toContain("      query: SlaReport,\n");
+    expect(files["tickets.graphql"]).toBe(`${plain["tickets.graphql"]}
+query SlaReport {
+  public_tickets {
+    id
+    status
+    created_at
+  }
+}
+`);
+  });
+
   it("computes ageHours in each engine's SQL", () => {
     for (const database of DATABASE_TYPES) {
       const config = renderProject({ ...BASE, database, virtualColumns: true }, VERSIONS)[
@@ -332,7 +351,7 @@ describe("helpdesk frontend", () => {
 });
 
 describe("helpdesk types", () => {
-  // What `bun run types` reads in the seed's tickets, as far as the tickets query goes.
+  // What `bun run types` reads in the seed's tickets, as far as graphoria.ts's queries go.
   const ticketsSchema = (schema: string) => `directive @truncate(length: Int!) on FIELD
 
 type Query {

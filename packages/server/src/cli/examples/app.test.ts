@@ -522,6 +522,12 @@ describe("the app", () => {
       misspelt("books-web", "web/queries.graphql", "name", "nmae"),
       misspelt("books-api-redis", "books.graphql", "title", "tilte"),
       misspelt("books-api-auth", "books.graphql", "status", "statsu"),
+      misspelt(
+        "helpdesk-api",
+        "tickets.graphql",
+        "main_tickets {\n    id",
+        "main_tickets {\n    di",
+      ),
     );
 
     const { errors } = await typeCheckScaffolds(
@@ -541,6 +547,7 @@ describe("the app", () => {
       expect.stringMatching(/^books-api-auth-typo\/books\.graphql\(.+Cannot query field "statsu"/),
       expect.stringMatching(/^books-api-redis-typo\/books\.graphql\(.+Cannot query field "tilte"/),
       expect.stringMatching(/^books-web-typo\/web\/queries\.graphql\(.+Cannot query field "nmae"/),
+      expect.stringMatching(/^helpdesk-api-typo\/tickets\.graphql\(.+Cannot query field "di"/),
     ]);
     const mistaken = errors.filter((line) => !typos.includes(line));
     expect(mistaken.map((line) => line.slice(0, line.indexOf(","))).sort()).toEqual(
@@ -554,12 +561,32 @@ describe("the app", () => {
     await afterCodegen(render("helpdesk", [], false), async (dir) => {
       await writeFile(
         join(dir, "config.test.ts"),
-        `import { expect, it } from "bun:test";
+        `import { expect, it, spyOn } from "bun:test";
 
 import config from "./graphoria";
 
-it("reads the query of tickets.graphql", () => {
-  expect(config().operations.tickets.query).toStartWith("query Tickets {");
+const { cron, operations } = config();
+
+it("reads the queries of tickets.graphql", () => {
+  expect(operations.tickets.query).toStartWith("query Tickets {");
+  expect(cron[0].query).toStartWith("query SlaReport {");
+});
+
+it("logs the open tickets older than two hours", async () => {
+  const hoursAgo = (hours) => new Date(Date.now() - hours * 60 * 60 * 1000).toISOString();
+  const log = spyOn(console, "log").mockImplementation(() => {});
+
+  await cron[0].onTick({}, {}, {
+    data: {
+      main_tickets: [
+        { id: 1, status: "open", created_at: hoursAgo(3) },
+        { id: 2, status: "open", created_at: hoursAgo(1) },
+        { id: 3, status: "resolved", created_at: hoursAgo(3) },
+      ],
+    },
+  });
+
+  expect(log).toHaveBeenCalledWith("[slaReport] open tickets older than 2h:", [1]);
 });
 `,
       );

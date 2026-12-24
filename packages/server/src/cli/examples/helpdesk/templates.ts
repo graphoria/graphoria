@@ -358,31 +358,30 @@ const schemaEntry = (
       },
 `;
 
-const cronConfig = (values: ProjectValues) => {
-  const tickets = `${seedSchema(values)}_tickets`;
-  return `  // Every minute the server runs the query as the superadmin and hands the
-  // answer to onTick, which logs the open tickets older than two hours.
+const cronConfig = (
+  values: ProjectValues,
+) => `  // Every minute the server runs the query as the superadmin and hands the
+  // answer to onTick, which logs the open tickets older than two hours. cron()
+  // types that answer from the query, in tickets.graphql. A query that fails
+  // never reaches onTick: the job logs its error.
   cron: [
-    {
+    cron({
       name: "slaReport",
       pattern: "*/1 * * * *",
       // A tick still running when the next one is due makes that one skip.
       protect: true,
-      query: "query { ${tickets} { id status created_at } }",
+      query: SlaReport,
       onTick: (_options, _context, response) => {
-        const data = response?.data as { ${tickets}: { id: number; status: string; created_at: string }[] } | null | undefined;
-        // A failed query answers no data: throw, and the job logs the errors.
-        if (!data) throw new Error(\`slaReport: \${JSON.stringify(response?.errors)}\`);
+        const tickets = response?.data.${seedSchema(values)}_tickets ?? [];
         const cutoff = Date.now() - 2 * 60 * 60 * 1000;
-        const overdue = data.${tickets}
+        const overdue = tickets
           .filter((ticket) => ticket.status === "open" && new Date(ticket.created_at).getTime() < cutoff)
           .map((ticket) => ticket.id);
         console.log("[slaReport] open tickets older than 2h:", overdue);
       },
-    },
+    }),
   ],
 `;
-};
 
 const MCP_CONFIG = `    // POST /mcp answers MCP clients, each as its caller, as /graphql does.
     mcp: {
@@ -453,6 +452,18 @@ const ticketsGraphql = (values: ProjectValues) => {
 `;
 };
 
+const slaReportGraphql = (values: ProjectValues) => `query SlaReport {
+  ${seedSchema(values)}_tickets {
+    id
+    status
+    created_at
+  }
+}
+`;
+
+const serverQueriesGraphql = (values: ProjectValues) =>
+  [ticketsGraphql(values), ...(values.cron ? [slaReportGraphql(values)] : [])].join("\n");
+
 const operationsConfig = (values: ProjectValues) => `  operations: {
     // GET /rest/tickets answers from this process first, then from Redis, and
     // runs the query again once the entry is 10 seconds old. It runs as its
@@ -503,12 +514,11 @@ ${trpcSurface(values)}      handler: ({ repository }, input) => repository.main.
 
 const graphoriaConfig = (
   values: ProjectValues,
-) => `${values.trpc ? '// The output types of the plain-string operations, which bun run types writes.\nimport type {} from "./graphoria-env";\n' : ""}import { operation, ${values.virtualColumns ? "virtualColumnExpression, " : ""}z } from "@graphoria/server/config";
+) => `${values.trpc ? '// The output types of the plain-string operations, which bun run types writes.\nimport type {} from "./graphoria-env";\n' : ""}import { ${values.cron ? "cron, " : ""}operation, ${values.virtualColumns ? "virtualColumnExpression, " : ""}z } from "@graphoria/server/config";
 import type { ConfigurationFn } from "@graphoria/server/config";
 
 import { createRepository, type Repository } from "./repository";
-import { Tickets } from "./tickets.graphql";
-
+${queriesImport(serverQueriesGraphql(values), "./tickets.graphql")}
 // Bun loads these from .env; in Docker Compose they come from the environment.
 const env = (name: string) => {
   const value = process.env[name];
@@ -1171,7 +1181,7 @@ export const renderProject = (
   ".dockerignore": dockerignore(values),
   "docker-compose.yml": dockerCompose(values),
   "seed.sql": SEEDS[values.database],
-  "tickets.graphql": ticketsGraphql(values),
+  "tickets.graphql": serverQueriesGraphql(values),
   ...(values.trpc && { "graphoria-env.d.ts": EMPTY_OPERATION_TYPES }),
   ...(values.metrics && {
     "prometheus.yml": PROMETHEUS_YML,
