@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { parse } from "graphql";
 
 // `singletons/env` parses process.env at module load, once for the whole run, so
 // the JWT secret that later files sign with has to be set here too.
@@ -103,6 +104,26 @@ describe("a cron job's query", () => {
     expect((await tick("export", answers)).data.main_items).toHaveLength(101);
   });
 
+  it("runs a document as it runs a string", async () => {
+    const answers: Answer[] = [];
+    await boot([
+      {
+        name: "export",
+        pattern: "0 0 1 1 *",
+        query: parse(`
+          query Export($last: Int!) { main_items(where: { id: { lte: $last } }) { ...Item } }
+          fragment Item on main_items { id }
+        `),
+        variables: { last: 2 },
+        onTick: (_options: unknown, _context: unknown, response: Answer) => {
+          answers.push(response);
+        },
+      },
+    ]);
+
+    expect((await tick("export", answers)).data.main_items).toEqual([{ id: 1 }, { id: 2 }]);
+  });
+
   it("hands onTick a gqlQuery that runs as an operator query", async () => {
     const answers: Answer[] = [];
     await boot([
@@ -148,6 +169,31 @@ describe("a cron job whose query does not parse", () => {
     await expect(
       boot([{ ...nightly, query: 'query { main_items(where: { id: { eq: "$session.sub" } })' }]),
     ).rejects.toThrow(MESSAGE);
+  });
+
+  it("is refused by schedule()", async () => {
+    await boot([]);
+    const { getCronJobs } = await import("../singletons/cron");
+
+    expect(() => getCronJobs()!.schedule(nightly as never)).toThrow(MESSAGE);
+  });
+});
+
+describe("a cron job whose query holds no operation", () => {
+  const nightly = {
+    name: "nightly",
+    pattern: "0 0 1 1 *",
+    query: "fragment Item on main_items { id }",
+  };
+  const MESSAGE =
+    'Cron job "nightly" has a query that holds no operation, so a tick would run nothing';
+
+  it("fails the boot, naming the job", async () => {
+    await expect(boot([nightly])).rejects.toThrow(MESSAGE);
+  });
+
+  it("fails the boot when the query is a document, as an imported fragment is", async () => {
+    await expect(boot([{ ...nightly, query: parse(nightly.query) }])).rejects.toThrow(MESSAGE);
   });
 
   it("is refused by schedule()", async () => {

@@ -318,6 +318,26 @@ describe("startCronJobs", () => {
       expect(cron.getJob("errors_job")?.executionCount).toBe(1);
     });
 
+    it("never reaches onTick when the query throws instead", async () => {
+      const records = {
+        info: mock((..._args: unknown[]) => {}),
+        error: mock((..._args: unknown[]) => {}),
+      };
+      childSpy = spyOn(logger("cron"), "child").mockReturnValue(records as never);
+      const onTick = mock((..._args: unknown[]) => {});
+      const noTable = (async () => {
+        throw new Error("no such table: books");
+      }) as unknown as GqlQueryFn<true>;
+
+      await start([erroredJob("throws_job", onTick as CronJob["onTick"])], noTable);
+
+      await waitFor(() =>
+        records.error.mock.calls.some((call) => call[1] === "cron job caught error"),
+      );
+
+      expect(onTick).not.toHaveBeenCalled();
+    });
+
     it("logs a tick whose query answers without errors as a success", async () => {
       const records = {
         info: mock((..._args: unknown[]) => {}),

@@ -1,7 +1,5 @@
-import { print } from "graphql";
 import { z } from "zod";
 
-import type { DocumentNode } from "graphql";
 import type {
   AnyQueryDocument,
   DefaultInput,
@@ -14,6 +12,8 @@ import type {
   QueryResultOf,
   TypedOperation,
 } from "../types/operation";
+
+import { queryTextOf } from "../types/operation";
 
 // ============================================================================
 // Type-safe operation helper with overloads
@@ -281,14 +281,8 @@ export function operation(config: unknown): unknown {
   // gql.tada's `graphql()` yields a DocumentNode; normalize it to a string so
   // the rest of the pipeline (validation, analyzeQuery) keeps working on strings.
   const query = (config as { query?: unknown } | null | undefined)?.query;
-  if (
-    query != null &&
-    typeof query === "object" &&
-    (query as { kind?: unknown }).kind === "Document"
-  ) {
-    return { ...(config as object), query: print(query as DocumentNode) };
-  }
-  return config;
+  const text = queryTextOf(query);
+  return text === query ? config : { ...(config as object), query: text };
 }
 
 /**

@@ -218,7 +218,7 @@ openapi-typescript, which writes `web/openapi-env.d.ts`, does not run on TypeScr
 
 ### Call the operations over tRPC with `--trpc`
 
-Tick `tRPC` in the extras list, or pass `--trpc` (`--no-trpc` answers no, and so does `--yes` alone). `.env` then sets `TRPC_ENABLED=true` and `package.json` adds `@trpc/server`, and each operation declares `trpc: {}`, so it is also a [tRPC](./TRPC.md) procedure under `http://localhost:3000/trpc`: `addBook`, `publishBook` with `--auth`, and `books` with `--redis`. A call runs as its caller, as on `/rest/*`. `graphoria.ts` gains one line, `import type {} from "./graphoria-env";`, and the project gains `graphoria-env.d.ts`. A TypeScript client made with `@trpc/client` types them all from `graphoria.ts` through `TRPCRouterOf`, `books` from its document in `books.graphql`; a client in a package of its own needs gql.tada's content mapper for that one (see [Calling from a client](./TRPC.md#calling-from-a-client)). `bun run types` writes `graphoria-env.d.ts` ([`graphoria codegen`](./CODEGEN.md)), which types an operation whose `query` is a plain string, if you add one. Commit it.
+Tick `tRPC` in the extras list, or pass `--trpc` (`--no-trpc` answers no, and so does `--yes` alone). `.env` then sets `TRPC_ENABLED=true` and `package.json` adds `@trpc/server`, and each operation declares `trpc: {}`, so it is also a [tRPC](./TRPC.md) procedure under `http://localhost:3000/trpc`: `addBook`, `publishBook` with `--auth`, and `books` with `--redis`. A call runs as its caller, as on `/rest/*`. `graphoria.ts` gains one line, `import type {} from "./graphoria-env";`, and the project gains `graphoria-env.d.ts`. A TypeScript client made with `@trpc/client` types them all from `graphoria.ts` through `TRPCRouterOf`, `books` from its document in `books.graphql`. A client in a package of its own needs gql.tada's content mapper when `graphoria.ts` imports that file, as it does with `--redis` or `--cron` (see [Calling from a client](./TRPC.md#calling-from-a-client)). `bun run types` writes `graphoria-env.d.ts` ([`graphoria codegen`](./CODEGEN.md)), which types an operation whose `query` is a plain string, if you add one. Commit it.
 
 With `--auth --frontend` too, the app's Publish button calls `publishBook` through tRPC. `web/trpc.ts` holds the client, which sends the signed-in user's token as the GraphQL client does, and `package.json` adds `@trpc/client` at `@trpc/server`'s version. The add-book form stays on GraphQL, or on REST with `--rest`.
 
@@ -226,11 +226,12 @@ With `--auth --frontend` too, the app's Publish button calls `publishBook` throu
 
 Tick `Cron job` in the extras list, or pass `--cron` (`--no-cron` answers no, and so does `--yes` alone). The project then gets:
 
-| File           | What it holds                                                                                    |
-| -------------- | ------------------------------------------------------------------------------------------------ |
-| `graphoria.ts` | A `cron` entry, `booksReport`, which queries the books every minute and logs how many there are. |
+| File            | What it holds                                                                                                                              |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `graphoria.ts`  | A `cron` entry, `booksReport`, which queries the books every minute and logs how many there are.                                           |
+| `books.graphql` | The query that `booksReport` runs, which `graphoria.ts` imports: `cron()` [types the answer](./CRON.md#typing-a-job-with-gqltada) from it. |
 
-Every minute the server runs the job's `query` as the superadmin and hands the answer to its `onTick`, which logs `[booksReport] books: 6` to the server's output: the terminal running `bun run dev`, or `docker compose logs -f graphoria` in Docker. With `--auth`, the query selects each book's `status` and the line counts the drafts too. `protect: true` makes a tick that falls due while the previous one still runs skip, and a query that fails throws, so the job logs its errors. Every server process runs the job; see [Cron Jobs](./CRON.md) for the schedule syntax, time zones and running a job once across processes.
+Every minute the server runs the job's `query` as the superadmin and hands the answer to its `onTick`, which logs `[booksReport] books: 6` to the server's output: the terminal running `bun run dev`, or `docker compose logs -f graphoria` in Docker. With `--auth`, the query selects each book's `status` and the line counts the drafts too. `protect: true` makes a tick that falls due while the previous one still runs skip, and a query that fails never reaches `onTick`: the job logs its error. In the helpdesk example the job is `slaReport`, which logs the open tickets older than two hours, and its query is in `tickets.graphql`. Every server process runs the job; see [Cron Jobs](./CRON.md) for the schedule syntax, time zones and running a job once across processes.
 
 ### Limit requests with `--rate-limit`
 
@@ -330,7 +331,7 @@ export default (({ operation }) => ({
 })) satisfies ConfigurationFn;
 ```
 
-The `satisfies ConfigurationFn` clause keeps your config strictly typed without forcing you to annotate every field. The helpers passed to your function (`z`, `operation`, `cron`, `virtualColumnExpression`, …) are all type-aware — your editor will autocomplete every option as you type.
+The `satisfies ConfigurationFn` clause keeps your config strictly typed without forcing you to annotate every field. The helpers passed to your function (`z`, `operation`, `virtualColumnExpression`, …) are all type-aware — your editor will autocomplete every option as you type.
 
 ## 3. Create the entry point
 

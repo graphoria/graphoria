@@ -4,7 +4,7 @@
 
 Graphoria can run scheduled background work without a separate worker process. You declare cron jobs in your configuration, and the server fires them on the configured schedule using the same handler infrastructure as your GraphQL operations — meaning a job has access to your databases, the queue manager (to publish), and custom repositories.
 
-There are two ways to express a job's work: provide a `query` string (Graphoria runs the GraphQL query on each tick), or provide an `onTick` callback (you write arbitrary TypeScript). You can also combine both — the callback receives the query result.
+There are two ways to express a job's work: provide a `query`, as text or as a [typed document](#typing-a-job-with-gqltada) (Graphoria runs the GraphQL query on each tick), or provide an `onTick` callback (you write arbitrary TypeScript). You can also combine both — the callback receives the query result.
 
 ## Declaring a job
 
@@ -125,7 +125,7 @@ Everything else is additive — the year field, `W`, `+`, and the nicknames abov
 ## The `onTick` callback
 
 ```typescript
-type CronTickCallback<TVariables = Record<string, unknown>> = (
+type CronTickCallback<TVariables = Record<string, unknown>, TData = unknown> = (
   options: {
     gqlQuery: <TReturn>(
       query: string,
@@ -136,7 +136,7 @@ type CronTickCallback<TVariables = Record<string, unknown>> = (
     repository: Record<string, unknown>;
   },
   context: TickContext<TVariables>,
-  response?: { data: unknown; errors?: unknown[] },
+  response?: { data: TData; errors?: unknown[] },
 ) => Promise<void> | void;
 ```
 
@@ -155,7 +155,7 @@ type TickContext<TVariables> = {
 };
 ```
 
-`response` is only populated when you also set `query` on the job — it contains the GraphQL result of running that query immediately before your callback. Use this combo when you want to declare the data fetch inline as a query string but post-process the response in TypeScript. When the query answered with `errors`, `onTick` still runs and `response.errors` holds them, see [Running queries from cron](#running-queries-from-cron).
+`response` is only populated when you also set `query` on the job — it contains the GraphQL result of running that query immediately before your callback. Use this combo when you want to declare the data fetch on the job but post-process the response in TypeScript. `response.data` is `unknown` unless [the job's document types it](#typing-a-job-with-gqltada). When the query answered with `errors`, `onTick` still runs and `response.errors` holds them, see [Running queries from cron](#running-queries-from-cron).
 
 ## Running queries from cron
 
@@ -169,11 +169,65 @@ When `query` is set without `onTick`, Graphoria executes the query as the supera
 }
 ```
 
-The query runs as an operator query, as an operation's own `query` does: the depth, page and cost limits do not apply, so a list read without `limit` returns every row. An operation it calls, one that declares `graphql: {}`, runs as its GraphQL field does, its hooks and `input` parsing included, and its handler's `caller.session` is `undefined`. A tick has no session, so a job whose `query` holds a `"$session.<claim>"` string fails the boot, naming the job, and so does a job whose `query` does not parse, with graphql-js's syntax error. A job whose `query` is a mutation that puts another kind of field between two stored procedure fields fails the boot too, with `Cron job "<name>" has an invalid query: …` (see [Transactions](./CONFIGURATION.md#transactions)). That check reads the fields a tick runs, with the job's `variables` applied, so a field under `@skip`, `@include` or `@when` counts when those variables keep it. Every job is checked before any is scheduled, so a boot that one job fails schedules none. Errors are logged unless `catchErrors: false`.
+The query runs as an operator query, as an operation's own `query` does: the depth, page and cost limits do not apply, so a list read without `limit` returns every row. An operation it calls, one that declares `graphql: {}`, runs as its GraphQL field does, its hooks and `input` parsing included, and its handler's `caller.session` is `undefined`. A tick has no session, so a job whose `query` holds a `"$session.<claim>"` string fails the boot, naming the job, and so does a job whose `query` does not parse, with graphql-js's syntax error. A job whose `query` holds no operation, for example a fragment imported from a `.graphql` file, fails it as well, since a tick would have nothing to run. A job whose `query` is a mutation that puts another kind of field between two stored procedure fields fails the boot too, with `Cron job "<name>" has an invalid query: …` (see [Transactions](./CONFIGURATION.md#transactions)). That check reads the fields a tick runs, with the job's `variables` applied, so a field under `@skip`, `@include` or `@when` counts when those variables keep it. Every job is checked before any is scheduled, so a boot that one job fails schedules none. Errors are logged unless `catchErrors: false`.
 
 A query that answers with `errors`, as a mutation does when its stored procedure fails, does not throw. The job logs an `error` record, `query returned errors`, with the entries, and the tick counts as `error` in `graphoria_cron_runs_total` and on its `cron.tick` span. `onTick` is still called, with the answer as `response`, and `catchErrors` plays no part, since nothing was thrown. See [Stored procedures](./CONFIGURATION.md#stored-procedures) for the entries a failed procedure produces.
 
 To pass dynamic input, use `onTick` and call `gqlQuery` yourself with the variables map. A document passed to `gqlQuery` is not checked at boot: a mutation that puts another kind of field between two stored procedure fields is refused when it runs, before any of its fields does, and `gqlQuery` rejects.
+
+### Typing a job with gql.tada
+
+A job's `query` accepts a plain string **or** a typed document from [gql.tada](https://gql-tada.0no.co): one its `graphql()` returns, or one you import from a [`.graphql` file](./CODEGEN.md#graphql-files). Take this file:
+
+```graphql
+# report.graphql
+query BooksReport($after: Int!) {
+  main_books(where: { published_year: { gt: $after } }) {
+    id
+    title
+  }
+}
+```
+
+Declare the job with `cron()`, and the document types its `variables` and what `onTick` gets:
+
+```typescript
+import type { ConfigurationFn } from "@graphoria/server/config";
+import { cron } from "@graphoria/server/config";
+
+import { BooksReport } from "./report.graphql";
+
+export default (() => ({
+  name: "my-api",
+  version: "1.0.0",
+  databases: [/* … */],
+  cron: [
+    cron({
+      name: "books_report",
+      pattern: "0 8 * * *",
+      query: BooksReport,
+      variables: { after: 1975 }, // required: the document declares `$after: Int!`
+      onTick: (_options, context, response) => {
+        // `response.data` is typed as the query result:
+        //   { main_books: { id: number; title: string }[] }
+        const titles = response?.data.main_books.map((book) => book.title);
+        console.log(`Books after ${context.variables.after}:`, titles);
+      },
+    }),
+  ],
+})) satisfies ConfigurationFn;
+```
+
+The document is printed to a string at startup, so the job runs as one with a string `query` does. What to know:
+
+- Only `cron()` reads a document's types. A plain object in `cron` takes a document too, but its `variables` are not checked and its `response.data` stays `unknown`.
+- A document has the types of one role's schema, the one your gql.tada setup names, while a job runs as the superadmin. `tsc` therefore refuses a table that only the superadmin sees, although the job could read it: write that query as a string.
+- When a mutation answers with `errors`, `response.data` lacks the fields after the failed one, whatever its type says. Check `response.errors` before you read them.
+- `gqlQuery` takes strings only.
+
+### Upgrading from 0.8.4
+
+A cron job whose `query` holds no operation, only fragments, now fails the boot, naming the job, and such a document passed to the `gqlQuery` that `onTick`, handlers and `init` get now rejects: 0.8.4 booted such a job, and answered `{ data: {} }` on each of its ticks and for such a document. Give it the query or mutation it should run, or drop the job's `query` or the call.
 
 ### Upgrading from 0.7
 

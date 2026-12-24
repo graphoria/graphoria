@@ -1,6 +1,9 @@
 import { z } from "zod";
 
+import type { AnyQueryDocument } from "./operation";
 import type { QueueManager } from "./queue";
+
+import { queryTextOf } from "./operation";
 
 /**
  * Default variables type
@@ -24,7 +27,7 @@ export type TickContext<TVariables = DefaultVariables> = {
 /**
  * Cron job tick callback
  */
-export type CronTickCallback<TVariables = Record<string, unknown>> = (
+export type CronTickCallback<TVariables = Record<string, unknown>, TData = unknown> = (
   options: {
     gqlQuery: <TReturn = unknown>(
       query: string,
@@ -36,7 +39,7 @@ export type CronTickCallback<TVariables = Record<string, unknown>> = (
     repository: Record<string, unknown>;
   },
   context: TickContext<TVariables>,
-  response?: { data: unknown; errors?: unknown[] },
+  response?: { data: TData; errors?: unknown[] },
 ) => Promise<void> | void;
 
 /**
@@ -60,10 +63,13 @@ export const createTypedCronJobZod = <TVariables extends DefaultVariables>() =>
     pattern: z.string().min(1, "Cron pattern is required"),
 
     /**
-     * Optional GraphQL query to execute when the cron job runs
+     * Optional GraphQL query to execute when the cron job runs: a string, or a
+     * gql.tada document, which is printed to one
      * If not provided, you must use the gqlQuery function in onTick callback
      */
-    query: z.string().optional(),
+    query: z
+      .preprocess((query: string | AnyQueryDocument) => queryTextOf(query), z.string())
+      .optional(),
 
     /**
      * Optional variables to pass to the GraphQL query
@@ -126,17 +132,28 @@ export const TypedCronJobZod = createTypedCronJobZod();
 export type CronJobType = z.input<typeof TypedCronJobZod>;
 
 /**
- * Typed cron job definition
+ * Typed cron job definition: what `cron()` returns, with its query as text
  */
-export type TypedCronJob<TVariables = DefaultVariables> = Omit<
+export type TypedCronJob<TVariables = DefaultVariables, TData = unknown> = Omit<
+  CronJobType,
+  "query" | "variables" | "onTick"
+> & {
+  query?: string;
+  variables?: TVariables;
+  onTick?: CronTickCallback<TVariables, TData>;
+};
+
+/**
+ * Cron job configuration, as a configuration's `cron` lists it
+ */
+export type CronJobConfig<TVariables = DefaultVariables> = Omit<
   CronJobType,
   "variables" | "onTick"
 > & {
   variables?: TVariables;
-  onTick?: CronTickCallback<TVariables>;
+  // A method, whose parameters compare both ways: a job that `cron()` typed would
+  // not fit among the untyped ones otherwise.
+  onTick?(
+    ...args: Parameters<CronTickCallback<TVariables>>
+  ): ReturnType<CronTickCallback<TVariables>>;
 };
-
-/**
- * Cron job configuration (alias of TypedCronJob, kept for the public config surface)
- */
-export type CronJobConfig<TVariables = DefaultVariables> = TypedCronJob<TVariables>;
