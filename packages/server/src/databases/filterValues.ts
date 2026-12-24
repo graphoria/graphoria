@@ -1,6 +1,6 @@
 import { isString } from "es-toolkit";
 
-import type { SelectionAnalysis } from "../analyzeQuery/types";
+import type { SelectionAnalysis, VariableDefinition } from "../analyzeQuery/types";
 import type { MergedEntities } from "../configuration/getSchemas/mergeEntities";
 import type { DatabaseType } from "../types/configuration";
 
@@ -29,6 +29,66 @@ const REFUSED_PATTERNS: Partial<
   mssql: { refuses: (pattern) => pattern.length > 4_000, expected: "of at most 4000 characters" },
 };
 
+/** The types SQL Server converts a text to where a filter compares the two. */
+const CONVERTED_TYPES = new Set([
+  "bigint",
+  "bit",
+  "date",
+  "datetime",
+  "datetime2",
+  "datetimeoffset",
+  "decimal",
+  "float",
+  "hierarchyid",
+  "int",
+  "money",
+  "numeric",
+  "real",
+  "smalldatetime",
+  "smallint",
+  "smallmoney",
+  "time",
+  "tinyint",
+  "uniqueidentifier",
+]);
+
+/**
+ * What a value is converted to for a virtual column. The type its operator wrote may
+ * hold less than its expression returns, and refuse a value that some rows match.
+ */
+const VIRTUAL_COLUMN_TYPES: Record<string, string> = {
+  datetime: "datetime2",
+  decimal: "decimal(38)",
+  numeric: "decimal(38)",
+  smalldatetime: "datetime2",
+};
+
+type Table = MergedEntities["queriesMap"][string];
+
+/** How SQL Server compares a column with a value of another type. */
+interface ComparedColumn {
+  /** The column's text is converted to a number, unless the number is sent as text. */
+  isText: boolean;
+  /** The type a value is converted to, with the column's own precision. */
+  convertsTo?: string;
+}
+
+const comparedColumn = (table: Table, field: string): ComparedColumn | undefined => {
+  const column = table.columns.find((candidate) => columnFieldName(candidate) === field);
+  if (!column) return undefined;
+
+  // An operator may write a virtual column's type with a length: `decimal(10, 2)`.
+  const type = column.dataType.toLowerCase().replace(/\s*\(.*$/, "");
+  const isText = categorizeSqlType(type) === SqlTypeCategory.STRING;
+  if (!CONVERTED_TYPES.has(type)) return { isText };
+
+  if ("virtual" in column && column.virtual) {
+    return { isText, convertsTo: VIRTUAL_COLUMN_TYPES[type] ?? type };
+  }
+
+  return { isText, convertsTo: ("numericType" in column && column.numericType) || type };
+};
+
 /**
  * Settles, before any row is read, the values an engine fails on for some rows
  * and not for others.
@@ -38,50 +98,60 @@ const REFUSED_PATTERNS: Partial<
  * of that row. SQL Server even quotes it: beside a number, it converts the text of
  * each row. So a `like` pattern the engine fails on is refused, and a number or a
  * boolean for a text column is bound as text there, in `values`.
+ *
+ * SQL Server converts a value to the type of any other column, and some plans do
+ * so only once there is a row to compare. The definitions returned hold those types,
+ * for the driver to have each value converted before the statement that reads rows.
+ * They depend on the filters alone, since the SQL kept for a layout keeps them too.
  */
 export const settleFilterValues = (
   fields: SelectionAnalysis[],
   queriesMap: MergedEntities["queriesMap"],
+  variables: VariableDefinition[],
   values: Record<string, unknown>,
-): void => {
+): VariableDefinition[] => {
   // Thousands of fields can use one variable, whose text is read once.
   const patterns = new Set<string>();
+  const comparedWith = new Map<string, Set<string>>();
 
   const settleOperand = (
-    table: MergedEntities["queriesMap"][string],
-    column: string,
+    type: DatabaseType,
+    field: string,
+    column: ComparedColumn | undefined,
     operator: string,
     operand: unknown,
   ): void => {
     if (Array.isArray(operand)) {
-      for (const item of operand) settleOperand(table, column, operator, item);
+      for (const item of operand) settleOperand(type, field, column, operator, item);
       return;
     }
     if (!isString(operand)) return;
 
-    const type = table.db!.type;
     const name = operand.substring(1);
     const value = values[name];
 
-    if (isString(value)) {
+    if (operator === "like" && isString(value)) {
       const pattern = `${type} ${name}`;
-      if (operator !== "like" || patterns.has(pattern)) return;
+      if (patterns.has(pattern)) return;
       patterns.add(pattern);
 
       const rule = REFUSED_PATTERNS[type];
       if (rule?.refuses(value)) {
         throw new Error(
-          `Filter operator "like" on column "${column}" expects a pattern ${rule.expected}`,
+          `Filter operator "like" on column "${field}" expects a pattern ${rule.expected}`,
         );
       }
       return;
     }
 
-    if (type !== "mssql" || (typeof value !== "number" && typeof value !== "boolean")) return;
-
-    const compared = table.columns.find((candidate) => columnFieldName(candidate) === column);
-    if (compared && categorizeSqlType(compared.dataType) === SqlTypeCategory.STRING) {
+    if (column?.isText && (typeof value === "number" || typeof value === "boolean")) {
       values[name] = String(value);
+    }
+
+    // A pattern is compared with the column's value as text.
+    if (column?.convertsTo && operator !== "like") {
+      const types = comparedWith.get(name) ?? new Set();
+      comparedWith.set(name, types.add(column.convertsTo));
     }
   };
 
@@ -97,8 +167,13 @@ export const settleFilterValues = (
         continue;
       }
 
+      const { type } = table.db!;
+      const column = type === "mssql" ? comparedColumn(table, name) : undefined;
+
       for (const [operator, operand] of Object.entries(condition)) {
-        if (!NULL_CHECK_OPERATORS.has(operator)) settleOperand(table, name, operator, operand);
+        if (!NULL_CHECK_OPERATORS.has(operator)) {
+          settleOperand(type, name, column, operator, operand);
+        }
       }
     }
   };
@@ -111,4 +186,11 @@ export const settleFilterValues = (
   };
 
   settleFields(fields);
+
+  if (comparedWith.size === 0) return variables;
+
+  return variables.map((variable) => {
+    const types = comparedWith.get(variable.name);
+    return types ? { ...variable, comparedWith: [...types] } : variable;
+  });
 };

@@ -190,6 +190,31 @@ describe.skipIf(!integrationEnabled)("rls · escape attempts", () => {
         });
       }
 
+      it.each([
+        ["a text that is no date", { due_at: { eq: "zzz" } }],
+        ["a text too long for its decimal column", { estimate_hours: { eq: "99999.5" } }],
+      ])("tells nothing of a hidden row by %s", async (_case, unfit) => {
+        const token = await started.context.tokenFor("tagger");
+        const query = `query Probe($where: ${taskTags}WhereInput) {
+          ${taskTags}(where: $where) { task_id }
+        }`;
+
+        // A task she reads, one of Umbrella's, and none. The first is there since
+        // an engine that converts the text late answers the other two alike.
+        const [mine, theirs, none] = await Promise.all(
+          [1, 8, 999].map((id) =>
+            started.context.gql(
+              query,
+              { where: { task_id: { eq: id }, [tasks]: unfit } },
+              { token },
+            ),
+          ),
+        );
+
+        expect(theirs).toEqual(none!);
+        expect(theirs).toEqual(mine!);
+      });
+
       // ── A `where` that goes through a relationship ────────────────────────
 
       // No row of `tasks` is in the answer, but one of an unfiltered table is
