@@ -1379,6 +1379,21 @@ describe("resolveVariables binding a role's filters", () => {
     expect(allVariables).toEqual({ static_0: 3 });
   });
 
+  it("binds the one on each table the caller's where reaches", () => {
+    const { fields, allVariables } = resolve(
+      `query ($w: dbo_productsWhereInput) { dbo_products(where: $w) { name } }`,
+      { [CATEGORIES]: ONE, dbo_categories: { name: { eq: "$session.claims.name" } } },
+      { w: { [CATEGORIES]: { dbo_categories: { category_id: { eq: 7 } } } } },
+      { claims: { name: "tools" } },
+    );
+
+    expect(fields[0]!.roleFilters).toEqual({
+      [CATEGORIES]: { category_id: { eq: "$static_1" } },
+      dbo_categories: { name: { eq: "$static_2" } },
+    });
+    expect(allVariables).toMatchObject({ static_0: 7, static_1: 3, static_2: "tools" });
+  });
+
   it("binds one once, however many fields it holds", () => {
     const { fields, variables } = resolve(
       `{ a: ${CATEGORIES} { category_id } b: ${CATEGORIES} { category_id } }`,

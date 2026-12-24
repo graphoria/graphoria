@@ -162,7 +162,11 @@ export const buildConditions = (
   /** Query name of the table being filtered — resolves its virtual columns. */
   tableName?: string,
   ancestors: readonly QueryPathFrame[] = [],
-  /** Holds the table to the role's filter on it, which itself is built without. */
+  /**
+   * Holds every table a caller's filter reaches to the role's filter on it. Left
+   * out for a role's own filter, which reads the tables it goes through whole:
+   * two that go through each other's table would never end.
+   */
   roleFilters?: RoleFilters,
 ): string => {
   const conditions: string[] = [];
@@ -265,6 +269,7 @@ export const buildConditions = (
         aliasMap,
         fieldName,
         scope,
+        roleFilters,
       );
 
       const existsClause = `EXISTS (

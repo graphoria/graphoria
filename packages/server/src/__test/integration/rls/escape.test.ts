@@ -154,6 +154,109 @@ describe.skipIf(!integrationEnabled)("rls · escape attempts", () => {
         expect(idsOf(response.data?.[taskTags], "task_id")).toEqual([1, 1]);
       });
 
+      // ── A `where` that goes through a relationship ────────────────────────
+
+      // No row of `tasks` is in the answer, but one of an unfiltered table is
+      // there only if a task matches: a condition on tasks 7 and 10, which are
+      // Umbrella's, would say what they hold.
+      const theirs = { [tasks]: { id: { in: [7, 10] } } };
+      const mine = { [tasks]: { id: { in: [6, 7, 10] } } };
+
+      const routes = {
+        list: `query Reach($where: ${taskTags}WhereInput) {
+          ${taskTags}(where: $where) { task_id tag_id }
+        }`,
+        aggregate: `query Reach($where: ${taskTags}WhereInput) {
+          ${taskTags}_aggregate(where: $where, groupBy: [task_id, tag_id]) { key { task_id tag_id } }
+        }`,
+        single: `query Reach($where: ${taskTags}WhereInput) {
+          ${taskTags}_single(where: $where) { task_id tag_id }
+        }`,
+        deep: `query Reach($where: ${taskTags}WhereInput) {
+          ${tags}(where: { ${taskTags}: $where }) { id }
+        }`,
+        nested: `query Reach($where: ${taskTags}WhereInput) {
+          ${tags}(where: { id: { in: [1, 4, 5] } }, orderBy: [{ id: ASC }]) {
+            id ${taskTags}(where: $where) { task_id }
+          }
+        }`,
+      };
+
+      it("matches another tenant's row through a relationship as admin", async () => {
+        const response = await started.context.gql<Record<string, Rows>>(
+          routes.list,
+          { where: theirs },
+          { token: await started.context.tokenFor("admin") },
+        );
+
+        const ids = idsOf(response.data?.[taskTags], "task_id");
+        expect(ids.sort((a, b) => a - b)).toEqual([7, 10]);
+      });
+
+      it("matches no hidden row through a relationship in an inline where", async () => {
+        const response = await asAna<Record<string, Rows>>(
+          `{ ${taskTags}(where: { ${tasks}: { id: { in: [6, 7, 10] } } }) { task_id tag_id } }`,
+        );
+
+        expect(response.data?.[taskTags]).toEqual([{ task_id: 6, tag_id: 4 }]);
+      });
+
+      it("matches no hidden row through a relationship in a variable-supplied where", async () => {
+        const hidden = await asAna<Record<string, Rows>>(routes.list, { where: theirs });
+        const own = await asAna<Record<string, Rows>>(routes.list, { where: mine });
+
+        expect(hidden.data?.[taskTags]).toEqual([]);
+        expect(own.data?.[taskTags]).toEqual([{ task_id: 6, tag_id: 4 }]);
+      });
+
+      it("matches no hidden row through a relationship in an aggregate's where", async () => {
+        const hidden = await asAna<Record<string, Rows>>(routes.aggregate, { where: theirs });
+        const own = await asAna<Record<string, Rows>>(routes.aggregate, { where: mine });
+
+        expect(hidden.data?.[`${taskTags}_aggregate`]).toEqual([]);
+        expect(own.data?.[`${taskTags}_aggregate`]).toEqual([{ key: { task_id: 6, tag_id: 4 } }]);
+      });
+
+      it("matches no hidden row through a relationship in the _single field's where", async () => {
+        const hidden = await asAna(routes.single, { where: theirs });
+        const own = await asAna(routes.single, { where: mine });
+
+        expect(hidden.errors).toBeUndefined();
+        expect(hidden.data?.[`${taskTags}_single`]).toBeNull();
+        expect(own.data?.[`${taskTags}_single`]).toEqual({ task_id: 6, tag_id: 4 });
+      });
+
+      it("matches no hidden row two relationships deep in a where", async () => {
+        const hidden = await asAna<Record<string, Rows>>(routes.deep, { where: theirs });
+        const own = await asAna<Record<string, Rows>>(routes.deep, { where: mine });
+
+        expect(hidden.data?.[tags]).toEqual([]);
+        expect(own.data?.[tags]).toEqual([{ id: 4 }]);
+      });
+
+      it("matches no hidden row through a relationship in a nested selection's where", async () => {
+        const response = await asAna<Record<string, Rows>>(routes.nested, { where: mine });
+
+        expect(response.data?.[tags]).toEqual([
+          { id: 1, [taskTags]: [] },
+          { id: 4, [taskTags]: [{ task_id: 6 }] },
+          { id: 5, [taskTags]: [] },
+        ]);
+      });
+
+      it("matches no hidden row through the self-referential relationship", async () => {
+        // Users 2 and 3 report to ana, and the role reads only her own row.
+        const query = `{ ${users}(where: { ${users}_list: { id: { in: [2, 3] } } }) { id } }`;
+        const [hidden, all] = [
+          await asAna<Record<string, Rows>>(query),
+          await asAdmin<Record<string, Rows>>(query),
+        ];
+
+        expect(hidden.errors).toBeUndefined();
+        expect(hidden.data?.[users]).toEqual([]);
+        expect(idsOf(all.data?.[users])).toEqual([1]);
+      });
+
       // ── Reaching the table through a relationship instead of its root ─────
 
       it("applies the filter to a table reached through a relationship", async () => {

@@ -285,6 +285,7 @@ anonymous: {
 
 - Filters are applied server-side — clients cannot bypass them
 - Role-based filters are AND-ed with user-provided `where` clauses
+- A user-provided `where` that goes through a relationship matches only the related rows the role can read. A role's own `filter` goes through one as you wrote it: the filter on the related table does not narrow it
 - Missing session variables throw clear errors at runtime
 - Every name a permission uses is resolved at boot — see below
 
@@ -345,9 +346,11 @@ The `filter` and `orderBy` fields are **optional** — existing configs without 
 For a role with a row `filter`, a query can return fewer rows than it did, with no error. The query of an operation can too, because it runs as its caller's role.
 
 - A `where` sent whole in a variable (`where: $where`) was ignored beside the `filter`, and so was a condition on a column or relationship that the `filter` also names. Both now narrow the result.
+- A `where` that goes through a relationship matched every related row. It now matches only the ones the role can read.
 
 These requests now fail with a `400`:
 
+- A `where` that goes through a relationship to a table whose `filter` reads a claim, when the caller's token does not carry it.
 - A plain value where a column's filter belongs, sent in a variable: `{ "id": 5 }` instead of `{ "id": { "eq": 5 } }`. It was ignored, so every row came back.
 
 ---
