@@ -266,15 +266,23 @@ describe("a caller's where through a relationship", () => {
     );
   });
 
-  // A variable whose name starts with `static_` is left as it is, so the tables
-  // its value reaches are not known when the role's filters are bound.
-  it("is refused where the filter it needs was not bound", async () => {
+  it("takes a variable whose name starts like the ones the server gives", async () => {
     const query =
       "query ($static_w: main_ownersWhereInput) { rows: main_owners(where: $static_w) { id } }";
 
-    await expect(ask("member", query, { static_w: { main_tasks: {} } })).rejects.toThrow(
-      'The role\'s filter on "main_tasks" is not bound',
-    );
+    expect(await ask("member", query, { static_w: { main_tasks: {} } })).toEqual([{ id: 1 }]);
+  });
+
+  // The filter on the tasks binds a 1, which the owner's `id` would equal.
+  it.each(["w", "static_w"])("reads no bound value by its name, in $%s", async (name) => {
+    const query = `query ($${name}: main_ownersWhereInput) {
+      main_tasks(where: { id: { eq: 1 } }) { id }
+      rows: main_owners(where: $${name}) { id }
+    }`;
+
+    for (const bound of ["$static_0", "$static_1", "$static_2"]) {
+      expect(await ask("member", query, { [name]: { id: { eq: bound } } })).toEqual([]);
+    }
   });
 
   it("leaves the role's own filter as its operator wrote it", async () => {
