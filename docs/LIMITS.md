@@ -311,6 +311,33 @@ it fails with a fixed limit no setting raises:
 Query too complex: fragments expand to more than 50000 selections
 ```
 
+The values in a query's arguments are bounded too, whether or not `MAX_QUERY_COST` is set. Any number
+of fields can use the same variable, so a few kilobytes can describe a statement with hundreds of
+thousands of parameters, and no other request is answered while it is built. The arguments of a
+caller's query may hold at most 10 000 values: each item of a list, each condition, and each
+relationship a `where` goes through, counted every time a field uses it. So one `in` list can hold
+10 000 items, and five fields can share one of 2 000. Past that the query fails with a fixed limit
+no setting raises:
+
+```
+Query too complex: its arguments hold more than 10000 values
+```
+
+A database can stop sooner: SQL Server takes at most 2 100 parameters in one statement.
+
+The queries of operations, cron jobs and hooks are exempt, as they are from depth, page size and
+cost. An operation that takes a list from its caller can bound it in its `input`:
+
+```typescript
+input: z.object({ ids: z.array(z.number().int()).max(500) });
+```
+
+### Upgrading from 0.8.4
+
+The bound on the values a query's arguments hold is new. A client that sends more than 10 000 of them,
+such as an `in` list of 20 000 ids, must split them over several requests or call an
+[operation](./OPERATIONS.md) that takes the list.
+
 ## Connection pool bounds
 
 Not one of the five, but the same failure they defend against arrives through the pool. A database

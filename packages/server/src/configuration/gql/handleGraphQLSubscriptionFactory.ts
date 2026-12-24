@@ -5,6 +5,7 @@ import type { SubscriptionContext } from "../../subscriptions";
 import type { SessionContext } from "../../utils/sessionVariables";
 
 import { analyzeQuery } from "../../analyzeQuery";
+import { assertArgumentValues } from "../../analyzeQuery/argumentLimit";
 import { resolveOperationSelections, selectOperation } from "../../analyzeQuery/resolveSelections";
 import { resolveVariables } from "../../analyzeQuery/resolveVariables";
 import { assertVariableFields } from "../../analyzeQuery/variableFields";
@@ -163,6 +164,7 @@ const handleGraphQLSubscriptionFactory = (
             schemaEntity,
           );
           assertVariableFields(schemaEntity.schema, operation.variableDefinitions, variables ?? {});
+          assertArgumentValues(operation, variables ?? {});
           resolved = resolveVariables(operation, variables || {}, session, false, schemaEntity);
         } catch (error) {
           ws.send(

@@ -189,7 +189,8 @@ export const buildConditions = (
 
   const whereArg = resolveVariable<Record<string, object> | null | undefined>(whereArgs, variables);
 
-  for (const [fieldName, value] of Object.entries(whereArg ?? {})) {
+  // A text sent in a variable is no filter, and has an entry for each character.
+  for (const [fieldName, value] of Object.entries(isString(whereArg) ? {} : (whereArg ?? {}))) {
     if (isOperatorObject(value)) {
       for (const [operator, operand] of Object.entries(value)) {
         // All values are now variable references (e.g., "$varName" or ["$var1", "$var2"])
