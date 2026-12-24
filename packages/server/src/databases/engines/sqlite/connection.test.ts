@@ -142,7 +142,7 @@ describe("executeQuery", () => {
     delete databasesConnections[db.name];
   });
 
-  it("binds $n by name, whatever order and however often it appears", async () => {
+  it("binds each $n, whatever order and however often it appears", async () => {
     const rows = await executeQuery("SELECT $2 AS b, $1 AS a, $1 AS again", db, definitions, {
       x: 1,
       y: "two",
@@ -158,6 +158,39 @@ describe("executeQuery", () => {
     });
 
     expect(rows).toEqual([{ literal: "$1", bound: 7 }]);
+  });
+
+  // Every item of a filter's list is a placeholder of its own, and the length is
+  // the caller's choice.
+  it("prepares and binds a long list in time that grows with its length", async () => {
+    const fastestOf5 = async (length: number) => {
+      const items = Array.from({ length }, (_, index) => ({
+        name: `static_${index}`,
+        type: "Int",
+        required: true,
+      }));
+      const values = Object.fromEntries(items.map(({ name }, index) => [name, index]));
+      const list = items.map((_, index) => `$${index + 1}`).join(", ");
+      let fastest = Infinity;
+
+      for (let run = 0; run < 5; run++) {
+        const start = performance.now();
+        const rows = await executeQuery(
+          `SELECT ${run} AS run WHERE 7 IN (${list})`,
+          db,
+          items,
+          values,
+        );
+        fastest = Math.min(fastest, performance.now() - start);
+        expect(rows).toEqual([{ run }]);
+      }
+
+      return fastest;
+    };
+
+    const short = await fastestOf5(5_000);
+
+    expect(await fastestOf5(20_000)).toBeLessThan(short * 8);
   });
 
   it("parses the JSON text json_object() returns", async () => {

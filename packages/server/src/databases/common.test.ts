@@ -457,6 +457,60 @@ describe("buildWhereClauseFp", () => {
     });
   });
 
+  // A lookup that scans the definitions makes a list of twice the length take four
+  // times as long, on the event loop.
+  describe("a long list", () => {
+    const LENGTH = 2_000;
+    const names = Array.from({ length: LENGTH }, (_, index) => `static_${index}`);
+    const refs = names.map((name) => `$${name}`);
+
+    const counted = () => {
+      const reads = { count: 0 };
+      const definitions = names.map((name) => ({
+        type: "Int",
+        required: false,
+        defaultValue: true,
+        get name() {
+          reads.count++;
+          return name;
+        },
+      }));
+      return { definitions: definitions as VariableDefinition[], reads };
+    };
+
+    const build = (definitions: VariableDefinition[], where: object) =>
+      buildWhereClauseFp("pg")(
+        stubEntities(),
+        definitions,
+        {},
+        field({ where }),
+        "t1",
+        null,
+        null,
+        0,
+        {},
+      );
+
+    it("reads each definition once, however many items it holds", () => {
+      const { definitions, reads } = counted();
+
+      expect(build(definitions, { id: { in: refs } })).toEndWith(", $1999, $2000)");
+      expect(reads.count).toBe(LENGTH);
+    });
+
+    it("reads each definition once for as many null checks and directives", () => {
+      const { definitions, reads } = counted();
+      const checks = Object.fromEntries(names.map((name, i) => [name, { is_null: refs[i] }]));
+
+      expect(build(definitions, checks)).toEndWith('t1."static_1999" IS NULL');
+      for (const ref of refs) {
+        const directives = [{ name: "include", arguments: { if: ref } }];
+        expect(filterBasedOnDirective({ name: "id", directives }, definitions, {})).toBe(true);
+      }
+      expect(reads.count).toBe(LENGTH);
+    });
+  });
+
   describe("empty input", () => {
     it("returns '' when no where args and no parent join", () => {
       const sql = buildWhereClauseFp("pg")(

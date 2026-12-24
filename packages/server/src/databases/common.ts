@@ -10,7 +10,7 @@ import { isTypename } from "../analyzeQuery/metaFields";
 import { FILTER_OPERATORS } from "../config/types/auth";
 import { isAscii } from "../utils/isAscii";
 import { fitsCodePage, sqlCollationCodePage } from "./core/codePage";
-import { mappingDbTypeCharVar } from "./core/placeholders";
+import { mappingDbTypeCharVar, variablePosition } from "./core/placeholders";
 import { applyDirectives } from "./directives";
 import { SqlTypeCategory, categorizeSqlType } from "./sqlTypeUtils";
 import { columnFieldName } from "./transformers/graphqlName";
@@ -86,6 +86,11 @@ export const recordValueReads = <T>(build: () => T): { built: T; reads: Map<stri
 // `is_null: false` behave exactly like `is_null: true`. Resolve the real boolean.
 const NULL_CHECK_OPERATORS = new Set(["is_null", "is_not_null", "not_null"]);
 
+const definitionOf = (
+  definitions: VariableDefinition[],
+  name: string,
+): VariableDefinition | undefined => definitions[variablePosition(definitions, name) ?? -1];
+
 const resolveBooleanOperand = (
   operand: unknown,
   variables: Record<string, unknown>,
@@ -100,7 +105,7 @@ const resolveBooleanOperand = (
   // so fall back to the definition's defaultValue for hoisted literals.
   return name in variables
     ? Boolean(value)
-    : Boolean(variablesDefinition.find((v) => v.name === name)?.defaultValue);
+    : Boolean(definitionOf(variablesDefinition, name)?.defaultValue);
 };
 
 // Helper to convert variable reference to positional placeholder
@@ -110,10 +115,9 @@ const toPositionalPlaceholder = (
   dbType: DatabaseType,
 ): string | null => {
   if (isString(value) && value.startsWith("$")) {
-    const varName = value.substring(1);
-    const index = variablesDefinition.findIndex((v) => v.name === varName);
-    if (index >= 0) {
-      return `${mappingDbTypeCharVar[dbType]}${index + 1}`;
+    const position = variablePosition(variablesDefinition, value.substring(1));
+    if (position !== undefined) {
+      return `${mappingDbTypeCharVar[dbType]}${position + 1}`;
     }
   }
   return null;
@@ -866,7 +870,7 @@ export const filterBasedOnDirective = (
       if (isString(valueOfSkipDirective) && valueOfSkipDirective.startsWith("$")) {
         const variableName = valueOfSkipDirective.substring(1);
 
-        const variableDefinition = variablesDefinition.find((v) => v.name === variableName);
+        const variableDefinition = definitionOf(variablesDefinition, variableName);
 
         if (!variableDefinition) {
           throw new Error(`Variable ${variableName} not found`);
@@ -888,7 +892,7 @@ export const filterBasedOnDirective = (
       if (isString(valueOfIncludeDirective) && valueOfIncludeDirective.startsWith("$")) {
         const variableName = valueOfIncludeDirective.substring(1);
 
-        const variableDefinition = variablesDefinition.find((v) => v.name === variableName);
+        const variableDefinition = definitionOf(variablesDefinition, variableName);
 
         if (!variableDefinition) {
           throw new Error(`Variable ${variableName} not found`);
@@ -922,7 +926,7 @@ export const filterBasedOnDirective = (
       const resolvedValues = items.map((item) => {
         if (isString(item) && item.startsWith("$")) {
           const variableName = item.substring(1);
-          const variableDefinition = variablesDefinition.find((v) => v.name === variableName);
+          const variableDefinition = definitionOf(variablesDefinition, variableName);
 
           if (!variableDefinition) {
             throw new Error(`Variable ${variableName} not found`);
