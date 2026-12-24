@@ -66,6 +66,11 @@ export interface VariableDefinition {
   type: string;
   required: boolean;
   defaultValue?: unknown;
+  /**
+   * SQL Server only: the types of the columns a filter compares the value with,
+   * where the server converts a value to one (`settleFilterValues`).
+   */
+  comparedWith?: string[];
 }
 
 /**

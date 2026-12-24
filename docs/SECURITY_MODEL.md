@@ -147,7 +147,7 @@ Server instances and SQLite files — not mocks — on a two-tenant fixture wher
 appearing in the other's response is the failure condition. The suites live in
 `packages/server/src/__test/integration/rls/` and run with `bun run test:integration`.
 
-Eighty-nine cases per engine, three hundred and fifty-six in total. Each is listed against the
+Ninety-one cases per engine, three hundred and sixty-four in total. Each is listed against the
 claim it holds.
 
 ### C1 — A role's row filter reaches every read of the table
@@ -192,8 +192,9 @@ hidden one matches.
 
 The role filter and the caller's `where` are combined, never substituted. The database may test the
 caller's condition first, so one that fails on some rows would tell of a hidden row by its error:
-such a `like` pattern is refused before any row is read, and SQL Server compares a number with a text
-column as text, where it would quote the row's own text in the error.
+such a `like` pattern is refused before any row is read. SQL Server compares a number with a text
+column as text, where it would quote the row's own text in the error, and converts a text to the type
+of the column it is compared with before it reads a row.
 
 | Test (`escape.test.ts`)                                                      |
 | ---------------------------------------------------------------------------- |
@@ -206,6 +207,8 @@ column as text, where it would quote the row's own text in the error.
 | tells nothing of a hidden row by a like pattern that ends in a backslash     |
 | tells nothing of a hidden row by a like pattern too long to match            |
 | tells nothing of a hidden row by a number compared with a text               |
+| tells nothing of a hidden row by a text that is no date                      |
+| tells nothing of a hidden row by a text too long for its decimal column      |
 
 ### C3 — A withheld column cannot be read sideways
 

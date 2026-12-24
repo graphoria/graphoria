@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 
-import type { SelectionAnalysis } from "../analyzeQuery/types";
+import type { SelectionAnalysis, VariableDefinition } from "../analyzeQuery/types";
 import type { MergedEntities } from "../configuration/getSchemas/mergeEntities";
 import type { DatabaseType } from "../types/configuration";
 
@@ -15,11 +15,19 @@ const table = (type: DatabaseType) => ({
     { name: "title", dataType: "nvarchar" },
     { name: "opening hours", fieldName: "opening_hours", dataType: "varchar" },
     { name: "label", dataType: "string", virtual: true, expression: "'a'" },
+    { name: "due", dataType: "date" },
+    { name: "token", dataType: "uniqueidentifier" },
+    { name: "body", dataType: "xml" },
+    { name: "budget", dataType: "decimal", numericType: "decimal(12,2)" },
+    { name: "total", dataType: "Decimal(10, 2)", virtual: true, expression: "1" },
+    { name: "closed", dataType: "datetime", virtual: true, expression: "1" },
+    { name: "opened", dataType: "date", virtual: true, expression: "1" },
+    { name: "odd", dataType: "int; DROP TABLE tasks", virtual: true, expression: "1" },
   ],
 });
 
-/** The values of a request, as they are bound where `where` filters the tasks. */
-const settled = (
+/** A request whose `where` filters the tasks: its values as they are bound, and its definitions. */
+const settle = (
   type: DatabaseType,
   where: object,
   values: Record<string, unknown>,
@@ -27,14 +35,30 @@ const settled = (
 ) => {
   const bound = { ...values };
   const queriesMap = { tasks: table(type), owners: table(type) };
-
-  settleFilterValues(
+  const sent = Object.keys(values).map((name): VariableDefinition => ({
+    name,
+    type: "String",
+    required: false,
+  }));
+  const variables = settleFilterValues(
     [field] as SelectionAnalysis[],
     queriesMap as unknown as MergedEntities["queriesMap"],
+    sent,
     bound,
   );
-  return bound;
+
+  return { bound, sent, variables };
 };
+
+const settled = (...request: Parameters<typeof settle>) => settle(...request).bound;
+
+/** The column types each value of a request is compared with, by its variable. */
+const compared = (...request: Parameters<typeof settle>) =>
+  Object.fromEntries(
+    settle(...request).variables.flatMap(({ name, comparedWith }) =>
+      comparedWith ? [[name, comparedWith]] : [],
+    ),
+  );
 
 describe("a like pattern", () => {
   const like = { title: { like: "$text" } };
@@ -113,13 +137,80 @@ describe("a number or a boolean sent for a text column", () => {
   });
 
   it("stays as it is for a column of another type, and where it is a null check", () => {
-    const where = { id: { eq: "$count" }, title: { is_null: "$yes", is_not_null: "$yes" } };
+    const where = {
+      id: { eq: "$count" },
+      total: { eq: "$half" },
+      title: { is_null: "$yes", is_not_null: "$yes" },
+    };
 
     expect(settled("mssql", where, values)).toEqual(values);
   });
 
   it.each(["pg", "mysql", "sqlite"] as const)("stays as it is on %s", (type) => {
     expect(settled(type, { title: { eq: "$count" } }, values)).toEqual(values);
+  });
+});
+
+describe("a value compared with a column that is no text", () => {
+  const values = { a: "1", b: "2" };
+
+  it.each([
+    ["a column", { due: { gte: "$a" } }, { a: ["date"] }],
+    [
+      "a list",
+      { token: { in: ["$a", "$b"] } },
+      { a: ["uniqueidentifier"], b: ["uniqueidentifier"] },
+    ],
+    ["a range", { id: { between: ["$a", "$b"] } }, { a: ["int"], b: ["int"] }],
+    ["two columns", { due: { eq: "$a" }, id: { neq: "$a" } }, { a: ["date", "int"] }],
+    ["a related table", { owners: { due: { eq: "$a" } } }, { a: ["date"] }],
+    ["a decimal column", { budget: { gt: "$a" } }, { a: ["decimal(12,2)"] }],
+    ["a virtual column", { opened: { gt: "$a" } }, { a: ["date"] }],
+  ])("is noted with the column's type on SQL Server: %s", (_case, where, types) => {
+    expect(compared("mssql", where, values)).toEqual(types);
+  });
+
+  // Its expression may return more than the type its operator wrote holds.
+  it("is noted with the widest type of its kind for a virtual column", () => {
+    const where = { total: { gt: "$a" }, closed: { gt: "$b" } };
+
+    expect(compared("mssql", where, values)).toEqual({ a: ["decimal(38)"], b: ["datetime2"] });
+  });
+
+  // The SQL and the definitions of one request serve the next of the same layout.
+  it.each([5, true, null, undefined])("is noted whatever it holds: %p", (a) => {
+    expect(compared("mssql", { due: { eq: "$a" } }, { a })).toEqual({ a: ["date"] });
+  });
+
+  it("is noted in a nested selection", () => {
+    const nested = { name: "tasks", arguments: { where: { due: { eq: "$b" } } }, selections: [] };
+    const field = { name: "owners", arguments: {}, selections: [nested] };
+
+    expect(compared("mssql", {}, values, field)).toEqual({ b: ["date"] });
+  });
+
+  it.each([
+    ["a text column", { title: { eq: "$a" } }],
+    ["a pattern, which compares the column as text", { id: { like: "$a" } }],
+    ["a null check", { due: { is_null: "$a" } }],
+    ["a type no text compares with", { body: { eq: "$a" } }],
+    ["a type that is not one", { odd: { eq: "$a" } }],
+    ["a column the table lacks", { gone: { eq: "$a" } }],
+  ])("is not noted beside %s", (_case, where) => {
+    expect(compared("mssql", where, values)).toEqual({});
+  });
+
+  it("leaves the definitions it was given as they are", () => {
+    const { sent, variables } = settle("mssql", { due: { eq: "$a" } }, values);
+
+    expect(variables).not.toBe(sent);
+    expect(sent.some((definition) => "comparedWith" in definition)).toBe(false);
+  });
+
+  it.each(["pg", "mysql", "sqlite"] as const)("is not noted on %s", (type) => {
+    const { sent, variables } = settle(type, { due: { eq: "$a" } }, values);
+
+    expect(variables).toBe(sent);
   });
 });
 

@@ -661,13 +661,15 @@ export const resolveVariables = (
   const finalVarDefs = resolvedVarDefs.length > 0 ? resolvedVarDefs : operation.variables!;
   const values = { ...allVariables, ...sink.runtimeVariables };
 
-  if (entities) settleFilterValues(fields, entities.queriesMap, values);
+  // Appended, never reordered: the builders emit `$n` from a definition's
+  // index in this list, and the driver binds it from the same list.
+  const definitions = [...finalVarDefs, ...sink.generatedVariables];
 
   return {
     fields,
-    // Appended, never reordered: the builders emit `$n` from a definition's
-    // index in this list, and the driver binds it from the same list.
-    variables: [...finalVarDefs, ...sink.generatedVariables],
+    variables: entities
+      ? settleFilterValues(fields, entities.queriesMap, definitions, values)
+      : definitions,
     allVariables: values,
   };
 };
