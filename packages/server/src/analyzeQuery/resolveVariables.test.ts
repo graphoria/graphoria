@@ -2,8 +2,11 @@ import { describe, expect, it } from "bun:test";
 import { parse } from "graphql";
 
 import type { FieldNode, OperationDefinitionNode } from "graphql";
+import type { SessionContext } from "../utils/sessionVariables";
 import type { OperationAnalysis, VariableDefinition } from "./types";
 
+import { StoreMSSQL } from "../__test/dataset/store";
+import { analyzeQuery } from "./index";
 import {
   buildFinalVariables,
   extractRuntimePrimitivesToVariables,
@@ -1316,6 +1319,102 @@ describe("resolveVariables", () => {
 
     // Deep equality — nothing mutated
     expect(operation).toEqual(snapshot);
+  });
+});
+
+describe("resolveVariables binding a role's filters", () => {
+  const entitiesWith = (filters: Record<string, object>) => ({
+    ...StoreMSSQL,
+    queriesMap: {
+      ...StoreMSSQL.queriesMap,
+      ...Object.fromEntries(
+        Object.entries(filters).map(([name, filter]) => [
+          name,
+          { ...StoreMSSQL.queriesMap[name]!, rolePermission: { filter } },
+        ]),
+      ),
+    },
+  });
+
+  const resolve = (
+    query: string,
+    filters: Record<string, object>,
+    variables: Record<string, unknown> = {},
+    session?: SessionContext,
+  ) => {
+    const entities = entitiesWith(filters);
+    const [operation] = analyzeQuery(query, entities).operations;
+    return resolveVariables(operation!, variables, session, false, entities);
+  };
+
+  const CATEGORIES = "dbo_product_categories";
+  const ONE = { category_id: { eq: 3 } };
+
+  it("keeps it apart from the caller's where", () => {
+    const { fields, allVariables } = resolve(
+      "{ dbo_products(where: { product_id: { eq: 1 } }) { name } }",
+      { dbo_products: { product_id: { eq: 2 } } },
+    );
+
+    expect(fields[0]).toMatchObject({
+      arguments: { where: { product_id: { eq: "$static_0" } } },
+      roleFilters: { dbo_products: { product_id: { eq: "$static_1" } } },
+    });
+    expect(allVariables).toMatchObject({ static_0: 1, static_1: 2 });
+  });
+
+  it.each([
+    ["a relationship's field", `{ dbo_products { ${CATEGORIES} { category_id } } }`],
+    [
+      "a relationship's field in a single row",
+      `{ dbo_products_single { ${CATEGORIES} { category_id } } }`,
+    ],
+  ])("binds the one on %s", (_case, query) => {
+    const { fields, allVariables } = resolve(query, { [CATEGORIES]: ONE });
+
+    expect(fields[0]).not.toHaveProperty("roleFilters");
+    expect(fields[0]!.selections![0]!.roleFilters).toEqual({
+      [CATEGORIES]: { category_id: { eq: "$static_0" } },
+    });
+    expect(allVariables).toEqual({ static_0: 3 });
+  });
+
+  it("binds the one on each table the caller's where reaches", () => {
+    const { fields, allVariables } = resolve(
+      `query ($w: dbo_productsWhereInput) { dbo_products(where: $w) { name } }`,
+      { [CATEGORIES]: ONE, dbo_categories: { name: { eq: "$session.claims.name" } } },
+      { w: { [CATEGORIES]: { dbo_categories: { category_id: { eq: 7 } } } } },
+      { claims: { name: "tools" } },
+    );
+
+    expect(fields[0]!.roleFilters).toEqual({
+      [CATEGORIES]: { category_id: { eq: "$static_1" } },
+      dbo_categories: { name: { eq: "$static_2" } },
+    });
+    expect(allVariables).toMatchObject({ static_0: 7, static_1: 3, static_2: "tools" });
+  });
+
+  it("binds one once, however many fields it holds", () => {
+    const { fields, variables } = resolve(
+      `{ a: ${CATEGORIES} { category_id } b: ${CATEGORIES} { category_id } }`,
+      { [CATEGORIES]: { category_id: { in: "$session.claims.ids" } } },
+      {},
+      { claims: { ids: [3, 4] } },
+    );
+
+    const roleFilters = { [CATEGORIES]: { category_id: { in: ["$static_0", "$static_1"] } } };
+    expect(fields.map((field) => field.roleFilters)).toEqual([roleFilters, roleFilters]);
+    expect(variables.map(({ name }) => name)).toEqual(["static_0", "static_1"]);
+  });
+
+  it("binds none the operation does not read", () => {
+    const { fields, variables } = resolve("{ dbo_products { name } }", {
+      [CATEGORIES]: ONE,
+      dbo_categories: { name: { eq: "$session.claims.name" } },
+    });
+
+    expect(fields[0]).not.toHaveProperty("roleFilters");
+    expect(variables).toEqual([]);
   });
 });
 

@@ -550,6 +550,12 @@ describe("websocketHandlerFactory table subscriptions on two sockets", () => {
       'Requested page size of 5000 exceeds the maximum allowed page size of 1000 (field: "main_items"). Raise MAX_PAGE_SIZE to allow larger pages.',
     ],
     [
+      "its arguments hold too many values",
+      `subscription { main_items(where: { id: { in: [${Array.from({ length: 10_001 }, (_, id) => id).join(", ")}] } }) { id } }`,
+      false,
+      "Query too complex: its arguments hold more than 10000 values",
+    ],
+    [
       "the first query fails",
       "subscription { main_items { id name } }",
       true,
