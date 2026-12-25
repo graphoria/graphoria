@@ -123,7 +123,7 @@ Config-authoring types + helpers live in `packages/server/src/config/` (exposed 
 - **`Fp` suffix** = curried factory. `buildWhereClauseFp("pg")` returns the PG-specialized variant. The non-suffixed export (`buildWhereClausePG`) is just `buildWhereClauseFp("pg")` evaluated. When adding a database-aware helper, follow the same pattern.
 - **Files**: `camelCase.ts` or `kebab-case.ts`. Tests adjacent to source as `*.test.ts`. Tests live in `bun:test` (`import { describe, it, expect } from "bun:test"`).
 - **Types**: `PascalCase`. Functions: `camelCase`. Constants: `SCREAMING_SNAKE_CASE` for compile-time, `camelCase` for runtime.
-- **Imports**: ordered `react → third-party → types → local`. Run `bun run format` (oxfmt) to apply. Don't hand-sort.
+- **Imports**: ordered `react → third-party → types → local`, by hand: `bun run format` (`bun fmt`) does not sort them.
 - **Strict TypeScript**. Avoid `any`; if forced, comment why. `as unknown as X` is a yellow flag — usually means a real type contract is being papered over.
 - **Comments policy**: write none by default. Only when WHY is non-obvious — invariants, hidden constraints, workarounds. Don't restate WHAT.
 - **Comparisons of secrets**: always `crypto.timingSafeEqual` (see `safeCompare` in `jwt.ts` / `paseto.ts`).

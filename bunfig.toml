@@ -4,6 +4,10 @@ bun = true
 [test]
 preload = ["./packages/react/happydom.ts"]
 
+# The tree is formatted with oxfmt's defaults: 100 columns, where Prettier's are 80.
+[fmt]
+flavor = "oxfmt"
+
 # On top of .oxlintrc.json. oxlint has no such rule for bun:test.
 [lint.rules]
 "bun:test/valid-expect" = "error"

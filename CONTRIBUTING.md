@@ -106,7 +106,7 @@ Environment variables:
 
 ### Imports
 
-Order is `react → third-party → types → local`. Run `bun run format` to apply via [`oxfmt`](https://oxc.rs/docs/guide/usage/formatter).
+Order is `react → third-party → types → local`. Keep it by hand: `bun run format`, which runs [`bun fmt`](https://bun.com/docs/format), does not sort imports.
 
 ### Comments
 
