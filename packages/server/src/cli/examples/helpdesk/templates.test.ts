@@ -9,7 +9,7 @@ import {
   seedSchema,
   type ProjectValues,
 } from "../core";
-import { typeCheckScaffold } from "../../__test/tscHarness";
+import { typeCheckScaffold } from "../../__test/typeCheckHarness";
 import { renderProject, sampleQuery } from "./templates";
 
 const DATABASE_TYPES: readonly DatabaseType[] = ["pg", "mysql", "mssql", "sqlite"];
