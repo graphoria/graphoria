@@ -391,6 +391,23 @@ describe("graphoria codegen", () => {
     expect(await ls(join(dir, "unused"))).toEqual([]);
   }, 30_000);
 
+  it("writes the same files whatever the project's own bunfig.toml says of formatting", async () => {
+    const dir = await project();
+    const outputs = async () =>
+      Promise.all(
+        [".graphoria/schemas/schema_reader.graphql", "graphoria-env.d.ts"].map((path) =>
+          Bun.file(join(dir, path)).text(),
+        ),
+      );
+
+    expect(codegen(dir).exitCode).toBe(0);
+    const before = await outputs();
+    await writeFile(join(dir, "bunfig.toml"), "[fmt]\nuseTabs = true\nprintWidth = 40\n");
+    expect(codegen(dir, [], { BUN_OPTIONS: "--config=bunfig.toml" }).exitCode).toBe(0);
+
+    expect(await outputs()).toEqual(before);
+  }, 30_000);
+
   it("warns once that it ignores SCHEMAS_OUTPUT_DIR, and writes under OUTPUT_DIR", async () => {
     const dir = await project();
 
