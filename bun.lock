@@ -15,7 +15,7 @@
       "name": "@graphoria/ai",
       "version": "0.8.2",
       "dependencies": {
-        "@anthropic-ai/sdk": "^1.23.0",
+        "@anthropic-ai/sdk": "^1.25.0",
         "@cfworker/json-schema": "^4.1.9",
         "@modelcontextprotocol/server": "^2.6.0",
         "graphql": "^17.1.0",
@@ -164,7 +164,7 @@
 
     "@ai-sdk/vue": ["@ai-sdk/vue@4.0.195", "", { "dependencies": { "@ai-sdk/provider-utils": "5.0.92", "ai": "7.1.5", "swrv": "^1.2.0" }, "peerDependencies": { "vue": "^3.3.4" } }, "sha512-eq3YiXdtlBd8uqdDkLYkTw6AqZfFT38gFdh57gb4B0ws6MHIuDZcwTanjNn1ai8DSdrOJOFTdDoqkGGt+cFqDg=="],
 
-    "@anthropic-ai/sdk": ["@anthropic-ai/sdk@1.23.0", "", { "dependencies": { "@opentelemetry/api": "^1.4.1", "json-schema-to-ts": "^3.1.1", "standardwebhooks": ">=1.0.0 <1.4.0" }, "peerDependencies": { "zod": "^3.25.0 || ^4.0.0" }, "optionalPeers": ["zod"], "bin": { "anthropic-ai-sdk": "bin/cli" } }, "sha512-R0eEORr+MLywbXVkUHniDBcCpsan3kLsBrgTS9UUkrCXpO63ZNkN45CfbfRYGZQb47bg2tsBkjYESmUgxJad9A=="],
+    "@anthropic-ai/sdk": ["@anthropic-ai/sdk@1.25.0", "", { "dependencies": { "@opentelemetry/api": "^1.4.1", "json-schema-to-ts": "^3.1.1", "standardwebhooks": ">=1.0.0 <1.4.0" }, "peerDependencies": { "zod": "^3.25.0 || ^4.0.0" }, "optionalPeers": ["zod"], "bin": { "anthropic-ai-sdk": "bin/cli" } }, "sha512-+PBRxK7amKUKyBpP32pyTOZlStogmvBf36RBeBK5osjWmpCupq9Z6FrdN+UiIR6+KdwbCR6196UWH9YOJAiuQQ=="],
 
     "@azure-rest/core-client": ["@azure-rest/core-client@2.7.0", "", { "dependencies": { "@azure/abort-controller": "^2.1.2", "@azure/core-auth": "^1.10.0", "@azure/core-rest-pipeline": "^1.24.0", "@azure/core-tracing": "^1.3.0", "@typespec/ts-http-runtime": "^0.3.0", "tslib": "^2.6.2" } }, "sha512-rL0lJqh1E8HLXNgjIw8cRyGAV/v+m6p1xRu/8OhsnmN8XHhwkyYJkAoGM+zrew96v7jZYPmVfy7pv7v4Iccfsg=="],
 
