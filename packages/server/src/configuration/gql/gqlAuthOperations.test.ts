@@ -92,22 +92,22 @@ describe("handleAuthMeQuery", () => {
 });
 
 describe("handleAuthMutation — enabled guard", () => {
-  it("throws when auth is disabled", () => {
+  it("throws when auth is disabled", async () => {
     const field: SelectionAnalysis = {
       name: "auth_login",
       arguments: { username: "a", password: "b" },
     };
-    expect(
+    await expect(
       handleAuthMutation(field, {}, { enabled: false } as Auth, fakeReq, undefined),
     ).rejects.toThrow("Authentication is not enabled");
   });
 
-  it("throws when auth is null", () => {
+  it("throws when auth is null", async () => {
     const field: SelectionAnalysis = {
       name: "auth_login",
       arguments: { username: "a", password: "b" },
     };
-    expect(handleAuthMutation(field, {}, null, fakeReq, undefined)).rejects.toThrow(
+    await expect(handleAuthMutation(field, {}, null, fakeReq, undefined)).rejects.toThrow(
       "Authentication is not enabled",
     );
   });

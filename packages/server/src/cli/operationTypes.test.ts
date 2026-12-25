@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { format } from "oxfmt";
 
+import { formatGenerated } from "../utils/formatGenerated";
 import { EMPTY_OPERATION_TYPES, renderOperationTypes, typeOfSchema } from "./operationTypes";
 
 process.env.ADMIN_SECRET ??= "test-admin-secret";
@@ -66,7 +66,7 @@ describe("renderOperationTypes", () => {
 
   it("writes init's file, never an empty interface, with no operation to type", async () => {
     expect(renderOperationTypes({})).toBe(EMPTY_OPERATION_TYPES);
-    expect((await format("graphoria-env.d.ts", EMPTY_OPERATION_TYPES)).code).toBe(
+    expect(await formatGenerated("graphoria-env.d.ts", EMPTY_OPERATION_TYPES)).toBe(
       EMPTY_OPERATION_TYPES,
     );
   });

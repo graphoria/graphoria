@@ -25,9 +25,9 @@
     "build:react": "bun run --filter @graphoria/react build",
     "bench": "bun run --filter @graphoria/server build:playgrounds && bun run packages/server/bench/run.ts",
     "bench:compare": "bun run packages/server/bench/gate.ts",
-    "lint": "oxlint",
-    "format": "oxfmt",
-    "format:check": "oxfmt --check",
+    "lint": "bun lint",
+    "format": "bun fmt",
+    "format:check": "bun fmt --check",
     "type-check": "bun run --filter '!@graphoria/playgrounds' type-check",
     "audit": "bun audit --audit-level=high --ignore=GHSA-xcx6-jx8p-x3h5",
     "test": "bun test",
@@ -42,10 +42,7 @@
     "@types/bun": "1.5.0",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
-    "oxfmt": "^0.83.0",
-    "oxlint": "1.98.0",
-    "typescript": "6.0.3",
-    "typescript-7": "npm:typescript@7.1.2"
+    "typescript": "6.0.3"
   },
   "overrides": {
     "dompurify": "^3.5.0",

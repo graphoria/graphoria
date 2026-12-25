@@ -96,25 +96,19 @@ export const typeCheckScaffolds = async (
       await writeFile(join(dir, "node_modules", name, "index.d.ts"), declarations);
     }
 
-    // TypeScript starts the content mapper as `node`, which the suite does not need otherwise.
-    const bin = join(dir, "bin");
-    await mkdir(bin);
-    await symlink(process.execPath, join(bin, "node"));
-
-    const typescript = dirname(Bun.resolveSync("typescript-7/package.json", import.meta.dir));
-    const tsc = Bun.spawnSync(
-      [
-        process.execPath,
-        join(typescript, "bin/tsc"),
-        "-b",
-        "--runExternalCode",
-        ...projects.map(({ name }) => name),
-      ],
-      { cwd: dir, env: { PATH: bin } },
+    // `-b` takes one project: this one only refers to the others.
+    await writeFile(
+      join(dir, "tsconfig.json"),
+      JSON.stringify({ files: [], references: projects.map(({ name }) => ({ path: name })) }),
     );
-    const output = tsc.stdout.toString() + tsc.stderr.toString();
+
+    const check = Bun.spawnSync([process.execPath, "check", "-b", "--runExternalCode"], {
+      cwd: dir,
+      env: {},
+    });
+    const output = check.stdout.toString() + check.stderr.toString();
     const errors = output.split("\n").filter((line) => /\berror (?:TS|gql\.tada)\d+:/.test(line));
-    if (tsc.exitCode !== 0 && !errors.length) throw new Error(`tsc failed:\n${output}`);
+    if (check.exitCode !== 0 && !errors.length) throw new Error(`bun check failed:\n${output}`);
 
     // The errors above dir are in the server's source, which each project compiles with its
     // own options.

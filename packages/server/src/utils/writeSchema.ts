@@ -1,19 +1,16 @@
-import { format } from "oxfmt";
-
 import type { AnalyzedConfiguration } from "../configuration/index.ts";
 
-export const schemaFileName = (role: string) => `schema_${role}.graphql`;
+import { formatGenerated } from "./formatGenerated.ts";
 
-export const formatSchema = async (typeDefs: string) =>
-  (await format("schema.graphql", typeDefs)).code;
+export const schemaFileName = (role: string) => `schema_${role}.graphql`;
 
 export const writeSchema = async (
   roles: AnalyzedConfiguration["roles"],
   outputDir: string,
 ): Promise<void> => {
-  await Promise.all(
-    Object.entries(roles).map(async ([role, schema]) =>
-      Bun.write(`${outputDir}/${schemaFileName(role)}`, await formatSchema(schema.typeDefs)),
-    ),
-  );
+  // One role at a time, since each starts a process.
+  for (const [role, { typeDefs }] of Object.entries(roles)) {
+    const name = schemaFileName(role);
+    await Bun.write(`${outputDir}/${name}`, await formatGenerated(name, typeDefs));
+  }
 };

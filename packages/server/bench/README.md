@@ -58,7 +58,7 @@ Each run writes `results/<engine>.json` (the machine-readable record) and
 Of the `bun run bench` results, only PostgreSQL is committed; the other two
 engines are there so a change can be checked against them, not tracked over time.
 
-The Markdown report is written unaligned, and `oxfmt` aligns table columns, so
+The Markdown report is written unaligned, and `bun fmt` aligns table columns, so
 run `bun run format` after regenerating results or `format:check` will fail on
 the report alone.
 

@@ -5,19 +5,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { RestCall, RestResult } from "../__test/restClientCalls";
-import type { TypeCheckProject } from "../__test/tscHarness";
+import type { TypeCheckProject } from "../__test/typeCheckHarness";
 import type { ExampleId } from "./core";
 
 import { devDependencies } from "../../../package.json";
 import { EXAMPLE_IDS, exampleOf } from "../initExamples";
-import { REST_CLIENT_PACKAGES, linkPackages, typeCheckScaffolds } from "../__test/tscHarness";
-import { DEFAULT_PORTS } from "./core";
+import { REST_CLIENT_PACKAGES, linkPackages, typeCheckScaffolds } from "../__test/typeCheckHarness";
+import { DEFAULT_PORTS, TYPESCRIPT } from "./core";
 
 const CLI = join(import.meta.dir, "../../../cli.ts");
 const REST_CLIENT_CALLS = join(import.meta.dir, "../__test/restClientCalls.ts");
 // Holds the workspace's only copy of React, which the hooks and react-dom have to share.
 const REACT_PACKAGE = join(import.meta.dir, "../../../../react");
-const WORKSPACE = join(import.meta.dir, "../../../../../package.json");
 
 // The extras that change what the project imports, declares or calls.
 type Flag = "auth" | "rabbitmq" | "redis" | "rest" | "trpc";
@@ -370,10 +369,9 @@ describe("the app", () => {
 
   it.each(EXAMPLE_IDS)(
     "installs the %s project's gql.tada and TypeScript at the versions its tests run",
-    async (example) => {
-      const workspace = JSON.parse(await readFile(WORKSPACE, "utf8"));
-      const typescript = workspace.devDependencies["typescript-7"].replace("npm:typescript@", "^");
-      expect(typescript).toMatch(/^\^7\.\d+\.\d+$/);
+    (example) => {
+      expect(TYPESCRIPT).toMatch(/^\^7\.\d+\.\d+$/);
+      expect(Bun.semver.satisfies(process.versions.typescript ?? "", TYPESCRIPT)).toBe(true);
 
       for (const flags of combinations(["auth", "rabbitmq", "redis", "rest", "trpc"])) {
         for (const frontend of [true, false]) {
@@ -386,10 +384,10 @@ describe("the app", () => {
           expect(pkg.devDependencies).toMatchObject(
             frontend && writesOverRest(example, flags)
               ? {
-                  "@typescript/native": `npm:typescript@${typescript}`,
+                  "@typescript/native": `npm:typescript@${TYPESCRIPT}`,
                   typescript: "npm:@typescript/typescript6@^6.0.2",
                 }
-              : { typescript },
+              : { typescript: TYPESCRIPT },
           );
         }
       }

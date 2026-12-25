@@ -56,7 +56,7 @@ updates:
           - ">=0.58.0"
       # openapi-typescript needs the JavaScript API of TypeScript 6 or older, so the
       # workspace stays on 6. The projects `init` writes use 7.1: their tests run it
-      # through the root's `typescript-7` alias.
+      # through `bun check`.
       - dependency-name: "typescript"
         update-types:
           - "version-update:semver-major"

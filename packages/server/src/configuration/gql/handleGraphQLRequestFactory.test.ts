@@ -716,14 +716,14 @@ describe("handleGraphQLRequestFactory.handler — root selections", () => {
       ).toEqual({ data: { __typename: "Query", t: { name: "User" }, auth_me: { role: "user" } } });
     });
 
-    it("rejects fragments that fan out past the bound", () => {
+    it("rejects fragments that fan out past the bound", async () => {
       const levels = Array.from(
         { length: 24 },
         (_, level) =>
           `fragment F${level} on Comment { a: replies { ...F${level + 1} } b: replies { ...F${level + 1} } }`,
       );
 
-      expect(
+      await expect(
         run(
           [
             "{ users { posts { comments { ...F0 } } } }",
@@ -750,8 +750,8 @@ describe("handleGraphQLRequestFactory.handler — operationName", () => {
     expect(await run(DOCUMENT)).toEqual({ data: { auth_me: { username: "alice" } } });
   });
 
-  it("refuses a name the document does not hold", () => {
-    expect(run(DOCUMENT, "C")).rejects.toThrow('Unknown operation named "C".');
+  it("refuses a name the document does not hold", async () => {
+    await expect(run(DOCUMENT, "C")).rejects.toThrow('Unknown operation named "C".');
   });
 
   it("reads the named operation's variables and fragments", async () => {
@@ -2478,32 +2478,32 @@ describe("handleGraphQLRequestFactory.handler — mutation dispatch errors", () 
     fragments: [],
   });
 
-  it("QUEUE_PUBLISHER throws when the publisher is not in queuesMap", () => {
+  it("QUEUE_PUBLISHER throws when the publisher is not in queuesMap", async () => {
     const factory = factoryFn(buildEntities({ withQueuePublisher: false }));
     const analysis = mutationAnalysis({
       name: "queue_publish",
       source: EntitySource.QUEUE_PUBLISHER,
       arguments: { data: "$payload" },
     });
-    expect(factory.handler(analysis, { payload: "x" }, fakeReq, undefined)).rejects.toThrow(
+    await expect(factory.handler(analysis, { payload: "x" }, fakeReq, undefined)).rejects.toThrow(
       "Queue publisher not found",
     );
   });
 
   const login = 'mutation { auth_login(username: "alice", password: "pw") { access_token } }';
 
-  it("AUTH auth_login throws when auth.enabled is false", () => {
+  it("AUTH auth_login throws when auth.enabled is false", async () => {
     const factory = factoryFn(buildEntities(), {
       enabled: false,
     } as Auth);
-    expect(factory.handler(login, {}, fakeReq, undefined)).rejects.toThrow(
+    await expect(factory.handler(login, {}, fakeReq, undefined)).rejects.toThrow(
       "Authentication is not enabled",
     );
   });
 
-  it("AUTH auth_login throws when auth is null (default)", () => {
+  it("AUTH auth_login throws when auth is null (default)", async () => {
     const factory = factoryFn(buildEntities());
-    expect(factory.handler(login, {}, fakeReq, undefined)).rejects.toThrow(
+    await expect(factory.handler(login, {}, fakeReq, undefined)).rejects.toThrow(
       "Authentication is not enabled",
     );
   });
@@ -2514,13 +2514,13 @@ describe("handleGraphQLRequestFactory.handler — mutation dispatch errors", () 
     ).rejects.toThrow('No resolver for mutation field "orphan"');
   });
 
-  it("REMOTE_SCHEMA mutation throws when the entry is missing from remoteMutationsMap", () => {
+  it("REMOTE_SCHEMA mutation throws when the entry is missing from remoteMutationsMap", async () => {
     const factory = factoryFn(buildEntities({ withRemoteMutation: false }));
     const analysis = mutationAnalysis({
       name: "remote_mutation_field",
       source: EntitySource.REMOTE_SCHEMA,
     });
-    expect(factory.handler(analysis, {}, fakeReq, undefined)).rejects.toThrow(
+    await expect(factory.handler(analysis, {}, fakeReq, undefined)).rejects.toThrow(
       "Remote schema mutation not found",
     );
   });

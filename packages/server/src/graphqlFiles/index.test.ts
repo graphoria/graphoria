@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { parse, print } from "graphql";
 
-import { linkPackages } from "../cli/__test/tscHarness";
+import { linkPackages } from "../cli/__test/typeCheckHarness";
 
 const LOADER = JSON.stringify(join(import.meta.dir, "index.ts"));
 

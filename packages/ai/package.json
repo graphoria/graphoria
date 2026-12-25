@@ -41,7 +41,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
-    "type-check": "tsc --noEmit",
+    "type-check": "bun check",
     "test": "bun test",
     "prepublishOnly": "bun run build"
   },

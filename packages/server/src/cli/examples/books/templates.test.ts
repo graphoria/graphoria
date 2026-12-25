@@ -25,7 +25,7 @@ import {
 import type { ProjectValues } from "../core";
 import { renderProject } from "./templates";
 import { EMPTY_OPERATION_TYPES } from "../../operationTypes";
-import { typeCheckScaffolds, type TypeCheckProject } from "../../__test/tscHarness";
+import { typeCheckScaffolds, type TypeCheckProject } from "../../__test/typeCheckHarness";
 
 const STARTER = join(import.meta.dir, "../../../../../../examples/docker-compose-starter");
 const PLAYGROUNDS = join(import.meta.dir, "../../../../../playgrounds/package.json");
@@ -2660,7 +2660,7 @@ enum Order {
 }
 `;
 
-  // One tsc run over every engine's graphoria.ts, repository.ts and index.ts,
+  // One `bun check` over every engine's graphoria.ts, repository.ts and index.ts,
   // with and without --auth, and the tRPC clients the configs type, plus copies that
   // call the repository or a client wrongly: their errors must be the only
   // ones. books' answer takes its type from books.graphql, even where

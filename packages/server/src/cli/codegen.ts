@@ -1,6 +1,5 @@
 import { readdir, rm } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
-import { format } from "oxfmt";
 import { z } from "zod";
 
 import type { ConnectRetry } from "../singletons/databases";
@@ -17,7 +16,8 @@ import {
 } from "../singletons/databases";
 import { env } from "../singletons/env";
 import { ConfigurationZod } from "../types/zod/configuration";
-import { formatSchema, schemaFileName } from "../utils/writeSchema";
+import { formatGenerated } from "../utils/formatGenerated";
+import { schemaFileName } from "../utils/writeSchema";
 import { CODEGEN_USAGE, parseCodegenArgs } from "./codegenArgs";
 import { operationOutputs, renderOperationTypes } from "./operationTypes";
 import { PLAIN_PAINT, paintFor } from "./paint";
@@ -134,7 +134,8 @@ export const runCodegen = async (
     const openapiDir = join(outDir, "openapi");
     const files = new Map<string, string>();
     for (const [role, { typeDefs }] of Object.entries(analyzed.roles)) {
-      files.set(join(schemasDir, schemaFileName(role)), await formatSchema(typeDefs));
+      const schemaFile = schemaFileName(role);
+      files.set(join(schemasDir, schemaFile), await formatGenerated(schemaFile, typeDefs));
       files.set(
         join(openapiDir, `openapi_${role}.json`),
         `${JSON.stringify(analyzed.openapiFor(role), null, 2)}\n`,
@@ -152,7 +153,7 @@ export const runCodegen = async (
       operations = Object.keys(outputs).length;
       files.set(
         typesPath,
-        (await format("graphoria-env.d.ts", renderOperationTypes(outputs))).code,
+        await formatGenerated("graphoria-env.d.ts", renderOperationTypes(outputs)),
       );
     }
 

@@ -65,8 +65,8 @@ docker run -d --name graphoria-kafka -p 9092:9092 apache/kafka:4.3.1
 ```bash
 bun run dev          # Hot-reload dev server
 bun run build        # Compile to packages/*/dist
-bun run type-check   # tsc --noEmit across every package
-bun run lint         # oxlint over all source files
+bun run type-check   # bun check across every package
+bun run lint         # bun lint over all source files
 bun run audit        # Dependency audit as CI runs it (high and critical fail)
 bun test             # Run the full Bun test suite
 bun run prepublishOnly  # Type-check, build, and test (the publish gate)
@@ -106,7 +106,7 @@ Environment variables:
 
 ### Imports
 
-Order is `react → third-party → types → local`. Run `bun run format` to apply via [`oxfmt`](https://oxc.rs/docs/guide/usage/formatter).
+Order is `react → third-party → types → local`. Keep it by hand: `bun run format`, which runs [`bun fmt`](https://bun.com/docs/format), does not sort imports.
 
 ### Comments
 

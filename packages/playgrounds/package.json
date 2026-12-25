@@ -7,7 +7,7 @@
     "dev:graphiql": "bun ./graphiql/index.html",
     "dev:scalar": "bun ./scalar/index.html",
     "dev:console": "bun ./console/index.html",
-    "type-check": "tsc -p tsconfig.json && tsc -p tsconfig.build.json",
+    "type-check": "bun check && bun check -p tsconfig.build.json",
     "build": "bun run type-check && bun build.ts",
     "build:graphiql": "bun run type-check && bun build.ts graphiql",
     "build:scalar": "bun run type-check && bun build.ts scalar",
@@ -29,7 +29,6 @@
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "bun-plugin-tailwind": "^0.1.2",
-    "tailwindcss": "^4.3.5",
-    "typescript": "6.0.3"
+    "tailwindcss": "^4.3.5"
   }
 }

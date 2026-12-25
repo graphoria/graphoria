@@ -73,7 +73,7 @@ describe("createConsoleSessions", () => {
 
   it("rejects a wrong admin secret", async () => {
     const req = request("", { secret: "wrong" });
-    expect(sessions.login(req)).rejects.toThrow("Invalid admin secret");
+    await expect(sessions.login(req)).rejects.toThrow("Invalid admin secret");
     expect(setCookieOf(req)).toBe("");
   });
 
@@ -84,7 +84,7 @@ describe("createConsoleSessions", () => {
   });
 
   it("rejects a request with no secret at all", async () => {
-    expect(sessions.login(request("", {}))).rejects.toThrow("Invalid admin secret");
+    await expect(sessions.login(request("", {}))).rejects.toThrow("Invalid admin secret");
   });
 
   it("issues an httpOnly, Secure, SameSite=Strict cookie scoped to the console path", async () => {
@@ -175,7 +175,7 @@ describe("createConsoleSessions", () => {
   });
 
   it("rejects a credential scoped to another surface", async () => {
-    expect(sessions.login(request("", { secret: AI_SECRET }))).rejects.toThrow(
+    await expect(sessions.login(request("", { secret: AI_SECRET }))).rejects.toThrow(
       "Invalid admin secret",
     );
   });
@@ -225,6 +225,6 @@ describe("createConsoleSessions", () => {
   });
 
   it("logout without a cookie revokes nothing", async () => {
-    expect(sessions.logout(request())).resolves.toBe(false);
+    await expect(sessions.logout(request())).resolves.toBe(false);
   });
 });

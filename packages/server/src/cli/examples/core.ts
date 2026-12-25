@@ -147,8 +147,8 @@ export const seedSchema = ({ database, dbName }: Pick<InitAnswers, "database" | 
 const GRAPHQL_DEPENDENCIES = { "@gql.tada/content-mapper": "0.2.0", "gql.tada": "1.11.7" };
 
 // The first version that reads a .graphql file is 7.1. A test holds the range to the version the
-// scaffolds are type-checked with, the root's typescript-7.
-const TYPESCRIPT = "^7.1.2";
+// scaffolds are type-checked with, that of `bun check`.
+export const TYPESCRIPT = "^7.1.2";
 
 // Exact versions. A test holds React and Tailwind to packages/playgrounds, which
 // dependabot bumps; urql is bumped here by hand. Runtime dependencies, not dev:
