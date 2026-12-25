@@ -1,13 +1,15 @@
-import { beforeAll, describe, expect, it } from "bun:test";
+import { afterEach, beforeAll, describe, expect, it } from "bun:test";
 
 import type { SQL } from "bun";
 import type { Auth, Database } from "../../../types/configuration";
 
 import { dbPostgreSQL } from "../../../__test/dbMocks";
+import { databasesConnections } from "../../../singletons/databases";
 import { hashPassword, verifyPassword } from "../../auth/password";
 import { AuthUserExistsError } from "../../auth/users";
 import {
   checkUserCredentials,
+  createAuthTables,
   deleteAuthUser,
   getAuthUser,
   insertAuthUser,
@@ -58,6 +60,27 @@ const auth = {
   databaseEntity: dbPostgreSQL,
 } as unknown as Auth;
 const db = dbPostgreSQL satisfies Database;
+
+describe("postgresql createAuthTables", () => {
+  const name = "create-auth-tables-pg";
+
+  afterEach(() => {
+    delete databasesConnections[name];
+  });
+
+  it("rejects an unsafe schema before any statement reaches the pool", async () => {
+    const { sql, calls } = recordingSQL();
+    databasesConnections[name] = sql;
+
+    const unsafe = {
+      schema: 'a"; CREATE TABLE s.x(i int); --',
+      databaseEntity: { ...dbPostgreSQL, name },
+    } as unknown as Auth;
+
+    await expect(createAuthTables(unsafe)).rejects.toThrow("Invalid schema");
+    expect(calls).toEqual([]);
+  });
+});
 
 describe("postgresql insertAuthUser", () => {
   it("inserts argon2id-hashed user with $1..$4 placeholders", async () => {

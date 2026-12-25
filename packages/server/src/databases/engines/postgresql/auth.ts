@@ -34,9 +34,11 @@ export const userTableCreation = (schema: string) => `
 export const createAuthTables = async (auth: Auth) => {
   const pool = databasesConnections[auth.databaseEntity.name] as SQL;
 
-  await pool.unsafe(generateSchemaCreationPostgreSQL(auth.schema!, true));
+  const schema = assertSafeIdentifier(auth.schema!, "schema");
 
-  await pool.unsafe(userTableCreation(auth.schema!));
+  await pool.unsafe(generateSchemaCreationPostgreSQL(schema, true));
+
+  await pool.unsafe(userTableCreation(schema));
 };
 
 export const checkUserCredentials = async (
