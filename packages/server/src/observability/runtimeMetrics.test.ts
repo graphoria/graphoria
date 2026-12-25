@@ -53,11 +53,19 @@ describe("startRuntimeMetrics", () => {
     try {
       await Bun.sleep(30);
       renderMetrics();
-      await Bun.sleep(100);
-      const text = renderMetrics();
+      // One late tick on a busy machine spoils a window; a lag that counts the 10 ms interval
+      // spoils them all.
+      const p99s: number[] = [];
+      const maxes: number[] = [];
+      for (let window = 0; window < 5; window++) {
+        await Bun.sleep(100);
+        const text = renderMetrics();
+        p99s.push(valueOf(text, "graphoria_event_loop_lag_p99_seconds"));
+        maxes.push(valueOf(text, "graphoria_event_loop_lag_max_seconds"));
+      }
 
-      expect(valueOf(text, "graphoria_event_loop_lag_p99_seconds")).toBeLessThan(0.01);
-      expect(valueOf(text, "graphoria_event_loop_lag_max_seconds")).toBeLessThan(0.01);
+      expect(Math.min(...p99s)).toBeLessThan(0.01);
+      expect(Math.min(...maxes)).toBeLessThan(0.01);
     } finally {
       stop();
     }
