@@ -7,11 +7,10 @@ import type { DatabaseType, RelationshipCondition, VirtualColumn } from "../type
 
 import { limitValueOf } from "../analyzeQuery/limitValue";
 import { isTypename } from "../analyzeQuery/metaFields";
-import { isHoistedName } from "../analyzeQuery/valueExtractors";
 import { FILTER_OPERATORS } from "../config/types/auth";
 import { isAscii } from "../utils/isAscii";
 import { fitsCodePage, sqlCollationCodePage } from "./core/codePage";
-import { mappingDbTypeCharVar } from "./core/placeholders";
+import { mappingDbTypeCharVar, variablePosition } from "./core/placeholders";
 import { applyDirectives } from "./directives";
 import { SqlTypeCategory, categorizeSqlType } from "./sqlTypeUtils";
 
@@ -45,7 +44,7 @@ export interface GroupByInfo {
 // config schema so the two cannot drift.
 const OPERATORS = new Set<string>(FILTER_OPERATORS);
 
-const isOperatorObject = (obj: object): boolean =>
+export const isOperatorObject = (obj: object): boolean =>
   Object.keys(obj).some((key) => OPERATORS.has(key));
 
 let valueReads: Map<string, unknown> | undefined;
@@ -76,7 +75,12 @@ export const recordValueReads = <T>(build: () => T): { built: T; reads: Map<stri
 // query document is hoisted into a generated variable (analyzeQuery/valueExtractors),
 // so the operand arrives as "$name" — testing that string for truthiness would make
 // `is_null: false` behave exactly like `is_null: true`. Resolve the real boolean.
-const NULL_CHECK_OPERATORS = new Set(["is_null", "is_not_null", "not_null"]);
+export const NULL_CHECK_OPERATORS = new Set(["is_null", "is_not_null", "not_null"]);
+
+const definitionOf = (
+  definitions: VariableDefinition[],
+  name: string,
+): VariableDefinition | undefined => definitions[variablePosition(definitions, name) ?? -1];
 
 const resolveBooleanOperand = (
   operand: unknown,
@@ -92,7 +96,7 @@ const resolveBooleanOperand = (
   // so fall back to the definition's defaultValue for hoisted literals.
   return name in variables
     ? Boolean(value)
-    : Boolean(variablesDefinition.find((v) => v.name === name)?.defaultValue);
+    : Boolean(definitionOf(variablesDefinition, name)?.defaultValue);
 };
 
 // Helper to convert variable reference to positional placeholder
@@ -102,10 +106,9 @@ const toPositionalPlaceholder = (
   dbType: DatabaseType,
 ): string | null => {
   if (isString(value) && value.startsWith("$")) {
-    const varName = value.substring(1);
-    const index = variablesDefinition.findIndex((v) => v.name === varName);
-    if (index >= 0) {
-      return `${mappingDbTypeCharVar[dbType]}${index + 1}`;
+    const position = variablePosition(variablesDefinition, value.substring(1));
+    if (position !== undefined) {
+      return `${mappingDbTypeCharVar[dbType]}${position + 1}`;
     }
   }
   return null;
@@ -125,6 +128,23 @@ export const generateTableAlias = (level: number): string => `t${level}`;
  */
 export type QueryPathFrame = { table: string; alias: string };
 
+type RoleFilters = NonNullable<SelectionAnalysis["roleFilters"]>;
+
+const boundRoleFilter = (
+  entities: MergedEntities,
+  tableName: string,
+  roleFilters: RoleFilters,
+): object | undefined => {
+  const filter = roleFilters[tableName];
+
+  // Skipping it would return every row.
+  if (!filter && entities.queriesMap[tableName]?.rolePermission?.filter) {
+    throw new Error(`The role's filter on "${tableName}" is not bound`);
+  }
+
+  return filter;
+};
+
 export const buildConditions = (
   entities: MergedEntities,
   dbType: DatabaseType,
@@ -137,9 +157,13 @@ export const buildConditions = (
   /** Query name of the table being filtered — resolves its virtual columns. */
   tableName?: string,
   ancestors: readonly QueryPathFrame[] = [],
+  /**
+   * Holds every table a caller's filter reaches to the role's filter on it. Left
+   * out for a role's own filter, which reads the tables it goes through whole:
+   * two that go through each other's table would never end.
+   */
+  roleFilters?: RoleFilters,
 ): string => {
-  if (!whereArgs) return "";
-
   const conditions: string[] = [];
 
   // Every operand is the `$name` of a definition by now, and null, which holds
@@ -163,9 +187,10 @@ export const buildConditions = (
     return placeholder;
   };
 
-  const whereArg: Record<string, object> = resolveVariable(whereArgs, variables);
+  const whereArg = resolveVariable<Record<string, object> | null | undefined>(whereArgs, variables);
 
-  for (const [fieldName, value] of Object.entries(whereArg)) {
+  // A text sent in a variable is no filter, and has an entry for each character.
+  for (const [fieldName, value] of Object.entries(isString(whereArg) ? {} : (whereArg ?? {}))) {
     if (isOperatorObject(value)) {
       for (const [operator, operand] of Object.entries(value)) {
         // All values are now variable references (e.g., "$varName" or ["$var1", "$var2"])
@@ -240,6 +265,7 @@ export const buildConditions = (
         aliasMap,
         fieldName,
         scope,
+        roleFilters,
       );
 
       const existsClause = `EXISTS (
@@ -251,9 +277,6 @@ export const buildConditions = (
       conditions.push(existsClause);
     } else if (
       isString(value) &&
-      // Hoisted ones are left alone: a role filter merged over `where: $w`
-      // spreads that text into one key per character.
-      !isHoistedName(value.substring(1)) &&
       toPositionalPlaceholder(value, variablesDefinition, dbType) &&
       (resolveVariable(value, variables) ?? null) !== null
     ) {
@@ -261,6 +284,26 @@ export const buildConditions = (
       // for no filter.
       throw new Error(`Filter on column "${fieldName}" was not read from ${value}`);
     }
+  }
+
+  const roleFilter =
+    roleFilters && tableName ? boundRoleFilter(entities, tableName, roleFilters) : undefined;
+
+  if (roleFilter) {
+    const roleConditions = buildConditions(
+      entities,
+      dbType,
+      variablesDefinition,
+      variables,
+      roleFilter,
+      tableAlias,
+      level,
+      aliasMap,
+      tableName,
+      ancestors,
+    );
+
+    if (roleConditions) conditions.push(roleConditions);
   }
 
   return conditions.length > 0 ? conditions.join(" AND ") : "";
@@ -678,6 +721,7 @@ export const buildWhereClauseFp =
         aliasMap,
         field.name ?? aliasMap[tableAlias],
         ancestors,
+        field.roleFilters ?? {},
       ),
       // `ancestors` already ends with this join's parent, and the child is the field
       // being emitted, so the scope needs no splicing here.
@@ -795,7 +839,7 @@ export const filterBasedOnDirective = (
       if (isString(valueOfSkipDirective) && valueOfSkipDirective.startsWith("$")) {
         const variableName = valueOfSkipDirective.substring(1);
 
-        const variableDefinition = variablesDefinition.find((v) => v.name === variableName);
+        const variableDefinition = definitionOf(variablesDefinition, variableName);
 
         if (!variableDefinition) {
           throw new Error(`Variable ${variableName} not found`);
@@ -817,7 +861,7 @@ export const filterBasedOnDirective = (
       if (isString(valueOfIncludeDirective) && valueOfIncludeDirective.startsWith("$")) {
         const variableName = valueOfIncludeDirective.substring(1);
 
-        const variableDefinition = variablesDefinition.find((v) => v.name === variableName);
+        const variableDefinition = definitionOf(variablesDefinition, variableName);
 
         if (!variableDefinition) {
           throw new Error(`Variable ${variableName} not found`);
@@ -851,7 +895,7 @@ export const filterBasedOnDirective = (
       const resolvedValues = items.map((item) => {
         if (isString(item) && item.startsWith("$")) {
           const variableName = item.substring(1);
-          const variableDefinition = variablesDefinition.find((v) => v.name === variableName);
+          const variableDefinition = definitionOf(variablesDefinition, variableName);
 
           if (!variableDefinition) {
             throw new Error(`Variable ${variableName} not found`);

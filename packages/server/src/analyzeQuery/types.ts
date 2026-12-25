@@ -38,6 +38,12 @@ export interface SelectionAnalysis {
   source?: EntitySource;
   // oxlint-disable-next-line typescript/no-explicit-any
   arguments?: { [key: string]: any };
+  /**
+   * The role's filters, by query name, as the request bound them: the one on this
+   * field's table, and the one on each table its `where` reaches through a
+   * relationship. `arguments` holds the caller's alone.
+   */
+  roleFilters?: Record<string, object>;
   selections?: SelectionAnalysis[];
   isArray?: boolean;
   directives?: DirectiveAnalysis[];
@@ -60,6 +66,11 @@ export interface VariableDefinition {
   type: string;
   required: boolean;
   defaultValue?: unknown;
+  /**
+   * SQL Server only: the types of the columns a filter compares the value with,
+   * where the server converts a value to one (`settleFilterValues`).
+   */
+  comparedWith?: string[];
 }
 
 /**

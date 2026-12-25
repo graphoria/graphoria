@@ -438,18 +438,68 @@ describe("buildWhereClauseFp", () => {
       expect(build({ name: "$c" }, vars("c"), { c: null })).toBe("");
     });
 
-    // What a role filter merged over `where: $w` leaves: the text, one character
-    // per key, and the filter.
-    it("still applies a role filter merged over a where variable", () => {
-      const where = { 0: "$", 1: "$static_0", tenant: { eq: "$static_1" } };
-
-      expect(build(where, vars("static_0", "static_1"), { static_0: "w", static_1: "a" })).toBe(
-        'WHERE t1."tenant" = $2',
+    it("throws on a plain value where a column's filter belongs", () => {
+      expect(() => build({ name: "$static_0" }, vars("static_0"), { static_0: "bo" })).toThrow(
+        'Filter on column "name" was not read from $static_0',
       );
     });
 
     it("compares with a null as SQL does", () => {
       expect(build({ name: { eq: null } })).toBe('WHERE t1."name" = null');
+    });
+  });
+
+  // A lookup that scans the definitions makes a list of twice the length take four
+  // times as long, on the event loop.
+  describe("a long list", () => {
+    const LENGTH = 2_000;
+    const names = Array.from({ length: LENGTH }, (_, index) => `static_${index}`);
+    const refs = names.map((name) => `$${name}`);
+
+    const counted = () => {
+      const reads = { count: 0 };
+      const definitions = names.map((name) => ({
+        type: "Int",
+        required: false,
+        defaultValue: true,
+        get name() {
+          reads.count++;
+          return name;
+        },
+      }));
+      return { definitions: definitions as VariableDefinition[], reads };
+    };
+
+    const build = (definitions: VariableDefinition[], where: object) =>
+      buildWhereClauseFp("pg")(
+        stubEntities(),
+        definitions,
+        {},
+        field({ where }),
+        "t1",
+        null,
+        null,
+        0,
+        {},
+      );
+
+    it("reads each definition once, however many items it holds", () => {
+      const { definitions, reads } = counted();
+
+      expect(build(definitions, { id: { in: refs } })).toEndWith(", $1999, $2000)");
+      expect(reads.count).toBe(LENGTH);
+    });
+
+    it("reads each definition once for as many null checks and directives", () => {
+      const { definitions, reads } = counted();
+      const checks = Object.fromEntries(names.map((name, i) => [name, { is_null: refs[i] }]));
+
+      expect(build(definitions, checks)).toEndWith('t1."static_1999" IS NULL');
+      for (const ref of refs) {
+        const directives = [{ name: "include", arguments: { if: ref } }];
+        expect(filterBasedOnDirective({ name: "id", directives }, definitions, {})).toBe(true);
+      }
+      expect(reads.count).toBe(LENGTH);
     });
   });
 
@@ -644,6 +694,116 @@ describe("buildWhereClauseFp", () => {
         expect(squish(sql)).toBe(expected);
       });
     }
+  });
+
+  describe("a role's filter", () => {
+    const squish = (sql: string): string => sql.replace(/\s+/g, " ").trim();
+
+    const table = (name: string, filter?: object) => ({
+      dottedQuotedName: name,
+      columns: [],
+      ...(filter && { rolePermission: { filter } }),
+    });
+    const filteredEntities = (first?: object, second?: object) =>
+      stubEntities({
+        queriesMap: {
+          first_table: table("first_table", first),
+          second_table: table("second_table", second),
+        } as unknown as MergedEntities["queriesMap"],
+        getForeignKeysBetweenTables: (() => ({
+          relationships: [{ columns: [{ source: "second_id", target: "id" }] }],
+          relationshipsReversed: [],
+        })) as unknown as MergedEntities["getForeignKeysBetweenTables"],
+      });
+
+    const build = (
+      entities: MergedEntities,
+      where: unknown,
+      roleFilters?: SelectionAnalysis["roleFilters"],
+      dbType: DatabaseType = "pg",
+    ) =>
+      squish(
+        buildWhereClauseFp(dbType)(
+          entities,
+          vars("v", "r"),
+          { v: 1, r: 2 },
+          { ...field({ where }, "first_table"), roleFilters },
+          "t1",
+          null,
+          null,
+          1,
+          { t1: "first_table" },
+        ),
+      );
+
+    const OWN = { id: { eq: 2 } };
+    const BOUND = { id: { eq: "$r" } };
+
+    it.each([
+      ["pg", 'WHERE t1."id" = $1 AND t1."id" = $2'],
+      ["mysql", "WHERE t1.`id` = $1 AND t1.`id` = $2"],
+      ["mssql", "WHERE t1.[id] = @1 AND t1.[id] = @2"],
+      ["sqlite", 'WHERE t1."id" = $1 AND t1."id" = $2'],
+    ] as const)("holds beside the caller's on the same column: %s", (dbType, sql) => {
+      const where = { id: { eq: "$v" } };
+
+      expect(build(filteredEntities(OWN), where, { first_table: BOUND }, dbType)).toBe(sql);
+    });
+
+    it("holds without a caller's", () => {
+      expect(build(filteredEntities(OWN), undefined, { first_table: BOUND })).toBe(
+        'WHERE t1."id" = $2',
+      );
+    });
+
+    it("throws where the request did not bind it", () => {
+      expect(() => build(filteredEntities(OWN), { id: { eq: "$v" } })).toThrow(
+        'The role\'s filter on "first_table" is not bound',
+      );
+    });
+
+    it.each([
+      [
+        "pg",
+        'WHERE EXISTS ( SELECT 1 FROM second_table t2 WHERE t1."second_id" = t2."id" AND (t2."id" = $1 AND t2."id" = $2) )',
+      ],
+      [
+        "mysql",
+        "WHERE EXISTS ( SELECT 1 FROM second_table t2 WHERE t1.`second_id` = t2.`id` AND (t2.`id` = $1 AND t2.`id` = $2) )",
+      ],
+      [
+        "mssql",
+        "WHERE EXISTS ( SELECT 1 FROM second_table t2 WHERE t1.[second_id] = t2.[id] AND (t2.[id] = @1 AND t2.[id] = @2) )",
+      ],
+      [
+        "sqlite",
+        'WHERE EXISTS ( SELECT 1 FROM second_table t2 WHERE t1."second_id" = t2."id" AND (t2."id" = $1 AND t2."id" = $2) )',
+      ],
+    ] as const)("holds on a table the caller's reaches: %s", (dbType, sql) => {
+      const where = { second_table: { id: { eq: "$v" } } };
+
+      expect(build(filteredEntities(undefined, OWN), where, { second_table: BOUND }, dbType)).toBe(
+        sql,
+      );
+    });
+
+    it("throws where the one on a table the caller's reaches is not bound", () => {
+      expect(() => build(filteredEntities(undefined, OWN), { second_table: {} })).toThrow(
+        'The role\'s filter on "second_table" is not bound',
+      );
+    });
+
+    it("goes through a relationship as it is written", () => {
+      const own = { second_table: OWN };
+
+      expect(
+        build(filteredEntities(own, { id: { eq: 9 } }), undefined, {
+          first_table: { second_table: BOUND },
+        }),
+      ).toBe(
+        'WHERE EXISTS ( SELECT 1 FROM second_table t2 WHERE t1."second_id" = t2."id" AND (t2."id" = $2) )',
+      );
+    });
   });
 
   describe("quoted identifiers", () => {

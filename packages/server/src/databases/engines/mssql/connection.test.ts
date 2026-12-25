@@ -322,6 +322,79 @@ describe("mssql query parameters", () => {
   });
 });
 
+describe("mssql values compared with a column of another type", () => {
+  pinTimeouts();
+
+  /** What reaches the server for `SELECT 1`, by the value and the types of each variable. */
+  const sent = async (...variables: [value: unknown, comparedWith?: string[]][]) => {
+    const texts: string[] = [];
+    databasesConnections.default = {
+      connected: true,
+      request: () => ({
+        input: () => {},
+        query: async (text: string) => {
+          texts.push(text);
+          return { recordset: [] };
+        },
+      }),
+    } as unknown as (typeof databasesConnections)[string];
+
+    await executeQuery(
+      "SELECT 1",
+      db(),
+      variables.map(([, comparedWith], index) => ({
+        name: `v${index}`,
+        type: "String",
+        required: false,
+        comparedWith,
+      })),
+      Object.fromEntries(variables.map(([value], index) => [`v${index}`, value])),
+    );
+
+    return texts;
+  };
+
+  it("converts a text to the column's type before the statement", async () => {
+    expect(await sent(["zzz", ["uniqueidentifier"]])).toEqual([
+      "SET XACT_ABORT ON; DECLARE @converted0 uniqueidentifier; SELECT @converted0 = @1; SELECT 1",
+    ]);
+  });
+
+  it("converts every text in one statement, with one variable for each type", async () => {
+    const texts = await sent(
+      ["a", ["date"]],
+      ["b"],
+      ["c", ["decimal(12,2)", "date"]],
+      ["d", ["date"]],
+    );
+
+    expect(texts).toEqual([
+      "SET XACT_ABORT ON; DECLARE @converted0 date, @converted1 decimal(12,2); " +
+        "SELECT @converted0 = @1, @converted1 = @3, @converted0 = @3, @converted0 = @4; SELECT 1",
+    ]);
+  });
+
+  it.each(["datetime", "smalldatetime"])("converts a number to %s", async (type) => {
+    expect(await sent([-1, [type]])).toEqual([
+      `SET XACT_ABORT ON; DECLARE @converted0 ${type}; SELECT @converted0 = @1; SELECT 1`,
+    ]);
+  });
+
+  // SQL Server converts the column there: 300 is no tinyint, and matches no row.
+  it.each([
+    ["a number", 300, "tinyint"],
+    ["a fraction", 1.5, "int"],
+    ["a boolean", true, "bit"],
+    ["a null", null, "date"],
+  ])("converts no other value: %s", async (_case, value, type) => {
+    expect(await sent([value, [type]])).toEqual(["SELECT 1"]);
+  });
+
+  it("sends a statement that compares nothing as it is", async () => {
+    expect(await sent(["zzz"], [5])).toEqual(["SELECT 1"]);
+  });
+});
+
 const procedure = () =>
   ({
     db: db(),

@@ -128,10 +128,10 @@ naming a typo does.
 On top of that, three narrowings apply to what remains:
 
 - **Row filters.** `permissions.<role>.tables.<table>.filter` becomes a `WHERE` clause on every read
-  of that table, at the root, through a relationship at any depth, inside an aggregate, and on a
-  subscription. `$session.*` placeholders resolve from the caller's own token — `$session.sub` for
-  the subject, `$session.claims.<name>` for a custom claim — and are bound as parameters, never
-  interpolated.
+  of that table, at the root, through a relationship at any depth, inside an aggregate, on a
+  subscription, and where a caller's `where` goes through a relationship to it. `$session.*`
+  placeholders resolve from the caller's own token — `$session.sub` for the subject,
+  `$session.claims.<name>` for a custom claim — and are bound as parameters, never interpolated.
 - **Column lists.** A column outside `columns` is absent from every generated type, and cannot be
   selected, filtered on, or ordered by.
 - **Resource grants.** Stored procedures, operations, queues, remote schemas, remote REST APIs and
@@ -147,13 +147,15 @@ Server instances and SQLite files — not mocks — on a two-tenant fixture wher
 appearing in the other's response is the failure condition. The suites live in
 `packages/server/src/__test/integration/rls/` and run with `bun run test:integration`.
 
-Seventy-two cases per engine, two hundred and eighty-eight in total. Each is listed against the
+Ninety-one cases per engine, three hundred and sixty-four in total. Each is listed against the
 claim it holds.
 
 ### C1 — A role's row filter reaches every read of the table
 
 Not only the root field. The classic bypass is reaching a filtered table through a relationship, an
-aggregate, or a fragment, and each of those is asserted separately.
+aggregate, or a fragment, and each of those is asserted separately. So is a `where` that goes
+through a relationship: no hidden row is in its answer, but an unfiltered row in it would say that a
+hidden one matches.
 
 | Test (`escape.test.ts` unless noted)                                                                                 |
 | -------------------------------------------------------------------------------------------------------------------- |
@@ -167,6 +169,7 @@ aggregate, or a fragment, and each of those is asserted separately.
 | counts only visible rows in an aggregate                                                                             |
 | does not leak other tenants through a grouped aggregate                                                              |
 | does not leak another tenant's values through min/max                                                                |
+| applies a role filter that goes through a relationship to an aggregate                                               |
 | never returns another tenant's rows through a named fragment                                                         |
 | never returns another tenant's rows through an inline fragment                                                       |
 | never returns another tenant's rows through a root-level fragment                                                    |
@@ -174,18 +177,38 @@ aggregate, or a fragment, and each of those is asserted separately.
 | applies the filter to every alias of a restricted field                                                              |
 | applies the filter to a field carrying transform directives                                                          |
 | applies the filter to a query using the `@when` directive                                                            |
+| matches no hidden row through a relationship in an inline where                                                      |
+| matches no hidden row through a relationship in a variable-supplied where                                            |
+| matches no hidden row through a relationship in an aggregate's where                                                 |
+| matches no hidden row through a relationship in the `_single` field's where                                          |
+| matches no hidden row through a relationship in a nested selection's where                                           |
+| matches no hidden row two relationships deep in a where                                                              |
+| matches no hidden row through the self-referential relationship                                                      |
+| matches another tenant's row through a relationship as admin — the control for the seven above                       |
 | shows each tenant only its own rows for the same query                                                               |
 | sees both tenants as admin (`fixture.test.ts`) — the control that distinguishes a working filter from an empty table |
 
 ### C2 — A caller-supplied argument cannot widen a row filter
 
-The role filter and the caller's `where` are combined, never substituted.
+The role filter and the caller's `where` are combined, never substituted. The database may test the
+caller's condition first, so one that fails on some rows would tell of a hidden row by its error:
+such a `like` pattern is refused before any row is read. SQL Server compares a number with a text
+column as text, where it would quote the row's own text in the error, and converts a text to the type
+of the column it is compared with before it reads a row.
 
-| Test (`escape.test.ts`)                                      |
-| ------------------------------------------------------------ |
-| does not let a contradicting where widen the role filter     |
-| does not let an `in` list reach another tenant's rows        |
-| does not let a variable-supplied where widen the role filter |
+| Test (`escape.test.ts`)                                                      |
+| ---------------------------------------------------------------------------- |
+| does not let a contradicting where widen the role filter                     |
+| does not let an `in` list reach another tenant's rows                        |
+| does not let a variable-supplied where widen the role filter                 |
+| narrows the caller's own rows by a variable-supplied where                   |
+| holds a contradicting where in an aggregate, a single row and a relationship |
+| keeps a where on the relationship the role filter goes through               |
+| tells nothing of a hidden row by a like pattern that ends in a backslash     |
+| tells nothing of a hidden row by a like pattern too long to match            |
+| tells nothing of a hidden row by a number compared with a text               |
+| tells nothing of a hidden row by a text that is no date                      |
+| tells nothing of a hidden row by a text too long for its decimal column      |
 
 ### C3 — A withheld column cannot be read sideways
 
@@ -237,9 +260,10 @@ filter, which would return the whole table.
 
 The `{ in: "$session.claims.<array>" }` pattern resolves to the caller's own list.
 
-| Test (`escape.test.ts`)       |
-| ----------------------------- |
-| scopes rows by an array claim |
+| Test (`escape.test.ts`)                  |
+| ---------------------------------------- |
+| scopes rows by an array claim            |
+| scopes rows by a claim inside an in list |
 
 ### C7 — An undefined role reads nothing
 

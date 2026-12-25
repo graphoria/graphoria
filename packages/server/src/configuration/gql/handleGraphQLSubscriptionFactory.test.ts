@@ -515,6 +515,28 @@ describe("websocketHandlerFactory table subscriptions on two sockets", () => {
     },
     10_000,
   );
+
+  it("refuses a query whose arguments hold too many values", async () => {
+    const c = await connect();
+    const ids = Array.from({ length: 10_001 }, (_, id) => id).join(", ");
+    try {
+      await c.send({
+        id: "1",
+        type: "subscribe",
+        payload: { query: `subscription { main_items(where: { id: { in: [${ids}] } }) { id } }` },
+      });
+
+      expect(sent(c.socket).slice(1)).toEqual([
+        {
+          id: "1",
+          type: "error",
+          payload: [{ message: "Query too complex: its arguments hold more than 10000 values" }],
+        },
+      ]);
+    } finally {
+      c.close();
+    }
+  });
 });
 
 describe("websocketHandlerFactory closeAll", () => {
