@@ -225,9 +225,9 @@ The document is printed to a string at startup, so the job runs as one with a st
 - When a mutation answers with `errors`, `response.data` lacks the fields after the failed one, whatever its type says. Check `response.errors` before you read them.
 - `gqlQuery` takes strings only.
 
-### Upgrading from 0.8.4
+### Upgrading from 0.8
 
-A cron job whose `query` holds no operation, only fragments, now fails the boot, naming the job, and such a document passed to the `gqlQuery` that `onTick`, handlers and `init` get now rejects: 0.8.4 booted such a job, and answered `{ data: {} }` on each of its ticks and for such a document. Give it the query or mutation it should run, or drop the job's `query` or the call.
+A cron job whose `query` holds no operation, only fragments, now fails the boot, naming the job, and such a document passed to the `gqlQuery` that `onTick`, handlers and `init` get now rejects: 0.8 booted such a job, and answered `{ data: {} }` on each of its ticks and for such a document. Give it the query or mutation it should run, or drop the job's `query` or the call.
 
 ### Upgrading from 0.7
 

@@ -155,7 +155,7 @@ unbounded regardless of `MAX_PAGE_SIZE`, and so are the groups of a query that s
 availability only; see
 [Security Model](./SECURITY_MODEL.md#_aggregate--items--takes-no-page-bound).
 
-### Upgrading from 0.8.2
+### Upgrading from 0.8
 
 `limit` and `offset` on an `_aggregate` field were ignored and every group came back. They now page
 the groups, and a `limit` over `MAX_PAGE_SIZE`, negative or not a whole number is refused. A query

@@ -1032,7 +1032,7 @@ The engines differ on the rest:
 - **`Z`, on MySQL.** It is ignored, so the value is read in the session's time zone. Unless that is UTC, write `+00:00`.
 - **SQLite compares text.** It has no date type, so write the bound in the format the column holds, which is also the one a query returns. `"2026-07-01T10:00:00"` sorts after a stored `2026-07-01 10:30:00`, because `T` sorts after a space.
 
-#### Upgrading from 0.8.2
+#### Upgrading from 0.8
 
 A date or time column took `StringCondition` in its `where` and now takes `DateTimeCondition`, which accepts the same operators and adds `gt`, `gte`, `lt` and `lte`. A condition written inline, a `String` variable inside it and a variable for the whole `where` work as before. Only a query that declares a variable of the old type for a date column stops validating, and an [operation](./OPERATIONS.md) whose `query` does that fails the boot:
 
