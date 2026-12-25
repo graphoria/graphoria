@@ -607,6 +607,39 @@ Rules worth knowing before reaching for this:
 - **Declare it on the foreign key's columns** if a foreign key already links the two tables. The declaration takes the key's place. Two declarations on the same columns emit a duplicate field and fail at boot.
 - The join stays a correlated subquery, not the inner join in the SQL above: an `A` row whose `B`/`C` do not match is still returned, with an empty `C`.
 
+#### Upgrading from 0.8
+
+Each table now gets all of its own foreign keys, and no other table's. 0.8 misread them in these cases:
+
+- **PostgreSQL**: no key was read when the database user did not own the tables, nor any key to a table in another schema. A relation on a key of several columns found a row only when all of them held the same value. A table could also get the keys of another one that had a constraint of the same name.
+- **SQL Server**: a table could get the keys of a table with the same name in another schema.
+
+So relations appear that were missing, and wrong ones go. Some that you already query change name with them, because the name depends on how many relations lead to the same table. For example, 0.8 read none of the keys of `posts`, and you declared the one on `author_id`:
+
+```graphql
+# before
+{
+  public_posts {
+    public_users {
+      name
+    }
+  }
+}
+
+# after: the key on editor_id is read too
+{
+  public_posts {
+    public_users_author_id {
+      name
+    }
+  }
+}
+```
+
+On PostgreSQL, a name that repeated its columns, such as `public_users_author_id_author_id_author_id_author_id`, is now `public_users_author_id`.
+
+To find the names that changed, compare the `schemas/` files that [`graphoria codegen`](./CODEGEN.md) writes before and after the upgrade. Rename them in your queries, in the `query` of your operations and cron jobs, and in the `filter` of your roles. A role `filter` that names a missing relation fails the boot, naming the path.
+
 ### Stored procedures
 
 Each stored procedure or function a role may call is a GraphQL mutation field. Under the default naming (`{schema}_{name}`), `app.archive_order` is `app_archive_order`. The field answers `Boolean!`: `true` when the call succeeded, `false` when it failed. It returns no result set and no return value. A role sees the procedures listed in its `storedProcedures` permission ([Permissions](./PERMISSIONS.md#role-permission-structure)). SQLite has no stored procedures.

@@ -71,6 +71,7 @@ export const getDatabaseStructure = async (db: Database) => {
               JOIN sys.tables AS tr 
                 ON fkc.referenced_object_id = tr.object_id
               WHERE tp.name = t.[table]
+                AND SCHEMA_NAME(tp.schema_id) = t.[schema]
               GROUP BY fk.object_id, fk.name, tp.name, tp.schema_id, tr.name, tr.schema_id
               FOR JSON PATH
             ), '[]') AS foreignKeys

@@ -16,16 +16,18 @@ export const getDatabaseStructure = async (db: Database) => {
           'columns', COALESCE(col.columns, '[]'::json),
           'foreignKeys', COALESCE(fk.fk_agg, '[]'::json)
         )
+        ORDER BY t.table_schema, t.table_name
       ) AS tables
       FROM (
-        SELECT DISTINCT 
-          ist.table_schema, 
-          ist.table_name, 
+        SELECT
+          ist.table_schema,
+          ist.table_name,
           ist.table_type,
-          obj_description(c.oid) AS table_description
+          c.oid,
+          obj_description(c.oid, 'pg_class') AS table_description
         FROM information_schema.tables ist
-        LEFT JOIN pg_class c ON c.relname = ist.table_name
-        LEFT JOIN pg_namespace n ON n.oid = c.relnamespace AND n.nspname = ist.table_schema
+        JOIN pg_namespace n ON n.nspname = ist.table_schema
+        JOIN pg_class c ON c.relnamespace = n.oid AND c.relname = ist.table_name
         WHERE ist.table_type IN ('BASE TABLE', 'VIEW')
           AND ist.table_schema NOT IN ('pg_catalog', 'information_schema')
       ) t
@@ -54,40 +56,28 @@ export const getDatabaseStructure = async (db: Database) => {
           AND isc.table_name = t.table_name
       ) col ON true
       LEFT JOIN LATERAL (
+        -- Not from information_schema, which hides a key from a user that does not own the table it leads to.
         SELECT json_agg(
           json_build_object(
-            'schema', fk_sub.referenced_table_schema,
-            'name', fk_sub.referenced_table_name,
-            'columns', fk_sub.columns_arr
+            'schema', referenced_schema.nspname,
+            'name', referenced.relname,
+            'columns', pairs.columns_arr
           )
+          ORDER BY con.conname
         ) AS fk_agg
-        FROM (
-          SELECT 
-            kcu.constraint_name AS fk_name,
-            kcu.table_schema,
-            kcu.table_name,
-            ccu.table_schema AS referenced_table_schema,
-            ccu.table_name AS referenced_table_name,
-            json_agg(
-              json_build_object(
-                'source', kcu.column_name,
-                'target', ccu.column_name
-              )
-              ORDER BY kcu.ordinal_position
-            ) AS columns_arr
-          FROM information_schema.table_constraints tc
-          JOIN information_schema.key_column_usage kcu 
-            ON tc.constraint_name = kcu.constraint_name 
-            AND tc.table_schema = kcu.table_schema
-          JOIN information_schema.constraint_column_usage ccu 
-            ON tc.constraint_name = ccu.constraint_name 
-            AND tc.table_schema = ccu.table_schema
-          WHERE tc.constraint_type = 'FOREIGN KEY'
-            AND kcu.table_schema = t.table_schema
-            AND kcu.table_name = t.table_name
-          GROUP BY kcu.constraint_name, kcu.table_schema, kcu.table_name,
-                  ccu.table_schema, ccu.table_name
-        ) fk_sub
+        FROM pg_constraint con
+        JOIN pg_class referenced ON referenced.oid = con.confrelid
+        JOIN pg_namespace referenced_schema ON referenced_schema.oid = referenced.relnamespace
+        CROSS JOIN LATERAL (
+          SELECT json_agg(
+            json_build_object('source', source.attname, 'target', target.attname)
+            ORDER BY pair.position
+          ) AS columns_arr
+          FROM unnest(con.conkey, con.confkey) WITH ORDINALITY AS pair(source, target, position)
+          JOIN pg_attribute source ON source.attrelid = con.conrelid AND source.attnum = pair.source
+          JOIN pg_attribute target ON target.attrelid = con.confrelid AND target.attnum = pair.target
+        ) pairs
+        WHERE con.contype = 'f' AND con.conrelid = t.oid
       ) fk ON true
     ),
     stored_procedures_data AS (
