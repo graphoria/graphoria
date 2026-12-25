@@ -6,20 +6,33 @@ import type { KnownEntities } from "./crossReferences";
 
 import { collectCrossReferenceErrors } from "./crossReferences";
 
+/** A relation named after the table it leads to, or its own name and that table's. */
+type Relation = string | [field: string, leadsTo: string];
+
+const namesOf = (relation: Relation) =>
+  typeof relation === "string" ? [relation, relation] : relation;
+
 const table = (
   resolverName: string,
   columns: string[] = ["id", "name"],
-  relations: string[] = [],
-  relationsReversed: string[] = [],
+  relations: Relation[] = [],
+  relationsReversed: Relation[] = [],
 ): TableResolver =>
   ({
     resolverName,
     schemaName: resolverName,
     columns: columns.map((name) => ({ name, dataType: "int", isNullable: false })),
-    relationships: relations.map((to) => ({ toResolverName: to, fromResolverName: resolverName })),
-    relationshipsReversed: relationsReversed.map((from) => ({
-      fromResolverName: from,
+    relationships: relations.map(namesOf).map(([field, to]) => ({
+      toResolverName: field,
+      toInternalName: to,
+      fromResolverName: resolverName,
+      fromInternalName: resolverName,
+    })),
+    relationshipsReversed: relationsReversed.map(namesOf).map(([field, from]) => ({
+      fromResolverName: field,
+      fromInternalName: from,
       toResolverName: resolverName,
+      toInternalName: resolverName,
     })),
   }) as unknown as TableResolver;
 
@@ -270,6 +283,38 @@ describe("collectCrossReferenceErrors", () => {
         'auth.permissions.user.tables.customers.filter.orders.totl — no column on table "orders" named "totl" (did you mean "total"?)',
       ]);
     });
+
+    it.each([
+      ["leads to the parent", "customers_billed_id", [["customers_billed_id", "customers"]], []],
+      ["leads to the children", "customers_list", [], [["customers_list", "customers"]]],
+    ] satisfies [string, string, Relation[], Relation[]][])(
+      "follows a relation whose name carries a suffix and %s",
+      (_what, field, relations, reversed) => {
+        const errorsOf = (column: string) =>
+          collectCrossReferenceErrors(
+            config({
+              permissions: {
+                user: {
+                  tables: {
+                    orders: { columns: "ALL", filter: { [field]: { [column]: { eq: 1 } } } },
+                  },
+                },
+              },
+            }),
+            known({
+              tables: [
+                table("orders", ["id"], relations, reversed),
+                table("customers", ["org_id"]),
+              ],
+            }),
+          );
+
+        expect(errorsOf("org_id")).toEqual([]);
+        expect(errorsOf("orgid")).toEqual([
+          `auth.permissions.user.tables.orders.filter.${field}.orgid — no column on table "customers" named "orgid" (did you mean "org_id"?)`,
+        ]);
+      },
+    );
 
     it("reports a nested object naming neither a column nor a relation", () => {
       const errors = collectCrossReferenceErrors(

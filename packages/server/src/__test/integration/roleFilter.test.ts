@@ -10,7 +10,7 @@ import { integrationEnabled, startServer } from "./harness";
  * PostgreSQL is the engine that tells one spelling from another.
  */
 
-type Row = { id: number; project_id?: number; organization_id?: number };
+type Row = { id: number; project_id?: number; organization_id?: number; manager_id?: number };
 
 describe.skipIf(!integrationEnabled)("integration role filter column case", () => {
   for (const engine of ENGINES) {
@@ -19,6 +19,7 @@ describe.skipIf(!integrationEnabled)("integration role filter column case", () =
       const tasks = fieldName(engine, "app", "tasks");
       const projects = fieldName(engine, "app", "projects");
       const organizations = fieldName(engine, "app", "organizations");
+      const users = fieldName(engine, "app", "users");
       let started: StartedServer;
 
       beforeAll(async () => {
@@ -38,6 +39,7 @@ describe.skipIf(!integrationEnabled)("integration role filter column case", () =
                       filter: { [organizations]: { ID: { eq: 1 } } },
                     },
                     [organizations]: "ALL",
+                    [users]: { columns: ["id"], filter: { [`${users}_ref`]: { ID: { eq: 1 } } } },
                   },
                 },
               },
@@ -88,6 +90,15 @@ describe.skipIf(!integrationEnabled)("integration role filter column case", () =
         expect(allowed.length).toBeGreaterThan(0);
         expect(allowed.length).toBeLessThan(all.length);
         expect(ids(await ask(`${projects} { id }`))).toEqual(ids(allowed));
+      });
+
+      it("filters by a relation whose name carries a suffix", async () => {
+        const all = await ask(`${users} { id manager_id }`, { admin: true });
+        const allowed = all.filter(({ manager_id }) => manager_id === 1);
+
+        expect(allowed.length).toBeGreaterThan(0);
+        expect(allowed.length).toBeLessThan(all.length);
+        expect(ids(await ask(`${users} { id }`))).toEqual(ids(allowed));
       });
     });
   }
