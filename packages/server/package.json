@@ -79,7 +79,7 @@
     "cluster": "bun run cli.ts --cluster",
     "start": "bun run standalone.ts",
     "build": "tsc",
-    "type-check": "tsc --noEmit",
+    "type-check": "bun check",
     "standalone": "bun run cli.ts",
     "auth:seed": "bun run cli.ts seed-auth",
     "bench": "bun run bench/run.ts",

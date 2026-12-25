@@ -272,15 +272,14 @@ describe("operation() type carrier", () => {
   });
 
   it("refuses an afterRequest that returns another shape than the output schema", () => {
-    operation({
-      query: doc,
-      output: z.object({ ok: z.boolean() }),
-      rest: { path: "/j" },
-      hooks: {
-        // @ts-expect-error the hook returns the `output` schema's type
-        afterRequest: ({ output }) => ({ pinged: output.ping }),
-      },
-    });
+    const output = z.object({ ok: z.boolean() });
+    const same = { afterRequest: () => ({ ok: true }) };
+    const other = { afterRequest: () => ({ pinged: true }) };
+
+    operation({ query: doc, output, rest: { path: "/j" }, hooks: same });
+    // The call is on one line because `tsc` 6 and `bun check` blame different properties.
+    // @ts-expect-error the hook returns the `output` schema's type
+    operation({ query: doc, output, rest: { path: "/j" }, hooks: other });
 
     expect(true).toBe(true);
   });
