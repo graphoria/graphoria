@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
 
 import type { Message } from "@graphoria/server";
 
-import { getProvider } from "../src/agent/providers";
-import { makeOpenAICompatible } from "../src/agent/providers/openai";
+import { getProvider } from ".";
+import { makeOpenAICompatible } from "./openai";
 
 /**
  * What each provider sends when the environment names no model. Each default
@@ -11,9 +11,6 @@ import { makeOpenAICompatible } from "../src/agent/providers/openai";
  * GPT-6 Luna tools over Chat Completions unless reasoning is off, and DeepSeek in
  * thinking mode, its default, a tool conversation that does not send each
  * reply's reasoning back.
- *
- * Integration lane, not unit: the unit preload's happy-dom makes both SDK
- * clients refuse to construct.
  */
 
 const ENV = [
@@ -45,7 +42,7 @@ const ANTHROPIC_MESSAGE = {
   usage: { input_tokens: 1, output_tokens: 1 },
 };
 
-describe.skipIf(!process.env.INTEGRATION)("what each provider sends", () => {
+describe("what each provider sends", () => {
   const originalFetch = globalThis.fetch;
   const savedEnv = new Map<string, string | undefined>();
   let sent: Array<{ url: string; body: Record<string, unknown> }>;

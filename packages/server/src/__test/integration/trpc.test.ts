@@ -18,9 +18,7 @@ import { integrationEnabled, startServer } from "./harness";
 /**
  * The tRPC surface behind a real Bun.serve, called over HTTP by a real
  * @trpc/client. Engine-agnostic: a query operation reaches the database through
- * the GraphQL handler, as on REST, so one engine proves it. This suite runs
- * without the unit suite's happy-dom preload, which is what lets the JSONL
- * stream link run here.
+ * the GraphQL handler, as on REST, so one engine proves it.
  */
 
 const SCRAPE_SECRET = "scrape-me";

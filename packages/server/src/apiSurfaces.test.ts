@@ -112,8 +112,6 @@ describe("GRAPHQL_ENABLED and REST_ENABLED", () => {
 });
 
 describe("a mutation operation whose handler throws an unsafe stored procedure error", () => {
-  // The route is called directly: the test preload replaces the global Response,
-  // which Bun.serve then refuses.
   it("answers /graphql with 400 and the sanitized message", async () => {
     const { createHandlers } = await import("./index");
     const { env } = await import("./singletons/env");

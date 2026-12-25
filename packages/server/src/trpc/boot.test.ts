@@ -16,8 +16,7 @@ process.env.LOG_LEVEL ??= "silent";
 /**
  * The tRPC surface through the boot the server runs, called by a real
  * `@trpc/client` typed from the configuration. The client's `fetch` calls the
- * route directly: the test preload replaces the global Response, which
- * Bun.serve then refuses.
+ * route directly.
  */
 
 const ADMIN_SECRET = "trpc-boot-test";
@@ -123,7 +122,6 @@ describe("tRPC surface, TRPC_ENABLED on", () => {
   let adminHeader: string;
   let requests = 0;
 
-  // httpBatchLink, not httpBatchStreamLink: the test preload's streams break a JSONL response.
   const clientFor = (headers: Record<string, string> = {}) =>
     createTRPCClient<Router>({
       links: [

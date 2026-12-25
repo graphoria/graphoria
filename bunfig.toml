@@ -1,9 +1,6 @@
 [run]
 bun = true
 
-[test]
-preload = ["./packages/react/happydom.ts"]
-
 # The tree is formatted with oxfmt's defaults: 100 columns, where Prettier's are 80.
 [fmt]
 flavor = "oxfmt"
