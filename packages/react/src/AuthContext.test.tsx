@@ -708,7 +708,7 @@ describe("AuthContext", () => {
       const ctxRef = await mountAndWaitForBoot("admin", 60); // schedules at 30s
       // Queue the response that the timer-fired refresh will receive.
       mockFetch.enqueueGraphQLData({
-        auth_refresh: { ...tokens("admin", 60), access_token: "rotated" },
+        auth_refresh: { ...tokens("admin", 90), access_token: "rotated" },
       });
 
       await act(async () => {
@@ -723,6 +723,21 @@ describe("AuthContext", () => {
       expect(ctxRef.current?.user).toEqual({ role: "admin" });
       // Original boot fetch + scheduled refresh = 2.
       expect(mockFetch.calls.length).toBe(2);
+
+      // The new token lasts 90 s, so the next refresh is due 60 s after this one.
+      mockFetch.enqueueGraphQLData({
+        auth_refresh: { ...tokens("admin"), access_token: "rotated again" },
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(59_000);
+      });
+      expect(mockFetch.calls.length).toBe(2);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1_001);
+      });
+      expect(getAccessToken()).toBe("rotated again");
+      expect(mockFetch.calls.length).toBe(3);
     });
 
     it("refresh failure inside timer is logged, does not crash, state unchanged", async () => {
