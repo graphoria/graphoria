@@ -14,9 +14,9 @@
     "build:console": "bun run type-check && bun build.ts console"
   },
   "dependencies": {
-    "@graphiql/toolkit": "1.1.0",
+    "@graphiql/toolkit": "1.2.0",
     "@scalar/api-reference": "^1.89.0",
-    "graphiql": "6.1.1",
+    "graphiql": "6.1.2",
     "graphql": "17.1.0",
     "graphql-ws": "^6.5.0",
     "monaco-editor": "0.57.0",
