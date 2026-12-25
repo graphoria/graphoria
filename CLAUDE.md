@@ -246,7 +246,7 @@ Hooks (`init`, `beforeRequest`, `afterRequest`) are wired inline in `configurati
 | `bun run cluster`        | Same, one worker per core.                                                        |
 | `bun run build`          | Compile each package to `dist/`, the server first (queues and ai read its types). |
 | `bun run type-check`     | `tsc --noEmit` across all packages.                                               |
-| `bun run lint`           | `oxlint` over source.                                                             |
+| `bun run lint`           | `bun lint` over source, with the rules in `.oxlintrc.json`.                       |
 | `bun test`               | Full test suite.                                                                  |
 | `bun run prepublishOnly` | Type-check + build + test.                                                        |
 
