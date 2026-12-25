@@ -55,7 +55,7 @@ subscription {
 
 Each poll runs the whole `GROUP BY` again, so give it a `where` an index serves, or [an index for the aggregate](./PERFORMANCE.md#indexes-for-aggregates).
 
-#### Upgrading from 0.8.2
+#### Upgrading from 0.8
 
 `<table>_aggregate` on `Subscription` returned plain rows, as `<table>` does, and failed with a `groupBy`. It now returns groups, as on `Query`, and requires `groupBy`. A client that read rows from it must subscribe to `<table>`.
 
