@@ -34,6 +34,7 @@ export const TableColumnZod = z
     dataType: z.string(),
     isNullable: z.union([z.boolean(), z.number()]),
     collation: z.string().nullable().optional(),
+    numericType: z.string().nullable().optional(),
     description: z.string().nullable().optional(),
   })
   .transform((val) => ({
@@ -47,6 +48,8 @@ export const TableColumnZod = z
     // Optional so config/virtual columns (which never carry a DB collation) stay assignable to
     // TableColumn; a non-character column reports no collation and is simply omitted here.
     ...(val.collation ? { collation: val.collation } : {}),
+    // SQL Server only: `decimal(12,2)` where `dataType` is `decimal`.
+    ...(val.numericType ? { numericType: val.numericType } : {}),
   }));
 
 /**

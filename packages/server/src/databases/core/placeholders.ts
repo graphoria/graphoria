@@ -9,6 +9,27 @@ export const mappingDbTypeCharVar: Record<DatabaseType, string> = {
   sqlite: "$",
 };
 
+const positionsByList = new WeakMap<VariableDefinition[], Map<string, number>>();
+
+/**
+ * Where a variable sits in an operation's definitions, counted from 0. Each item
+ * of a filter's list is a variable and is looked up by name, so the positions are
+ * kept with the definitions: a scan per item would be quadratic in the list.
+ */
+export const variablePosition = (
+  definitions: VariableDefinition[],
+  name: string,
+): number | undefined => {
+  let positions = positionsByList.get(definitions);
+
+  if (!positions) {
+    positions = new Map(definitions.map((definition, index) => [definition.name, index]));
+    positionsByList.set(definitions, positions);
+  }
+
+  return positions.get(name);
+};
+
 /** How a dialect delimits the runs a placeholder may not appear in. */
 export type PlaceholderScanOptions = {
   /** MySQL reads a backslash inside a string literal as an escape. */

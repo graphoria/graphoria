@@ -159,6 +159,42 @@ const onlyCodePage = (pool: ConnectionPool) => {
 const stringType = (value: string, codePage: number | null | undefined) =>
   fitsCodePage(value, codePage) ? VarChar() : NVarChar();
 
+// SQL Server converts a number to these beside a column of one, and the column
+// beside any other number.
+const NUMBER_CONVERTED_TYPES = new Set(["datetime", "smalldatetime"]);
+
+/**
+ * A statement that converts the values a filter compares with a column of another
+ * type, so that SQL Server refuses one that does not fit before it reads a row. In
+ * the query, its plan may convert them after, and the error in place of no rows
+ * would tell the caller of a row the role's filter hides.
+ */
+const conversions = (
+  variablesDefinition: VariableDefinition[],
+  params: Record<string, unknown>,
+): string => {
+  const converted = new Map<string, string>();
+
+  const assignments = variablesDefinition.flatMap(({ name, comparedWith = [] }, index) =>
+    comparedWith.flatMap((type) => {
+      const value = params[name];
+      if (!isString(value) && !(typeof value === "number" && NUMBER_CONVERTED_TYPES.has(type))) {
+        return [];
+      }
+
+      const variable = converted.get(type) ?? `@converted${converted.size}`;
+      converted.set(type, variable);
+      return `${variable} = @${index + 1}`;
+    }),
+  );
+
+  if (assignments.length === 0) return "";
+
+  const declared = [...converted].map(([type, variable]) => `${variable} ${type}`);
+  // An overflow would end its own statement alone, and the query would still run.
+  return `SET XACT_ABORT ON; DECLARE ${declared.join(", ")}; SELECT ${assignments.join(", ")}; `;
+};
+
 export const executeQueryFactory =
   (singleQuery = false) =>
   async <T>(
@@ -198,7 +234,7 @@ export const executeQueryFactory =
       }
     });
 
-    const result = await request.query<T>(query);
+    const result = await request.query<T>(conversions(variablesDefinition, params) + query);
 
     if (singleQuery) {
       await pool.close();

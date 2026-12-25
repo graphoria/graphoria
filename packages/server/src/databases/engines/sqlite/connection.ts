@@ -9,6 +9,7 @@ import { logger } from "../../../logging";
 import { databasesConnections } from "../../../singletons/databases";
 import { getQueryTimeoutMs } from "../../../singletons/queryTimeout";
 import { assertSafeIdentifier } from "../../core/identifier";
+import { rewritePlaceholders } from "../../core/placeholders";
 
 // json_group_array(... ORDER BY ...), which every ordered list compiles to, and
 // concat() arrived in 3.44.
@@ -41,6 +42,10 @@ const MAX_KEPT_STATEMENTS = 200;
  * A connection that keeps a statement prepared for as long as its text keeps
  * coming: preparing one takes longer than running a small query. `query()` would
  * keep every text for the life of the connection, and a caller writes the texts.
+ *
+ * SQLite reads the builders' `$n` as a name, and goes through every name it has
+ * seen to find one, when it prepares a statement and again when it binds: a long
+ * list would cost its length squared. It reads `?n` as the position itself.
  */
 class KeepingDatabase extends SQLiteDatabase {
   readonly #kept = new LRUCache<string, Statement>({
@@ -51,7 +56,7 @@ class KeepingDatabase extends SQLiteDatabase {
   kept(query: string): Statement {
     let statement = this.#kept.get(query);
     if (!statement) {
-      statement = this.prepare(query);
+      statement = this.prepare(rewritePlaceholders(query, "$", (position) => `?${position}`));
       this.#kept.set(query, statement);
     }
     return statement;
@@ -118,16 +123,19 @@ export const getPool = async (db: Database) => {
 
 type Binding = string | bigint | number | boolean | null;
 
-// bun:sqlite binds `$n` by name, so the builders' placeholders bind in any order
-// and any number of times with no rewrite (unlike MySQL). It throws on an array
-// or object value; the analyzer already spreads an array into one value each.
-export const bindings = (
+// One value per position the statement reads: bun:sqlite refuses any other count.
+// It throws on an array or object value; the analyzer already spreads an array
+// into one value each.
+const bindings = (
+  { paramsCount }: Statement,
   variablesDefinition: VariableDefinition[],
   values: Record<string, unknown>,
 ) =>
-  Object.fromEntries(
-    variablesDefinition.map((definition, index) => [`$${index + 1}`, values[definition.name]]),
-  ) as Record<string, Binding>;
+  Array.from({ length: paramsCount }, (_, index) => {
+    const definition = variablesDefinition[index];
+
+    return definition ? values[definition.name] : null;
+  }) as Binding[];
 
 export const executeQuery = async <T>(
   query: string,
@@ -135,9 +143,9 @@ export const executeQuery = async <T>(
   variablesDefinition: VariableDefinition[] = [],
   values: Record<string, unknown> = {},
 ) => {
-  const connection = databasesConnections[db.name] as KeepingDatabase;
+  const statement = (databasesConnections[db.name] as KeepingDatabase).kept(query);
 
-  return connection.kept(query).all(bindings(variablesDefinition, values)) as T[];
+  return statement.all(bindings(statement, variablesDefinition, values)) as T[];
 };
 
 // json_object() hands back text here, where PostgreSQL and MySQL return parsed JSON.

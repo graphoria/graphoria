@@ -25,6 +25,9 @@ export const getDatabaseStructure = async (db: Database) => {
               SELECT
                 c.COLUMN_NAME AS name,
                 c.DATA_TYPE AS dataType,
+                CASE WHEN c.DATA_TYPE IN ('decimal', 'numeric')
+                  THEN CONCAT(c.DATA_TYPE, '(', c.NUMERIC_PRECISION, ',', c.NUMERIC_SCALE, ')')
+                END AS numericType,
                 CAST(CASE WHEN c.IS_NULLABLE = 'YES' THEN 1 ELSE 0 END AS bit) AS isNullable,
                 c.COLLATION_NAME AS collation,
                 (
