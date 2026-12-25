@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from "bun:test";
+import { afterEach, beforeAll, describe, expect, it } from "bun:test";
 
 import { BigInt, Bit, Int, MAX, NVarChar } from "mssql";
 
@@ -8,8 +8,10 @@ import type { Auth, Database } from "../../../types/configuration";
 import { hashPassword, verifyPassword } from "../../auth/password";
 import { AuthUserExistsError } from "../../auth/users";
 import { dbMSSQL } from "../../../__test/dbMocks";
+import { databasesConnections } from "../../../singletons/databases";
 import {
   checkUserCredentials,
+  createAuthTables,
   deleteAuthUser,
   getAuthUser,
   insertAuthUser,
@@ -47,6 +49,32 @@ let validHash: string;
 
 beforeAll(async () => {
   validHash = await hashPassword("correct-horse");
+});
+
+describe("mssql createAuthTables", () => {
+  const name = "create-auth-tables-mssql";
+
+  afterEach(() => {
+    delete databasesConnections[name];
+  });
+
+  it("rejects an unsafe schema before any statement reaches the pool", async () => {
+    const queries: string[] = [];
+    databasesConnections[name] = {
+      query: async (text: string) => {
+        queries.push(text);
+        return { recordset: [] };
+      },
+    } as unknown as ConnectionPool;
+
+    const unsafe = {
+      schema: "a') SELECT 1; CREATE TABLE s.x(i int); --",
+      databaseEntity: { ...dbMSSQL, name },
+    } as unknown as Auth;
+
+    await expect(createAuthTables(unsafe)).rejects.toThrow("Invalid schema");
+    expect(queries).toEqual([]);
+  });
 });
 
 describe("mssql checkUserCredentials", () => {
