@@ -1,7 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from "bun:test";
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, describe, expect, it, mock, spyOn, vi } from "bun:test";
 import { StrictMode, useState } from "react";
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
-import FakeTimers from "@sinonjs/fake-timers";
 
 import type { ReactNode } from "react";
 import type { AuthContextType } from "./types";
@@ -650,16 +650,14 @@ describe("AuthContext", () => {
   // Proactive refresh — uses fake timers
   // ===========================================================================
   describe("proactive refresh", () => {
-    let clock: ReturnType<typeof FakeTimers.install>;
-
     beforeEach(() => {
-      clock = FakeTimers.install({
+      vi.useFakeTimers({
         toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"],
       });
     });
 
     afterEach(() => {
-      clock.uninstall();
+      vi.useRealTimers();
     });
 
     async function mountAndWaitForBoot(
@@ -675,10 +673,10 @@ describe("AuthContext", () => {
           {children}
         </AuthProvider>,
       );
-      // Drive timers + microtasks until boot settles. tickAsync flushes both.
+      // Drive timers + microtasks until boot settles. advanceTimersByTimeAsync flushes both.
       for (let i = 0; i < 20 && ctxRef.current?.isAuthenticated !== true; i++) {
         await act(async () => {
-          await clock.tickAsync(1);
+          await vi.advanceTimersByTimeAsync(1);
         });
       }
       if (ctxRef.current?.isAuthenticated !== true) {
@@ -714,11 +712,11 @@ describe("AuthContext", () => {
       });
 
       await act(async () => {
-        await clock.tickAsync(30_000);
+        await vi.advanceTimersByTimeAsync(30_000);
       });
       // Microtask chain: setTimeout → callRefresh → .then → applyTokens + reschedule
       await act(async () => {
-        await clock.tickAsync(1);
+        await vi.advanceTimersByTimeAsync(1);
       });
 
       expect(getAccessToken()).toBe("rotated");
@@ -732,10 +730,10 @@ describe("AuthContext", () => {
       mockFetch.enqueueNetworkError("timer refresh fail");
 
       await act(async () => {
-        await clock.tickAsync(30_000);
+        await vi.advanceTimersByTimeAsync(30_000);
       });
       await act(async () => {
-        await clock.tickAsync(1);
+        await vi.advanceTimersByTimeAsync(1);
       });
 
       expect(ctxRef.current?.isAuthenticated).toBe(true);
@@ -754,7 +752,7 @@ describe("AuthContext", () => {
 
       // Advance well past the scheduled refresh time.
       await act(async () => {
-        await clock.tickAsync(60_000);
+        await vi.advanceTimersByTimeAsync(60_000);
       });
 
       // Only the boot fetch + the logout fetch — no refresh fired.

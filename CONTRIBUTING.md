@@ -133,6 +133,8 @@ When you add or change a feature:
 3. For tests that need fake collaborators (Redis, the database, queues), inject a fake at the boundary instead of mocking the module. See `packages/server/src/authentication/tokenRepository.test.ts` for the pattern.
 4. Run `bun test` locally before opening a PR.
 
+A test that renders React needs a DOM. Start its file with `// @vitest-environment happy-dom`, in a package that has `happy-dom` in its `devDependencies`, as `packages/react` does. Every other test runs without a DOM.
+
 The SQLite engine's tests open real SQLite files and need no Docker: `bun test packages/server/src/databases/engines/sqlite` runs a query end to end in seconds.
 
 The integration suite boots real servers against real services. `docker-compose.test.yml` runs them on non-default ports: PostgreSQL, MySQL, SQL Server, Redis, an OpenTelemetry collector, RabbitMQ and Kafka.
