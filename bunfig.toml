@@ -3,3 +3,7 @@ bun = true
 
 [test]
 preload = ["./packages/react/happydom.ts"]
+
+# On top of .oxlintrc.json. oxlint has no such rule for bun:test.
+[lint.rules]
+"bun:test/valid-expect" = "error"

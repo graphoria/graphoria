@@ -795,7 +795,7 @@ describe("getDatabasesStructure", () => {
         }),
       );
 
-      expect(run).rejects.toThrow("Referenced table public_ghost not found");
+      await expect(run).rejects.toThrow("Referenced table public_ghost not found");
     });
 
     it("throws when a relationship references a missing target column", async () => {
@@ -814,7 +814,7 @@ describe("getDatabasesStructure", () => {
         }),
       );
 
-      expect(run).rejects.toThrow("Referenced column nonexistent not found in table users");
+      await expect(run).rejects.toThrow("Referenced column nonexistent not found in table users");
     });
 
     it("throws when a relationship references a missing source column", async () => {
@@ -833,7 +833,7 @@ describe("getDatabasesStructure", () => {
         }),
       );
 
-      expect(run).rejects.toThrow("Column missing_fk not found in table posts");
+      await expect(run).rejects.toThrow("Column missing_fk not found in table posts");
     });
 
     it("passes through and resolves a static target-column condition", async () => {
@@ -899,7 +899,7 @@ describe("getDatabasesStructure", () => {
         }),
       );
 
-      expect(run).rejects.toThrow("Condition column ghost not found in table users");
+      await expect(run).rejects.toThrow("Condition column ghost not found in table users");
     });
 
     it("throws when a static condition references a missing source column", async () => {
@@ -919,7 +919,7 @@ describe("getDatabasesStructure", () => {
         }),
       );
 
-      expect(run).rejects.toThrow("Condition column ghost not found in table posts");
+      await expect(run).rejects.toThrow("Condition column ghost not found in table posts");
     });
 
     const withAncestor = (ancestor: unknown, extraTables: EnrichedTable[] = []) =>
@@ -962,13 +962,13 @@ describe("getDatabasesStructure", () => {
     });
 
     it("throws when an ancestor condition references a missing table", async () => {
-      expect(withAncestor({ schema: "public", name: "ghost", column: "id" })).rejects.toThrow(
+      await expect(withAncestor({ schema: "public", name: "ghost", column: "id" })).rejects.toThrow(
         "Ancestor table public_ghost not found in database main",
       );
     });
 
     it("throws when an ancestor condition references a missing column", async () => {
-      expect(
+      await expect(
         withAncestor({ schema: "public", name: "organizations", column: "nope" }),
       ).rejects.toThrow("Ancestor column nope not found in table organizations");
     });
@@ -1003,7 +1003,7 @@ describe("getDatabasesStructure", () => {
         ),
       );
 
-      expect(run).rejects.toThrow(
+      await expect(run).rejects.toThrow(
         "Ancestor table public_organizations is in excludedTables and can never be in a query path",
       );
     });
