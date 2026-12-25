@@ -10,9 +10,9 @@ This guide gets you from zero to a running Graphoria server in about five minute
 - A database — PostgreSQL, MySQL or SQL Server running, or nothing at all with SQLite, which Graphoria opens as a file. The examples use PostgreSQL on `localhost:5432`.
 - Optional: [Redis](https://redis.io) (or Valkey), declared as a store under `caches.stores`, for a cache, token store or rate limits shared by every process.
 
-### Upgrading from 0.8.4
+### Upgrading from 0.8.5
 
-Graphoria now needs Bun 1.5.0 or newer. 0.8.4 also ran on 1.4.5. Run `bun upgrade`, and raise the version your CI and Docker images use.
+Graphoria now needs Bun 1.5.0 or newer. 0.8.5 also ran on 1.4.5. Run `bun upgrade`, and raise the version your CI and Docker images use.
 
 ## Scaffold a project with `bunx graphoria init`
 
