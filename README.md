@@ -10,7 +10,7 @@
   <a href="https://www.npmjs.com/package/@graphoria/server"><img src="https://img.shields.io/npm/v/@graphoria/server?color=12A3BF&label=npm" alt="npm version"></a>
   <a href="https://github.com/graphoria/graphoria/actions/workflows/ci.yml"><img src="https://github.com/graphoria/graphoria/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache_2.0-blue.svg" alt="Apache 2.0 License"></a>
-  <img src="https://img.shields.io/badge/Bun-%E2%89%A5%201.4.5-000000?logo=bun&logoColor=white" alt="Bun 1.4.5 or newer">
+  <img src="https://img.shields.io/badge/Bun-%E2%89%A5%201.5.0-000000?logo=bun&logoColor=white" alt="Bun 1.5.0 or newer">
   <img src="https://img.shields.io/badge/TypeScript-007ACC?logo=typescript&logoColor=white" alt="TypeScript">
 </p>
 
@@ -27,7 +27,7 @@
 
 ## Quick start
 
-You need [Bun](https://bun.sh) 1.4.5 or newer and Docker with Compose. To run it with Bun alone, see **No Docker?** below.
+You need [Bun](https://bun.sh) 1.5.0 or newer and Docker with Compose. To run it with Bun alone, see **No Docker?** below.
 
 ```bash
 mkdir my-api && cd my-api

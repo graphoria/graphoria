@@ -128,7 +128,6 @@ What to know:
 - While a `.graphql` file has an error, `tsc` reports that error and hides the project's other type errors.
 - An image needs `tsconfig.json`, `bunfig.toml`, `graphql.ts` and the `.graphql` files at run time.
 - Before `bun install`, any command that runs code in the folder, `bunx graphoria` included, stops with `preload not found: "@graphoria/server/graphql-files"`.
-- On Bun 1.4.5, the page's error overlay stays open after you fix a `.graphql` file, until you reload the page. On 1.5.0 it closes.
 - To read a `.graphql` file as text, use `Bun.file`. A text import of one fails once the plugin is registered.
 
 ## What it runs
