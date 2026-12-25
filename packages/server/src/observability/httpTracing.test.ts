@@ -328,13 +328,8 @@ describe("withHttpTracing", () => {
   });
 
   describe("rootUpgrades", () => {
-    // happy-dom's Headers drops `upgrade`, a forbidden header name.
     const upgrade = () =>
-      ({
-        method: "GET",
-        url: "http://localhost:3000/graphql",
-        headers: { get: (name: string) => (name === "upgrade" ? "websocket" : null) },
-      }) as unknown as Request;
+      new Request("http://localhost:3000/graphql", { headers: { upgrade: "websocket" } });
     const inner = () => {
       startSpan("inner")?.end();
     };

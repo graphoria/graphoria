@@ -80,9 +80,8 @@ const request = (method: string, path: string, { body, headers }: Init = {}) => 
 };
 
 /**
- * Calls the route, never `fetch` (the test preload's Response is one Bun.serve
- * refuses), and reads the answer to its end, which is what ends a span held
- * open until then.
+ * Calls the route and reads the answer to its end, which is what ends a span
+ * held open until then.
  */
 const send = async (method: string, path: string, init?: Init): Promise<Response> => {
   const response = await route(method, path)(request(method, path, init));

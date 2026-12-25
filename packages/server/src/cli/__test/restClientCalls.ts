@@ -1,6 +1,6 @@
-// A test copies this file next to a rendered web/api.ts and runs it there, in a process of its own:
-// the suite's happy-dom preload replaces fetch, Request and Response. It sends the writes of
-// argv[2], a JSON RestCall[], through the project's hooks and prints a JSON RestResult[].
+// A test copies this file next to a rendered web/api.ts and runs it there, in a process of its own.
+// It sends the writes of argv[2], a JSON RestCall[], through the project's hooks and prints a JSON
+// RestResult[].
 import { QueryClientProvider, onlineManager, type QueryClient } from "@tanstack/react-query";
 import { join } from "node:path";
 import { createElement } from "react";

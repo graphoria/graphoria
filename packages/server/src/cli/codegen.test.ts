@@ -190,8 +190,6 @@ describe("graphoria codegen", () => {
       }
       expect(await ls(join(dir, ".graphoria", "schemas"))).toEqual(await ls(bootDir));
 
-      // Called, not fetched: under the happy-dom preload the route's S200 is
-      // happy-dom's Response, which Bun.serve refuses.
       const openapiRoute = handlers.serverHandlers.routes[
         handlers.prefixes.openapi
       ] as () => Promise<Response>;

@@ -74,8 +74,6 @@ describe("SUPERADMIN_ROLE", () => {
     },
   );
 
-  // The route is called directly: the test preload replaces the global Response,
-  // which Bun.serve then refuses.
   it.each(["superadmin", "root"])("reads the admin secret as %s on /graphql", async (role) => {
     const { createHandlers } = await import("../index");
     const options = await bootOptions(role);

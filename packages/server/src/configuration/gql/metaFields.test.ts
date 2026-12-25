@@ -130,8 +130,6 @@ describe("execute", () => {
   });
 });
 
-// The routes are called directly: the test preload replaces the global Response,
-// which Bun.serve then refuses.
 describe("over HTTP", () => {
   let routes: Record<string, unknown>;
   let prefixes: { graphql: string; rest: string; openapi: string };
