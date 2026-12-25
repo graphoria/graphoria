@@ -5,10 +5,10 @@
     "": {
       "name": "taskly-run",
       "dependencies": {
-        "@graphoria/ai": "0.8.3",
-        "@graphoria/queues": "0.8.3",
-        "@graphoria/react": "0.8.3",
-        "@graphoria/server": "0.8.3",
+        "@graphoria/ai": "0.8.5",
+        "@graphoria/queues": "0.8.5",
+        "@graphoria/react": "0.8.5",
+        "@graphoria/server": "0.8.5",
         "@types/mssql": "^12.3.0",
         "@urql/exchange-auth": "3.0.0",
         "bun-plugin-tailwind": "0.1.2",
@@ -78,13 +78,13 @@
 
     "@gql.tada/internal": ["@gql.tada/internal@1.2.2", "", { "dependencies": { "@0no-co/graphql.web": "^1.3.1" }, "peerDependencies": { "graphql": "^15.5.0 || ^16.0.0 || ^17.0.0", "typescript": "^5.0.0 || ^6.0.0 || ^7.0.0 || ^8.0.0" } }, "sha512-4lZcElPP6MC8Ct8KN70LR2WQsHjbAsyAmTGG09VsOPhx738UFIYaL0S1XiI2pqq2tj/sDs/y3b9jvKoWGL7iuQ=="],
 
-    "@graphoria/ai": ["@graphoria/ai@0.8.3", "", { "dependencies": { "@anthropic-ai/sdk": "^1.20.0", "@cfworker/json-schema": "^4.1.8", "@modelcontextprotocol/server": "^2.5.0", "graphql": "^17.1.0", "openai": "^7.72.0", "openapi-types": "12.1.3", "zod": "4.6.7" }, "peerDependencies": { "@graphoria/server": "0.8.3" } }, "sha512-4U5+Y/rEGYDNuyGqgzYPD7rgGT/eSe23yJ9PfUwk+O8/weYMQqWAWsYYMMAOAb+s0tJxbPWSJ9B5eJXKdLY3iQ=="],
+    "@graphoria/ai": ["@graphoria/ai@0.8.5", "", { "dependencies": { "@anthropic-ai/sdk": "^1.20.0", "@cfworker/json-schema": "^4.1.8", "@modelcontextprotocol/server": "^2.5.0", "graphql": "^17.1.0", "openai": "^7.72.0", "openapi-types": "12.1.3", "zod": "4.6.7" }, "peerDependencies": { "@graphoria/server": "0.8.5" } }, "sha512-/qXbt6l7/aASDiqPPnn0+gFKSIqaFilUEEuH9OhTgM0QJfvJntQq0R/xsAXDR7KLecmnFgYov/tmSZuYGFg8aQ=="],
 
-    "@graphoria/queues": ["@graphoria/queues@0.8.3", "", { "dependencies": { "amqplib": "2.4.3", "kafkajs": "2.2.4", "nanoid": "6.0.2" }, "peerDependencies": { "@graphoria/server": "0.8.3" } }, "sha512-VqKyA/4HiiZQL6ILHAc+KfEi/X8urJfMCwWqg8SpdfnfXH17YE6QPBBoSPWurQZR8SX1OVW5veqjiXRpWvCHLg=="],
+    "@graphoria/queues": ["@graphoria/queues@0.8.5", "", { "dependencies": { "amqplib": "2.4.3", "kafkajs": "2.2.4", "nanoid": "6.0.2" }, "peerDependencies": { "@graphoria/server": "0.8.5" } }, "sha512-tv7aeKahPMJg8Z23Ih0LowG72ckaeiDQpMs3g7laRC25q7irb94ci27kkQTAYNcfqUpUF+eNjXw9lOmEisrimg=="],
 
-    "@graphoria/react": ["@graphoria/react@0.8.3", "", { "peerDependencies": { "react": "^18.0.0 || ^19.0.0", "typescript": "^6.0.0" }, "optionalPeers": ["typescript"] }, "sha512-+mlkSWMCDdT3AmX32YlYOXfoHYI5IQY5C3jkOIALYx9c7OEO0GprMeNIiyRE46deB9aZ0dAQ+qsEZpgEy2R1LQ=="],
+    "@graphoria/react": ["@graphoria/react@0.8.5", "", { "peerDependencies": { "react": "^18.0.0 || ^19.0.0", "typescript": "^6.0.0" }, "optionalPeers": ["typescript"] }, "sha512-t3O4/FnFNaa7H8+J55OIgN7B6xXHd/tZ4ZCZq/IIUCVS3Usd7hDcskM1k1nzxFrVCFoJE3OH64uS3F3sQGSJ5w=="],
 
-    "@graphoria/server": ["@graphoria/server@0.8.3", "", { "dependencies": { "croner": "11.1.0", "es-toolkit": "1.53.2", "graphql": "^17.1.0", "jose": "6.3.1", "lru-cache": "11.6.0", "mssql": "12.8.4", "nanoid": "6.0.2", "openapi-types": "12.1.3", "oxfmt": "^0.82.0", "paseto-ts": "^2.0.8", "path-to-regexp": "9.0.1", "pino": "^10.4.0", "pino-pretty": "^13.2.0", "sql-formatter": "15.10.0", "zod": "4.6.7" }, "peerDependencies": { "@graphoria/ai": "0.8.3", "@graphoria/queues": "0.8.3", "@trpc/server": "^11.28.0", "typescript": "^6.0.0" }, "optionalPeers": ["@graphoria/ai", "@graphoria/queues", "@trpc/server", "typescript"], "bin": { "graphoria": "cli.ts" } }, "sha512-CsRnjFVbCu2j2QSXA+shZJOWKwe1d+L4FZh+M3I5fEbbIqp8Lt29Z/2SKUObB7ZJvTLcQR1fBdrFLMBOJd9FSQ=="],
+    "@graphoria/server": ["@graphoria/server@0.8.5", "", { "dependencies": { "croner": "11.1.0", "es-toolkit": "1.53.2", "graphql": "^17.1.0", "jose": "6.3.1", "lru-cache": "11.6.0", "mssql": "12.8.4", "nanoid": "6.0.2", "openapi-types": "12.1.3", "oxfmt": "^0.82.0", "paseto-ts": "^2.0.8", "path-to-regexp": "9.0.1", "pino": "^10.4.0", "pino-pretty": "^13.2.0", "sql-formatter": "15.10.0", "zod": "4.6.7" }, "peerDependencies": { "@graphoria/ai": "0.8.5", "@graphoria/queues": "0.8.5", "@trpc/server": "^11.28.0", "typescript": "^6.0.0" }, "optionalPeers": ["@graphoria/ai", "@graphoria/queues", "@trpc/server", "typescript"], "bin": { "graphoria": "cli.ts" } }, "sha512-TGrm081xJGsDiZnSp+KXFYJC29vf/ChZZ9YNERLORVwzFaRsCAw2k5BlgwIFqMs6K1JQ4KAxYO+RirCVEt+UzQ=="],
 
     "@modelcontextprotocol/core": ["@modelcontextprotocol/core@2.5.0", "", { "dependencies": { "zod": "^4.2.0" } }, "sha512-rnEcZtyZm/TLb0jmeeHpq4vRGFqUWjwx/6Jrlp3Bd41xAIDD6V27h8E+551bI6NjRIBybN74dUA5rWdKlKeD4A=="],
 
