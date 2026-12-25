@@ -18,6 +18,7 @@ import { getDatabaseStructure } from "./metadata/structure";
 import {
   buildProcedureResolver,
   buildTableResolver,
+  nameRelationsApart,
   storedProcedureKey,
 } from "./transformers/data-transformers";
 import { genResolverName } from "./transformers/genResolverName";
@@ -216,7 +217,7 @@ export const getDatabasesStructure = async (
   }
 
   return {
-    tables: entities,
+    tables: nameRelationsApart(entities),
     storedProcedures: enhancedStoredProcedures,
     tableNamesByDatabase,
     storedProceduresByDatabase,

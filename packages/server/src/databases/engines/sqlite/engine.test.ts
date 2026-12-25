@@ -38,6 +38,10 @@ const FIXTURE = `
     (2, 1, 1,    'Brian',     FALSE, NULL,    NULL, '2026-01-03 09:00:00'),
     (3, 1, 1,    'Cleo 100%', NULL,  NULL,    1.25, '2026-01-04 09:00:00'),
     (4, 2, NULL, 'Dan',       TRUE,  NULL,    8,    '2026-01-05 09:00:00');
+  CREATE TABLE departments (id INTEGER PRIMARY KEY, head_id INTEGER REFERENCES employees (id));
+  CREATE TABLE employees (id INTEGER PRIMARY KEY, department_id INTEGER REFERENCES departments (id));
+  INSERT INTO departments VALUES (1, 2), (2, NULL);
+  INSERT INTO employees VALUES (1, 1), (2, 1), (3, 2);
   CREATE TABLE catalog."order" (id INTEGER PRIMARY KEY, "user" TEXT NOT NULL);
   INSERT INTO catalog."order" VALUES (1, 'ana');
 `;
@@ -153,6 +157,33 @@ describe("sqlite engine, end to end", () => {
     expect(data.ana.main_users_ref).toBeNull();
     expect(data.ana.main_users_list).toEqual([{ id: 2 }, { id: 3 }]);
     expect(data.nobody).toBeNull();
+  });
+
+  it("serves and filters by both directions between tables that reference each other", async () => {
+    const data = await run<{
+      main_departments: {
+        id: number;
+        main_employees_ref: { id: number } | null;
+        main_employees_list: { id: number }[];
+      }[];
+      ledByTwo: { id: number }[];
+      withThree: { id: number }[];
+    }>(`{
+      main_departments(orderBy: [{ id: ASC }]) {
+        id
+        main_employees_ref { id }
+        main_employees_list(orderBy: [{ id: ASC }]) { id }
+      }
+      ledByTwo: main_departments(where: { main_employees_ref: { id: { eq: 2 } } }) { id }
+      withThree: main_departments(where: { main_employees_list: { id: { eq: 3 } } }) { id }
+    }`);
+
+    expect(data.main_departments).toEqual([
+      { id: 1, main_employees_ref: { id: 2 }, main_employees_list: [{ id: 1 }, { id: 2 }] },
+      { id: 2, main_employees_ref: null, main_employees_list: [{ id: 3 }] },
+    ]);
+    expect(data.ledByTwo).toEqual([{ id: 1 }]);
+    expect(data.withThree).toEqual([{ id: 2 }]);
   });
 
   it("reads booleans as booleans and a BLOB as hex, and the schema says so", async () => {

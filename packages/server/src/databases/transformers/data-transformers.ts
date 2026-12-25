@@ -2,10 +2,17 @@ import type { z } from "zod";
 
 import type { StoredProcedureConfigZod } from "../../config/types/db";
 import type { Database, Relationships } from "../../types/configuration";
-import type { RelationshipResolver, StoredProcedure, Table, Tables } from "../../types/db";
+import type {
+  RelationshipResolver,
+  StoredProcedure,
+  Table,
+  TableResolver,
+  Tables,
+} from "../../types/db";
 
 import { qualifiedNameFp } from "../common";
 import { genResolverName } from "./genResolverName";
+import { columnFieldName } from "./graphqlName";
 
 /**
  * Data transformation functions for converting database objects to internal formats
@@ -114,6 +121,56 @@ export const buildTableResolver = (tables: Tables, table: Table, db: Database) =
     relationshipsReversed,
   };
 };
+
+/**
+ * Gives a relation field a name of its own when its first one is taken. GraphQL refuses a type
+ * that defines a field twice, as a column and a relation can, or the two directions between
+ * tables that reference each other. A field named after a table it does not lead to would
+ * serve the wrong table's rows.
+ */
+export const nameRelationsApart = (tables: TableResolver[]): TableResolver[] => {
+  const tableNames = new Set(tables.map((table) => table.resolverName));
+
+  const apart = (name: string, suffix: string, leadsTo: string, siblings: Set<string>): string =>
+    siblings.has(name) || (name !== leadsTo && tableNames.has(name))
+      ? apart(`${name}_${suffix}`, suffix, leadsTo, siblings)
+      : name;
+
+  return tables.map((table) => {
+    const columns = table.columns.map(columnFieldName);
+    const besideForward = new Set([
+      ...columns,
+      ...table.relationshipsReversed.map((fk) => fk.fromResolverName),
+    ]);
+    const besideReversed = new Set([
+      ...columns,
+      ...table.relationships.map((fk) => fk.toResolverName),
+    ]);
+
+    return {
+      ...table,
+      relationships: table.relationships.map((fk) => ({
+        ...fk,
+        toResolverName: apart(fk.toResolverName, "ref", fk.toInternalName, besideForward),
+      })),
+      relationshipsReversed: table.relationshipsReversed.map((fk) => ({
+        ...fk,
+        fromResolverName: apart(fk.fromResolverName, "list", fk.fromInternalName, besideReversed),
+      })),
+    };
+  });
+};
+
+/** Each relation field of a table, in either direction, with the name of the table it leads to. */
+export const relationFieldsOf = (
+  table: Pick<TableResolver, "relationships" | "relationshipsReversed">,
+): [field: string, leadsTo: string][] => [
+  ...table.relationships.map((fk): [string, string] => [fk.toResolverName, fk.toInternalName]),
+  ...table.relationshipsReversed.map((fk): [string, string] => [
+    fk.fromResolverName,
+    fk.fromInternalName,
+  ]),
+];
 
 /**
  * The key of a procedure's settings under `schema.storedProcedures`: `{schema}_{name}`,

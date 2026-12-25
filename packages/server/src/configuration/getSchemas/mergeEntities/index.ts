@@ -6,6 +6,7 @@ import type { ResolverRegistry } from "../../../types/resolver";
 import type { TypedOperation } from "../../../types/zod/operation";
 
 import { EntitySource, createResolverEntry } from "../../../types/resolver";
+import { relationFieldsOf } from "../../../databases/transformers/data-transformers";
 import { columnFieldName } from "../../../databases/transformers/graphqlName";
 
 export const mergeEntities = (
@@ -43,32 +44,18 @@ export const mergeEntities = (
     resolverRegistry[`${table.resolverName}_single`] = createResolverEntry.table(table);
     resolverRegistry[`${table.resolverName}_aggregate`] = createResolverEntry.table(table);
 
-    table.relationshipsReversed.forEach((fk, _, array) => {
-      if (
-        array.filter((f) => f.toInternalName === fk.toInternalName).length > 1 ||
-        fk.fromInternalName === fk.toInternalName
-      ) {
-        acc[fk.toResolverName] = table;
-        acc[fk.fromResolverName] = entityOfRole.tables.find(
-          (t) => t.internalName === fk.fromInternalName,
-        )!;
+    // A relation field named after its table resolves through that table's own entry.
+    // One that carries a suffix needs an entry of its own.
+    for (const [field, leadsTo] of relationFieldsOf(table)) {
+      if (field === leadsTo) continue;
 
-        // Register relationships in registry
-        resolverRegistry[fk.toResolverName] = createResolverEntry.table(table);
-        const fromTable = entityOfRole.tables.find((t) => t.internalName === fk.fromInternalName);
-        if (fromTable) {
-          resolverRegistry[fk.fromResolverName] = createResolverEntry.table(fromTable);
-        }
-      }
-    });
+      const related = entityOfRole.tables.find((t) => t.internalName === leadsTo);
 
-    table.relationships.forEach((fk) => {
-      if (fk.toInternalName === table.resolverName) {
-        // Map both forward and reverse self-referential relationships
-        acc[fk.toResolverName] = table;
-        resolverRegistry[fk.toResolverName] = createResolverEntry.table(table);
+      if (related) {
+        acc[field] = related;
+        resolverRegistry[field] = createResolverEntry.table(related);
       }
-    });
+    }
 
     return acc;
   }, {});

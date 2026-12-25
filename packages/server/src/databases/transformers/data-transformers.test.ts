@@ -8,6 +8,7 @@ import {
   buildProcedureResolver,
   buildRelationshipResolver,
   buildTableResolver,
+  nameRelationsApart,
 } from "./data-transformers";
 
 const db = (overrides: Partial<Database> = {}): Database =>
@@ -26,6 +27,32 @@ const mkTable = (schema: string, name: string, foreignKeys: Table["foreignKeys"]
     columns: [],
     foreignKeys,
   }) as unknown as Table;
+
+const keyTo = (name: string, source: string): Table["foreignKeys"][number] => ({
+  schema: "main",
+  name,
+  dashedName: `main_${name}`,
+  columns: [{ source, target: "id" }],
+});
+
+const withColumns = (table: Table, names: string[]): Table => ({
+  ...table,
+  columns: names.map((name) => ({ name })) as Table["columns"],
+});
+
+/** The relation fields each table ends up with, by table name. */
+const relationFields = (tables: Table[], database = db()) =>
+  Object.fromEntries(
+    nameRelationsApart(tables.map((table) => buildTableResolver(tables, table, database))).map(
+      (table) => [
+        table.name,
+        {
+          forward: table.relationships.map((relation) => relation.toResolverName),
+          reversed: table.relationshipsReversed.map((relation) => relation.fromResolverName),
+        },
+      ],
+    ),
+  );
 
 describe("buildRelationshipResolver", () => {
   it("derives default internal/from/to names from genResolverName", () => {
@@ -172,6 +199,61 @@ describe("buildTableResolver", () => {
     expect(buildTableResolver([order], order, db({ type: "mssql" })).dottedQuotedName).toBe(
       "[dbo].[order]",
     );
+  });
+});
+
+describe("nameRelationsApart", () => {
+  it("tells apart the two directions between tables that reference each other", () => {
+    const departments = mkTable("main", "departments", [keyTo("employees", "head_id")]);
+    const employees = mkTable("main", "employees", [keyTo("departments", "department_id")]);
+
+    expect(relationFields([departments, employees])).toEqual({
+      departments: { forward: ["main_employees_ref"], reversed: ["main_employees_list"] },
+      employees: { forward: ["main_departments_ref"], reversed: ["main_departments_list"] },
+    });
+  });
+
+  it("leaves names that already differ", () => {
+    const departments = mkTable("main", "departments", [
+      keyTo("employees", "head_id"),
+      keyTo("employees", "deputy_id"),
+    ]);
+    const employees = mkTable("main", "employees", [keyTo("departments", "department_id")]);
+
+    expect(relationFields([departments, employees]).departments).toEqual({
+      forward: ["main_employees_head_id", "main_employees_deputy_id"],
+      reversed: ["main_employees"],
+    });
+  });
+
+  it("tells a relation from a column of the same name", () => {
+    const status = withColumns(mkTable("main", "status"), ["id", "orders"]);
+    const orders = withColumns(mkTable("main", "orders", [keyTo("status", "status")]), ["status"]);
+    const fields = relationFields([status, orders], db({ fieldNaming: "{name}" }));
+
+    expect(fields.orders!.forward).toEqual(["status_ref"]);
+    expect(fields.status!.reversed).toEqual(["orders_list"]);
+  });
+
+  it("never gives a relation the name of a table it does not lead to", () => {
+    const users = mkTable("main", "users");
+    const posts = mkTable("main", "posts", [keyTo("users", "author"), keyTo("users", "log")]);
+    const price = mkTable("main", "price", [keyTo("product", "product_id")]);
+    const product = mkTable("main", "product", [keyTo("price", "price_id")]);
+    const fields = relationFields([
+      users,
+      posts,
+      price,
+      product,
+      mkTable("main", "users_log"),
+      mkTable("main", "price_list"),
+    ]);
+
+    expect(fields.posts!.forward).toEqual(["main_users_author", "main_users_log_ref"]);
+    expect(fields.product).toEqual({
+      forward: ["main_price_ref"],
+      reversed: ["main_price_list_list"],
+    });
   });
 });
 

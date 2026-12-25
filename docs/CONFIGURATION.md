@@ -493,6 +493,16 @@ databases: [
 
 ### Relationships
 
+A relation field is named after the table it leads to, such as `public_users`. It takes a suffix where that name alone would not do:
+
+| Case                                                                                                           | Fields                                                                                |
+| -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| Several relations lead to the same table                                                                       | `public_users_author_id`, `public_users_editor_id`                                    |
+| The table references itself                                                                                    | `public_users_ref` (the parent), `public_users_list` (the children)                   |
+| The table references itself several times                                                                      | `public_users_manager_id` (the parent), `public_users_manager_id_list` (the children) |
+| The two tables reference each other                                                                            | `public_users_ref` (the parent), `public_users_list` (the children)                   |
+| A column has that name, such as `status` on `orders` when `fieldNaming` is `"{name}"`, or another table has it | `status_ref` (the parent), `orders_list` (the children)                               |
+
 ```typescript
 type TableRelationship = {
   schema: string;
