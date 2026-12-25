@@ -4,15 +4,11 @@ import { afterAll, beforeAll, describe, expect, it } from "bun:test";
  * Each LLM provider hands the agent's signal to its HTTP call: against a server
  * that never answers, the call rejects once the signal fires instead of
  * hanging.
- *
- * Integration lane, not unit: the unit preload's happy-dom makes both SDK
- * clients refuse to construct and replaces AbortSignal with one Bun's fetch
- * rejects outright, so a unit test here would pass for the wrong reason.
  */
 
 const ABORTED = /aborted|timed out/;
 
-describe.skipIf(!process.env.INTEGRATION)("LLM providers abort on the agent's signal", () => {
+describe("LLM providers abort on the agent's signal", () => {
   let server: ReturnType<typeof Bun.serve>;
   let ollamaConfig: { host: string };
   let previousOllamaHost: string;
@@ -24,7 +20,7 @@ describe.skipIf(!process.env.INTEGRATION)("LLM providers abort on the agent's si
   beforeAll(async () => {
     server = Bun.serve({ port: 0, fetch: () => new Promise<Response>(() => {}) });
 
-    ({ config: ollamaConfig } = await import("../src/agent/providers/ollama"));
+    ({ config: ollamaConfig } = await import("./ollama"));
     previousOllamaHost = ollamaConfig.host;
     ollamaConfig.host = url();
 
@@ -40,7 +36,7 @@ describe.skipIf(!process.env.INTEGRATION)("LLM providers abort on the agent's si
   });
 
   it("ollama", async () => {
-    const { ollamaProvider } = await import("../src/agent/providers/ollama");
+    const { ollamaProvider } = await import("./ollama");
 
     await expect(ollamaProvider.chat(message, [], AbortSignal.timeout(50))).rejects.toThrow(
       ABORTED,
@@ -48,14 +44,14 @@ describe.skipIf(!process.env.INTEGRATION)("LLM providers abort on the agent's si
   });
 
   it("openai-compatible", async () => {
-    const { makeOpenAICompatible } = await import("../src/agent/providers/openai");
+    const { makeOpenAICompatible } = await import("./openai");
     const provider = makeOpenAICompatible({ apiKey: "test", model: "m", baseURL: url() });
 
     await expect(provider.chat(message, [], AbortSignal.timeout(50))).rejects.toThrow(ABORTED);
   });
 
   it("anthropic", async () => {
-    const { makeAnthropic } = await import("../src/agent/providers/anthropic");
+    const { makeAnthropic } = await import("./anthropic");
     const provider = makeAnthropic({ apiKey: "test", model: "m" });
 
     await expect(provider.chat(message, [], AbortSignal.timeout(50))).rejects.toThrow(ABORTED);
