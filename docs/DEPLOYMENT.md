@@ -259,6 +259,50 @@ on the pool once a second. When the product is too large, lower `max` in `connec
 Graphoria connects as one database user and can do whatever that user can. Grant it only what the
 API needs ([Out of scope](./SECURITY_MODEL.md#out-of-scope)).
 
+### PgBouncer
+
+Each process already keeps its own pool, so PgBouncer adds a step to every query and makes none of
+them faster. Put it in front of PostgreSQL when the product above is still too large.
+
+Graphoria's default settings cannot connect through it. Boot logs `database connect failed` with
+`unsupported startup parameter: statement_timeout`: Graphoria sends `QUERY_TIMEOUT_MS` when it opens
+a connection, and PgBouncer refuses it in every pool mode. Set the timeout on the database user
+instead:
+
+1. Set it for the user that PgBouncer connects to PostgreSQL as:
+
+   ```sql
+   ALTER ROLE graphoria SET statement_timeout = '10s';
+   ```
+
+2. Run `RECONNECT` on PgBouncer's admin console, or restart it. The connections it already holds
+   keep the old value until then.
+3. Start Graphoria with `QUERY_TIMEOUT_MS=0`. The warning it logs at boot, that the statement timeout
+   is off, is expected: PostgreSQL now applies the user's.
+
+`QUERY_TIMEOUT_MS=0` turns the bound off for every database of the process. Give a SQL Server
+database its own with `connectionOptions.requestTimeout`. MySQL has no such option: there, only
+stored procedure calls and operations with a `timeout` stay bounded.
+
+Two PgBouncer settings also make the error go away. Use neither:
+
+- `ignore_startup_parameters = statement_timeout` drops the timeout, and nothing says so.
+- `track_extra_parameters = statement_timeout` can give a client the timeout of another one, because
+  PostgreSQL does not report changes to this parameter.
+
+Use `pool_mode = transaction`. `statement` mode refuses transactions, which stored procedures and an
+operation's `timeout` need, and `session` mode saves no connections. In transaction mode:
+
+- **Prepared statements** need `max_prepared_statements` above `0`, its default since PgBouncer 1.24.
+  Where it is `0`, set `prepare: false` in `connectionOptions`, or queries fail with
+  `prepared statement "…" already exists`.
+- **An operation's [`timeout`](./OPERATIONS.md#statement-timeout)** works, and replaces the user's.
+- **Stored procedures** work, with their [deadline](./CONFIGURATION.md#the-deadline), except those
+  with [`transaction: false`](./CONFIGURATION.md#without-a-transaction). Graphoria sets their deadline
+  outside a transaction, so it can miss the call and stay on a connection that other clients use,
+  where it stops their statements. Connect that database directly, or set `PROCEDURE_TIMEOUT_MS=0`
+  and give those procedures no `timeout`: the user's `statement_timeout` then bounds them.
+
 ## Redis
 
 What Redis holds, and what happens when it goes away:
