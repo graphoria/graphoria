@@ -103,7 +103,7 @@ describe.skipIf(!integrationEnabled)("integration statement timeout: pg", () => 
 
     expect(error?.message).toContain("statement timeout");
     // Comfortably inside the pool's own bound, which is what proves the
-    // reserved connection carried the override rather than the default.
+    // query's connection carried the override rather than the default.
     expect(ms).toBeLessThan(TIMEOUT_MS);
   });
 
@@ -113,10 +113,10 @@ describe.skipIf(!integrationEnabled)("integration statement timeout: pg", () => 
     expect(await activeProbes()).toBe(0);
   });
 
-  // The override runs on a reserved connection that goes back to the pool
-  // afterwards. If RESET were skipped, the next caller to draw that connection
-  // would silently inherit someone else's tighter bound.
-  it("returns the reserved connection to the pool on the pool's own timeout", async () => {
+  // The override's connection goes back to the pool afterwards. If the bound
+  // outlived its transaction, the next caller to draw that connection would
+  // silently inherit someone else's tighter bound.
+  it("returns the override's connection to the pool on the pool's own timeout", async () => {
     await elapsed(() => executeQuery(PROBE, db, [], {}, OVERRIDE_MS));
 
     const rows = (await executeQuery("SHOW statement_timeout", db, [], {})) as {

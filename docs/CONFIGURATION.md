@@ -296,6 +296,8 @@ A stored procedure call is bounded on every engine but SQLite, which has none, b
 
 On MSSQL, `connectionOptions.requestTimeout` wins when you set it explicitly — `QUERY_TIMEOUT_MS` only fills the value in when the key is absent — so a pool deliberately raised for a slow report keeps its bound. Note that the two use different units: `requestTimeout` is in seconds, `QUERY_TIMEOUT_MS` in milliseconds.
 
+PgBouncer refuses the `statement_timeout` that Graphoria sends to PostgreSQL, so the default settings cannot connect through it. Set `QUERY_TIMEOUT_MS=0` and put the timeout on the database user: see [PgBouncer](./DEPLOYMENT.md#pgbouncer).
+
 A single operation can override all of the above with its own `timeout`; see [Operations](./OPERATIONS.md#statement-timeout).
 
 #### Bounding how much one query asks for
