@@ -82,9 +82,11 @@ const runStatement = <T>(sql: SQL, query: string, params: unknown[]) => {
   return sql<T>(template as unknown as TemplateStringsArray);
 };
 
-// A timeout other than the pool's own has to be set on a connection, which
-// means pinning one for the duration. Only an override pays for that.
-const executeReserved = async <T>(
+// A timeout other than the pool's own is set for one transaction, with the
+// query in it. Behind a transaction pooler such as PgBouncer, a `SET` outside
+// one can reach another server connection than the query, and stays there for
+// the next client. Only an override pays for the transaction.
+const executeWithTimeout = async <T>(
   pool: SQL,
   timeoutMs: number,
   query: string,
@@ -97,18 +99,11 @@ const executeReserved = async <T>(
     throw new Error(`Invalid statement timeout: ${timeoutMs}`);
   }
 
-  const reserved = await pool.reserve();
+  return pool.begin(async (transaction) => {
+    await transaction.unsafe(`SET LOCAL statement_timeout = ${timeoutMs}`);
 
-  try {
-    await reserved.unsafe(`SET statement_timeout = ${timeoutMs}`);
-
-    return await runStatement<T>(reserved, query, params);
-  } finally {
-    // The connection goes back to the pool carrying the pool's default again,
-    // not this query's override.
-    await reserved.unsafe("RESET statement_timeout");
-    await reserved.release();
-  }
+    return await runStatement<T>(transaction, query, params);
+  });
 };
 
 export const executeQueryFactory =
@@ -126,7 +121,7 @@ export const executeQueryFactory =
     const override = timeoutMs !== undefined && timeoutMs !== poolStatementTimeoutMs(db);
 
     const result = override
-      ? await executeReserved<T>(pool, timeoutMs, query, params)
+      ? await executeWithTimeout<T>(pool, timeoutMs, query, params)
       : await runStatement<T>(pool, query, params);
 
     if (singleQuery) {

@@ -102,6 +102,86 @@ describe("executeQuery", () => {
       ["unsafe", "SELECT $1", [7]],
     ]);
   });
+
+  // Behind a transaction pooler a `SET` of its own can reach another server
+  // connection than the query, and stays there for whoever gets it next.
+  describe("with a timeout other than the pool's", () => {
+    const run = async (
+      timeoutMs: number,
+      answer: () => Promise<unknown> = async () => [{ n: 1 }],
+    ) => {
+      const { executeQuery } = await import("./connection");
+      const sent: string[] = [];
+
+      const connection = Object.assign(
+        (template: TemplateStringsArray) => {
+          sent.push(template.raw[0]!);
+          return answer();
+        },
+        {
+          unsafe: async (query: string) => {
+            sent.push(query);
+            return [];
+          },
+          release: async () => {},
+        },
+      );
+
+      databasesConnections["override"] = {
+        reserve: async () => connection,
+        begin: async (fn: (tx: typeof connection) => Promise<unknown>) => {
+          sent.push("BEGIN");
+
+          try {
+            const result = await fn(connection);
+            sent.push("COMMIT");
+            return result;
+          } catch (error) {
+            sent.push("ROLLBACK");
+            throw error;
+          }
+        },
+      } as never;
+
+      try {
+        const result: unknown = await executeQuery(
+          "SELECT 1",
+          { ...db(), name: "override" },
+          [],
+          {},
+          timeoutMs,
+        ).catch((error: Error) => error);
+
+        return { result, sent };
+      } finally {
+        delete databasesConnections["override"];
+      }
+    };
+
+    it("sets it for the query's own transaction only", async () => {
+      const { result, sent } = await run(600);
+
+      expect(sent).toEqual(["BEGIN", "SET LOCAL statement_timeout = 600", "SELECT 1", "COMMIT"]);
+      expect(result).toEqual([{ n: 1 }]);
+    });
+
+    it("rolls back and rethrows the query's own error", async () => {
+      const failure = new Error("canceling statement due to statement timeout");
+      const { result, sent } = await run(600, async () => {
+        throw failure;
+      });
+
+      expect(sent).toEqual(["BEGIN", "SET LOCAL statement_timeout = 600", "SELECT 1", "ROLLBACK"]);
+      expect(result).toBe(failure);
+    });
+
+    it("refuses a timeout that is not a whole number before sending anything", async () => {
+      const { result, sent } = await run(1.5);
+
+      expect(sent).toEqual([]);
+      expect((result as Error).message).toBe("Invalid statement timeout: 1.5");
+    });
+  });
 });
 
 type RecordedQuery = { query: string; params: unknown[] | undefined };
