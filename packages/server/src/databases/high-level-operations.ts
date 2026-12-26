@@ -1,4 +1,4 @@
-import { isString } from "es-toolkit";
+import { isString, uniqBy } from "es-toolkit";
 
 import type { RemoteRESTResolved } from "../remoteREST/types";
 import type { RemoteSchemaResolved } from "../remoteSchemas/types";
@@ -8,6 +8,7 @@ import type {
   MessageQueue,
   Operations,
   Permissions,
+  Relationships,
   Role,
   TableFilter,
   VirtualColumns,
@@ -18,6 +19,7 @@ import { getDatabaseStructure } from "./metadata/structure";
 import {
   buildProcedureResolver,
   buildTableResolver,
+  nameRelationsApart,
   storedProcedureKey,
 } from "./transformers/data-transformers";
 import { genResolverName } from "./transformers/genResolverName";
@@ -25,6 +27,10 @@ import { genResolverName } from "./transformers/genResolverName";
 /**
  * High-level database operations that combine multiple lower-level operations
  */
+
+/** The table a relation leads to and the columns it pairs, in whatever order they are listed. */
+const relationKey = ({ schema, name, columns }: Relationships[number]) =>
+  JSON.stringify([schema, name, ...columns.map((c) => [c.source, c.target]).sort()]);
 
 export const getDatabasesStructure = async (
   databases: Database[],
@@ -102,6 +108,9 @@ export const getDatabasesStructure = async (
       .reduce<Tables>((acc, t) => {
         if (authUserKey && t.schemaName === authUserKey) return acc;
         if (excluded.has(t.schemaName.toLowerCase())) return acc;
+
+        // A database can hold one key under two names, and each would serve the same field.
+        t.foreignKeys = uniqBy(t.foreignKeys, relationKey);
 
         const tableOverride = db.schema?.database[t.schemaName];
 
@@ -196,9 +205,12 @@ export const getDatabasesStructure = async (
             };
           });
 
-          if (additionalForeignKeys.length) {
-            t.foreignKeys = [...t.foreignKeys, ...additionalForeignKeys];
-          }
+          const declared = new Set(additionalForeignKeys.map(relationKey));
+
+          t.foreignKeys = [
+            ...t.foreignKeys.filter((fk) => !declared.has(relationKey(fk))),
+            ...additionalForeignKeys,
+          ];
         }
 
         acc.push(t);
@@ -216,7 +228,7 @@ export const getDatabasesStructure = async (
   }
 
   return {
-    tables: entities,
+    tables: nameRelationsApart(entities),
     storedProcedures: enhancedStoredProcedures,
     tableNamesByDatabase,
     storedProceduresByDatabase,

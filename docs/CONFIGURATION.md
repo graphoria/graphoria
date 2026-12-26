@@ -493,6 +493,18 @@ databases: [
 
 ### Relationships
 
+Graphoria reads the foreign keys of the database and serves each one as a relation, in both directions. Declare a relationship for a link that the database does not hold as a foreign key. One declared on the same columns as a foreign key takes its place, which is how you add `conditions` to it.
+
+A relation field is named after the table it leads to, such as `public_users`. It takes a suffix where that name alone would not do:
+
+| Case                                                                                                           | Fields                                                                                |
+| -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| Several relations lead to the same table                                                                       | `public_users_author_id`, `public_users_editor_id`                                    |
+| The table references itself                                                                                    | `public_users_ref` (the parent), `public_users_list` (the children)                   |
+| The table references itself several times                                                                      | `public_users_manager_id` (the parent), `public_users_manager_id_list` (the children) |
+| The two tables reference each other                                                                            | `public_users_ref` (the parent), `public_users_list` (the children)                   |
+| A column has that name, such as `status` on `orders` when `fieldNaming` is `"{name}"`, or another table has it | `status_ref` (the parent), `orders_list` (the children)                               |
+
 ```typescript
 type TableRelationship = {
   schema: string;
@@ -592,8 +604,41 @@ Rules worth knowing before reaching for this:
 - **The ancestor must be in the query path.** `A { B { C } }` resolves; `B { C }` on its own is rejected with an error naming the missing table. The predicate is never silently dropped, because dropping it would widen the result set rather than fail.
 - **Nearest match wins** when the same table appears more than once in the path, which is what you want for self-referential chains.
 - **Reverse traversal usually will not resolve.** Graphoria exposes every relationship in both directions, but the reverse field (`C { B }`) only has `A` above it if the query happens to nest it that way. Expect an ancestor-bearing relationship to be one-directional in practice.
-- **Put `ancestor` on the existing relationship** if a real foreign key already links the two tables. A second declaration for the same pair emits a duplicate field and fails at boot.
+- **Declare it on the foreign key's columns** if a foreign key already links the two tables. The declaration takes the key's place. Two declarations on the same columns emit a duplicate field and fail at boot.
 - The join stays a correlated subquery, not the inner join in the SQL above: an `A` row whose `B`/`C` do not match is still returned, with an empty `C`.
+
+#### Upgrading from 0.8
+
+Each table now gets all of its own foreign keys, and no other table's. 0.8 misread them in these cases:
+
+- **PostgreSQL**: no key was read when the database user did not own the tables, nor any key to a table in another schema. A relation on a key of several columns found a row only when all of them held the same value. A table could also get the keys of another one that had a constraint of the same name.
+- **SQL Server**: a table could get the keys of a table with the same name in another schema.
+
+So relations appear that were missing, and wrong ones go. Some that you already query change name with them, because the name depends on how many relations lead to the same table. For example, 0.8 read none of the keys of `posts`, and you declared the one on `author_id`:
+
+```graphql
+# before
+{
+  public_posts {
+    public_users {
+      name
+    }
+  }
+}
+
+# after: the key on editor_id is read too
+{
+  public_posts {
+    public_users_author_id {
+      name
+    }
+  }
+}
+```
+
+On PostgreSQL, a name that repeated its columns, such as `public_users_author_id_author_id_author_id_author_id`, is now `public_users_author_id`.
+
+To find the names that changed, compare the `schemas/` files that [`graphoria codegen`](./CODEGEN.md) writes before and after the upgrade. Rename them in your queries, in the `query` of your operations and cron jobs, and in the `filter` of your roles. A role `filter` that names a missing relation fails the boot, naming the path.
 
 ### Stored procedures
 

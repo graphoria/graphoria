@@ -4,6 +4,7 @@ import type { Configuration, Role } from "../types/configuration";
 import type { ProcedureResolver, TableResolver } from "../types/db";
 
 import { FILTER_OPERATORS } from "../config/types/auth";
+import { relationFieldsOf } from "../databases/transformers/data-transformers";
 import { columnFieldName } from "../databases/transformers/graphqlName";
 
 /**
@@ -114,12 +115,6 @@ const columnNames = (table: TableResolver): string[] =>
 const hasColumn = (table: TableResolver, name: string): boolean =>
   columnNames(table).some((candidate) => candidate.toLowerCase() === name.toLowerCase());
 
-/** Table names reachable from `table` through a relation, in either direction. */
-const relatedTableNames = (table: TableResolver): string[] => [
-  ...table.relationships.map((fk) => fk.toResolverName),
-  ...table.relationshipsReversed.map((fk) => fk.fromResolverName),
-];
-
 const collectListErrors = (
   path: string,
   kind: string,
@@ -169,6 +164,8 @@ export const collectCrossReferenceErrors = (
     path: string,
     visited: ReadonlySet<string>,
   ): void => {
+    const relations = new Map(relationFieldsOf(table));
+
     for (const [key, value] of Object.entries(filter) as [string, unknown][]) {
       const keyPath = `${path}${segment(key)}`;
 
@@ -179,7 +176,7 @@ export const collectCrossReferenceErrors = (
           errors.push(
             unresolved(keyPath, `column on table ${JSON.stringify(table.resolverName)}`, key, [
               ...columnNames(table),
-              ...relatedTableNames(table),
+              ...relations.keys(),
             ]),
           );
         }
@@ -187,8 +184,8 @@ export const collectCrossReferenceErrors = (
         continue;
       }
 
-      const related = relatedTableNames(table);
-      const nested = related.includes(key) ? tablesByName.get(key.toLowerCase()) : undefined;
+      const leadsTo = relations.get(key);
+      const nested = leadsTo && tablesByName.get(leadsTo.toLowerCase());
 
       if (!nested) {
         errors.push(
@@ -196,7 +193,7 @@ export const collectCrossReferenceErrors = (
             keyPath,
             `column or relation on table ${JSON.stringify(table.resolverName)}`,
             key,
-            [...columnNames(table), ...related],
+            [...columnNames(table), ...relations.keys()],
           ),
         );
 

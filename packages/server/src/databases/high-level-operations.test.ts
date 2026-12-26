@@ -783,6 +783,120 @@ describe("getDatabasesStructure", () => {
       expect(posts.relationships[0]!.columns).toEqual([{ source: "author_id", target: "id" }]);
     });
 
+    describe("a key that repeats", () => {
+      const keyTo = (name: string, ...columns: [source: string, target: string][]) => ({
+        schema: "public",
+        name,
+        dashedName: `public_${name}`,
+        columns: columns.map(([source, target]) => ({ source, target })),
+      });
+
+      const withKeys = (of: EnrichedTable, ...foreignKeys: unknown[]) => ({ ...of, foreignKeys });
+
+      it("serves a declared relationship in place of the foreign key it repeats", async () => {
+        const out = await getTables(
+          [
+            withKeys(
+              table("public", "posts", ["author_id", "kind"]),
+              keyTo("users", ["author_id", "id"]),
+            ),
+            table("public", "users", ["id"]),
+          ],
+          dbWith({
+            public_posts: override({
+              relationships: [
+                {
+                  schema: "public",
+                  name: "users",
+                  columns: [{ source: "AUTHOR_ID", target: "id" }],
+                  conditions: [{ source: "kind", operator: "eq", value: 1 }],
+                },
+              ],
+            }),
+          }),
+        );
+        const [posts, users] = out;
+
+        expect(posts!.relationships.map((r) => [r.toResolverName, r.conditions])).toEqual([
+          ["public_users", [{ source: "kind", operator: "eq", value: 1 }]],
+        ]);
+        expect(users!.relationshipsReversed.map((r) => r.fromResolverName)).toEqual([
+          "public_posts",
+        ]);
+      });
+
+      it("knows a two-column key again when its columns are declared in another order", async () => {
+        const out = await getTables(
+          [
+            withKeys(
+              table("public", "products", ["aisle", "slot"]),
+              keyTo("shelves", ["aisle", "aisle"], ["slot", "slot"]),
+            ),
+            table("public", "shelves", ["aisle", "slot"]),
+          ],
+          dbWith({
+            public_products: override({
+              relationships: [keyTo("shelves", ["slot", "slot"], ["aisle", "aisle"])],
+            }),
+          }),
+        );
+
+        expect(out[0]!.relationships.map((r) => r.toResolverName)).toEqual(["public_shelves"]);
+      });
+
+      it("keeps a declared relationship beside a foreign key on other columns", async () => {
+        const out = await getTables(
+          [
+            withKeys(
+              table("public", "posts", ["author_id", "editor_id"]),
+              keyTo("users", ["author_id", "id"]),
+            ),
+            table("public", "users", ["id"]),
+          ],
+          dbWith({
+            public_posts: override({ relationships: [keyTo("users", ["editor_id", "id"])] }),
+          }),
+        );
+
+        expect(out[0]!.relationships.map((r) => r.toResolverName)).toEqual([
+          "public_users_author_id",
+          "public_users_editor_id",
+        ]);
+      });
+
+      it("serves one relation for a foreign key the database holds under two names", async () => {
+        const out = await getTables(
+          [
+            withKeys(
+              table("public", "posts", ["author_id"]),
+              keyTo("users", ["author_id", "id"]),
+              keyTo("users", ["author_id", "id"]),
+            ),
+            table("public", "users", ["id"]),
+          ],
+          dbWith({}),
+        );
+
+        expect(out[0]!.relationships.map((r) => r.toResolverName)).toEqual(["public_users"]);
+      });
+
+      it("keeps both of two relationships declared on the same columns, for the boot to refuse", async () => {
+        const out = await getTables(
+          [table("public", "posts", ["author_id"]), table("public", "users", ["id"])],
+          dbWith({
+            public_posts: override({
+              relationships: [
+                keyTo("users", ["author_id", "id"]),
+                keyTo("users", ["author_id", "id"]),
+              ],
+            }),
+          }),
+        );
+
+        expect(out[0]!.relationships).toHaveLength(2);
+      });
+    });
+
     it("throws when a relationship references a table absent from the DB", async () => {
       const run = getTables(
         [table("public", "posts", ["author_id"])],
