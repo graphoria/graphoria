@@ -4,6 +4,7 @@ import { buildSchema, graphql } from "graphql";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { z } from "zod";
 
 import type { ConfigurationInput } from "../../config";
 
@@ -25,6 +26,7 @@ let dir: string;
 let remote: ReturnType<typeof Bun.serve>;
 let engine: Awaited<ReturnType<typeof boot>>;
 let upstream: string[] = [];
+let gqlAnswer: unknown;
 
 const boot = async (extra: Partial<ConfigurationInput> = {}) => {
   const { createGraphQLEngine } = await import("../../index");
@@ -79,6 +81,17 @@ beforeAll(async () => {
 
   engine = await boot({
     remoteSchemas: [{ name: "sw", url: `http://localhost:${remote.port}/`, prefix: "sw_" }],
+    operations: {
+      viaGqlQuery: {
+        type: "mutation",
+        graphql: {},
+        input: z.object({ text: z.string() }),
+        handler: async ({ gqlQuery }, { text }) => {
+          gqlAnswer = await gqlQuery(text);
+          return true;
+        },
+      },
+    },
   });
 });
 
@@ -120,6 +133,52 @@ describe("transform directives", () => {
     expect(upstream).toEqual([]);
     expect(await engine.execute("{ sw_hero { name } }")).toEqual({
       data: { sw_hero: { name: "luke" } },
+    });
+  });
+
+  describe("in a document that gqlQuery gets", () => {
+    const viaGqlQuery = async (text: string) => {
+      await engine.execute(`mutation { viaGqlQuery(input: { text: ${JSON.stringify(text)} }) }`);
+      return gqlAnswer;
+    };
+
+    it("run on a column", async () => {
+      expect(await viaGqlQuery("{ main_products { name @uppercase } }")).toEqual({
+        data: { main_products: [{ name: "PEN" }, { name: "INK" }] },
+      });
+    });
+
+    it.each([
+      [
+        "a table field",
+        "{ main_products @uppercase { name } }",
+        refused("uppercase", "main_products"),
+      ],
+      ["a remote field", "{ sw_hero { name @uppercase } }", refused("uppercase", "name")],
+      [
+        "a fragment",
+        "{ main_products { ...P @uppercase } } fragment P on main_products { name }",
+        'Directive "@uppercase" may not be used on FRAGMENT_SPREAD.',
+      ],
+      [
+        "a column, misspelt",
+        "{ main_products { name @uppercas } }",
+        'Unknown directive "@uppercas".',
+      ],
+    ])("are refused on %s, each time", async (_where, text, message) => {
+      await expect(viaGqlQuery(text)).rejects.toThrow(message);
+      await expect(viaGqlQuery(text)).rejects.toThrow(message);
+    });
+
+    it("are all that is checked, and leave a caller's verdict on the same text alone", async () => {
+      const text = "{ main_products { id } } fragment Unused on main_products { name }";
+
+      expect(await viaGqlQuery(text)).toEqual({
+        data: { main_products: [{ id: 1 }, { id: 2 }] },
+      });
+      expect(await engine.execute(text)).toMatchObject({
+        errors: [{ message: 'Fragment "Unused" is never used.' }],
+      });
     });
   });
 

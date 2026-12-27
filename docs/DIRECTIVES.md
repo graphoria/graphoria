@@ -38,6 +38,8 @@ Anywhere else the query is refused before it runs, naming the directive and the 
 Directive "@uppercase" cannot be used on "public_products": it transforms a table column or an aggregate value.
 ```
 
+Every query is checked, an agent's over [MCP](./MCP.md) included. An operation or a cron job whose `query` holds such a directive fails the boot, naming it, and `gqlQuery` rejects the document.
+
 ### `@uppercase`, `@lowercase`
 
 ```graphql
@@ -195,7 +197,9 @@ A transform directive now runs or is refused: 0.8 accepted it on any field, and 
 
   A remote schema's field cannot be transformed: do it in the client, or in the remote API.
 
-An operation whose `query` holds a refused directive fails the boot, naming the endpoint. A cron job's fails on each tick, with `query returned errors` in the log.
+An operation whose `query` holds a refused directive fails the boot, naming the endpoint, and so does a cron job's, naming the job. `gqlQuery` rejects a document that holds one.
+
+In a cron job's `query` and a `gqlQuery` document, 0.8 also dropped a misspelt directive (`name @upercase`) and one on a fragment (`...Names @uppercase`). Both are refused there now, as `/graphql` already did. `@when` on a fragment is one of them: its fields were always included, so use `@include` or `@skip` there.
 
 ## Control-flow directives
 

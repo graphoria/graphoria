@@ -6,10 +6,9 @@ import {
   GraphQLObjectType,
   GraphQLScalarType,
   GraphQLUnionType,
-  MaxIntrospectionDepthRule,
+  OverlappingFieldsCanBeMergedRule,
   parse,
   printType,
-  specifiedRules,
   TypeInfo,
   validate,
   visit,
@@ -239,9 +238,9 @@ export type ValidateQueryFn = (
 
 /**
  * Build a query validator for a role. Without a positive depth limit it
- * delegates to the role's own `hasErrors`; with one it layers a depth-limit
- * rule on the standard rule set, the server's introspection bound standing in
- * for graphql-js's.
+ * delegates to the role's own `hasErrors`; with one it checks the query against
+ * that validator's rules and this limit. It also refuses fields that conflict,
+ * where the server merges them and the last one wins.
  *
  * The cost budget applies on both branches, and there is no MCP-specific
  * override for it. MCP gets its own depth knob because an agent legitimately
@@ -256,8 +255,8 @@ export const makeValidateQuery =
     }
     const document = parse(query);
     const errors = validate(role.schema, document, [
-      ...specifiedRules.filter((rule) => rule !== MaxIntrospectionDepthRule),
-      deps.introspectionLimitRule,
+      ...role.handlers.gql.validationRules,
+      OverlappingFieldsCanBeMergedRule,
       deps.depthLimitRule(maxQueryDepth),
     ]);
     if (errors.length > 0) return { hasErrors: true, validationErrors: errors };

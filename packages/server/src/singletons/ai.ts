@@ -5,7 +5,6 @@ import type { AIConfig } from "../types/zod/ai";
 
 import { scoreQueryCost } from "../analyzeQuery/costLimit";
 import { depthLimitRule } from "../analyzeQuery/depthLimit";
-import { introspectionLimitRule } from "../analyzeQuery/introspectionLimit";
 import { scopedCredentialRole } from "../authentication/capabilities";
 import { categorizeSqlType, isNumericType } from "../databases/sqlTypeUtils";
 import { columnFieldName } from "../databases/transformers/graphqlName";
@@ -47,7 +46,6 @@ export const makeAiToolDeps = (env: Env): AiToolDeps => ({
   scoreQueryCost,
   recordDocument,
   depthLimitRule,
-  introspectionLimitRule,
   categorizeSqlType,
   isNumericType,
   columnFieldName,

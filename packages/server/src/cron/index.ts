@@ -71,8 +71,8 @@ const assertSessionless = (config: CronJob) => {
 
 export type AssertQuery = (query: string, variables: Record<string, unknown>) => void;
 
-// Read with the variables every tick runs it with.
-const assertProcedureBlockOf = (config: CronJob, assertQuery: AssertQuery) => {
+// What the superadmin's handler refuses, read with the variables every tick runs it with.
+const assertQueryOf = (config: CronJob, assertQuery: AssertQuery) => {
   if (config.query === undefined) return;
   try {
     assertQuery(config.query, config.variables ?? {});
@@ -255,7 +255,7 @@ export const startCronJobs = async (
     assertParses(jobConfig);
     assertHoldsOperation(jobConfig);
     assertSessionless(jobConfig);
-    assertProcedureBlockOf(jobConfig, assertQuery);
+    assertQueryOf(jobConfig, assertQuery);
   }
 
   // Schedule all jobs
@@ -355,7 +355,7 @@ export const startCronJobs = async (
       assertParses(config);
       assertHoldsOperation(config);
       assertSessionless(config);
-      assertProcedureBlockOf(config, assertQuery);
+      assertQueryOf(config, assertQuery);
       const scheduled = createScheduledJob(config, gqlQuery);
       scheduledJobs.set(config.name, scheduled);
       return scheduled;
