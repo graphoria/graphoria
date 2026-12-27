@@ -11,6 +11,7 @@ import {
   ordGroupByNestedWhereQuery,
   ordGroupByQuery,
   ordGroupByRoleFilterQuery,
+  ordGroupByDirectivesQuery,
   ordGroupByTypenameQuery,
   ordQuery,
   ordWithIncludeFalseDirectiveQuery,
@@ -1683,5 +1684,14 @@ describe("MySQL: __typename", () => {
     );
     expect(sql).toContain("JSON_OBJECT('__typename', 'dbo_orders', 'order_id', t1.`order_id`)");
     expect(sql).toContain("SUM(t1.`total_amount`) AS sum_total_amount");
+  });
+
+  it("runs the directives of a count and of an aggregated column", () => {
+    const sql = sqlOf(ordGroupByDirectivesQuery);
+
+    expect(sql).toContain("'count', (t1_agg.count * $1)");
+    expect(sql).toContain(
+      "'sum', JSON_OBJECT('raw', t1_agg.sum_total_amount, 'total_amount', CEILING(ABS(t1_agg.sum_total_amount)))",
+    );
   });
 });

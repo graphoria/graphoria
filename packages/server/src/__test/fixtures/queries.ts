@@ -763,3 +763,18 @@ export const ordGroupByTypenameQuery = analyzeQuery(
   `,
   StoreMSSQL,
 );
+
+export const ordGroupByDirectivesQuery = analyzeQuery(
+  `
+    {
+      dbo_orders_aggregate(groupBy: [customer_id]) {
+        count @multiply(by: 10)
+        sum {
+          raw: total_amount
+          total_amount @abs @ceil
+        }
+      }
+    }
+  `,
+  StoreMSSQL,
+);

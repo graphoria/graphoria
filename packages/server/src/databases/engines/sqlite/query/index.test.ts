@@ -5,6 +5,7 @@ import type { AnalysisResult } from "../../../../analyzeQuery/types";
 import { analyzeQuery } from "../../../../analyzeQuery";
 import { StoreSQLite } from "../../../../__test/dataset/store";
 import {
+  ordGroupByDirectivesQuery,
   ordGroupByNestedWhereQuery,
   ordGroupByRoleFilterQuery,
 } from "../../../../__test/fixtures/queries";
@@ -130,6 +131,15 @@ describe("SQLite: generateSQL", () => {
     );
     expect(text).toContain(`json_object('__typename', 'dbo_orders', 'order_id', `);
     expect(text).toContain(`SUM(t1."total_amount") AS sum_total_amount`);
+  });
+
+  it("runs the directives of a count and of an aggregated column", () => {
+    const text = flatSql(ordGroupByDirectivesQuery);
+
+    expect(text).toContain("'count', (t1_agg.count * $1)");
+    expect(text).toContain(
+      "'sum', json_object('raw', t1_agg.sum_total_amount, 'total_amount', CEILING(ABS(t1_agg.sum_total_amount)))",
+    );
   });
 
   it("joins a group and its rows to the relationship the where goes through", () => {

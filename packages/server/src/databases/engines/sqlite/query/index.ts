@@ -96,6 +96,8 @@ const buildGroupedQuery = (
         );
   const typenameField = (sel: TypenameSelection) =>
     `'${sel.alias || sel.name}', ${sqlLiteral("sqlite", sel.typeName)}`;
+  const aggregate = (alias: string, directives: SelectionAnalysis["directives"]) =>
+    applyDirectives(`${cteAlias}.${alias}`, directives, "sqlite", variablesDefinition);
 
   const selectClauses: string[] = typenames.map(typenameField);
 
@@ -109,10 +111,12 @@ const buildGroupedQuery = (
 
   aggregations.forEach((agg) => {
     if (agg.name === "count") {
-      selectClauses.push(`'${agg.nameResolved}', ${cteAlias}.count`);
+      selectClauses.push(`'${agg.nameResolved}', ${aggregate("count", agg.directives)}`);
     } else {
       const aggFields = [
-        ...agg.columns.map(({ alias, fieldAlias }) => `'${fieldAlias}', ${cteAlias}.${alias}`),
+        ...agg.columns.map(
+          ({ alias, fieldAlias, directives }) => `'${fieldAlias}', ${aggregate(alias, directives)}`,
+        ),
         ...agg.typenames.map(typenameField),
       ];
       selectClauses.push(`'${agg.nameResolved}', json_object(${aggFields.join(", ")})`);

@@ -51,6 +51,7 @@ import {
   sessionClaimPositionsRule,
   sessionLiteralOf,
 } from "../../analyzeQuery/sessionClaims";
+import { transformDirectivesRule } from "../../analyzeQuery/transformDirectives";
 import { assertVariableFields } from "../../analyzeQuery/variableFields";
 import {
   callStoredProcedure,
@@ -411,6 +412,7 @@ export const handleGraphQLRequestFactory = (
     ),
     introspectionLimitRule,
     reservedVariableNamesRule,
+    transformDirectivesRule(entities),
   ];
 
   // A remote-schema field's arguments go upstream as text, so no claim is read in

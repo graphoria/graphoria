@@ -109,6 +109,63 @@ describe.skipIf(!integrationEnabled)("integration aggregates", () => {
         });
       });
 
+      describe("transform directives", () => {
+        it("run on a count and on each aggregated column, in order", async () => {
+          const rows = await groups<Record<string, unknown>>(
+            `query ($by: Float!) { ${aggregate(
+              byProject,
+              `count @multiply(by: $by)
+               avg { raw: priority priority @round(decimals: 1) up: priority @multiply(by: 2) @ceil }
+               text: max { priority @concat(with: "!") }`,
+            )} }`,
+            { by: 10 },
+          );
+          const { count, avg, text } = rows[0] as Record<string, Record<string, unknown>>;
+
+          expect(Number(count)).toBe(40);
+          expect(
+            Object.fromEntries(
+              Object.entries(avg!).map(([column, value]) => [column, Number(value)]),
+            ),
+          ).toEqual({ raw: 3.25, priority: 3.3, up: 7 });
+          expect(text).toEqual({ priority: "5!" });
+        });
+
+        // PostgreSQL has no round(double precision, integer).
+        it("round a double precision column and its average", async () => {
+          const samples = fieldName(engine, "catalog", "type_showcase");
+          const response = await gql<Record<string, Record<string, never>[]>>(
+            `{
+              rows: ${samples}(where: { id: { eq: 1 } }) { float_val @round }
+              groups: ${samples}_aggregate(groupBy: [id], where: { id: { eq: 1 } }) {
+                avg { float_val @round }
+              }
+            }`,
+          );
+
+          expect(response.errors ?? []).toEqual([]);
+          expect(Number(response.data!.rows![0]!.float_val)).toBe(2);
+          expect(Number((response.data!.groups![0]!.avg as { float_val: unknown }).float_val)).toBe(
+            2,
+          );
+        });
+
+        it("are refused by name where they do not run", async () => {
+          for (const [selection, field] of [
+            ["avg @round { priority }", "avg"],
+            ["key @uppercase { project_id }", "key"],
+            ["items { __typename @uppercase }", "__typename"],
+          ]) {
+            const directive = /@\w+/.exec(selection!)![0];
+            const response = await gql(`{ ${aggregate(byProject, selection)} }`);
+
+            expect(response.errors?.map(({ message }) => message)).toEqual([
+              `Directive "${directive}" cannot be used on "${field}": it transforms a table column or an aggregate value.`,
+            ]);
+          }
+        });
+      });
+
       describe("groupBy in a variable", () => {
         const query = `query ($g: [${keys}]!) { ${aggregate(
           "groupBy: $g, orderBy: [{ project_id: ASC }]",

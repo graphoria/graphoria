@@ -945,14 +945,18 @@ describe("data schema of what the server answers", () => {
     });
   });
 
-  it("types a groupBy key and its items by their directives, an aggregate value by its GraphQL type", () => {
+  it("types a groupBy key, its items and its aggregates by their directives", () => {
     const data = dataOf(
       roleWith(
         probe(`query {
           dbo_categories_aggregate(groupBy: [name]) {
             key { name @multiply(by: 1) }
             items { name @round }
+            count @concat(with: "x")
             min { category_id @uppercase }
+            max { category_id @default(value: "x") }
+            avg { category_id @round }
+            sum { category_id }
           }
         }`),
       ),
@@ -961,7 +965,11 @@ describe("data schema of what the server answers", () => {
 
     expect(group.key.properties.name).toEqual({ type: "number", nullable: false });
     expect(group.items.items.properties.name).toEqual({ type: "number", nullable: false });
-    expect(group.min.properties.category_id).toEqual({ type: "number", nullable: true });
+    expect(group.count).toEqual({ type: "string", nullable: true });
+    expect(group.min.properties.category_id).toEqual({ type: "string", nullable: true });
+    expect(group.max.properties.category_id).toEqual({});
+    expect(group.avg.properties.category_id).toEqual({ type: "number", nullable: true });
+    expect(group.sum.properties.category_id).toEqual({ type: "number", nullable: true });
   });
 
   it("types a transform on a virtual column", () => {

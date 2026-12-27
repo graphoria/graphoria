@@ -159,7 +159,7 @@ Config-authoring types + helpers live in `packages/server/src/config/` (exposed 
 
 1. Add a handler entry to `HANDLERS` (exported as `DIRECTIVE_HANDLERS`) in `databases/directives.ts`. Return the SQL fragment given the `querySelector`, `directive.arguments`, and `dbType`. Declare what it answers in `DIRECTIVE_RESULT_TYPES` beside it: the type-check fails without it, and the OpenAPI document and `graphoria codegen` read it.
 2. Add tests in `databases/directives.test.ts` — there's a row per directive there already.
-3. The directive is auto-applied in `applyDirectives` (left-to-right chaining). Declare it in the SDL too (`directiveTypes`, `configuration/getSchemas/type-definition-generator/index.ts`): `KnownDirectivesRule` rejects an undeclared one. `DIRECTIVE_ARG_SPEC` (`analyzeQuery/directiveUtils.ts`) validates and binds its arguments, which are otherwise extracted raw.
+3. The directive is auto-applied in `applyDirectives` (left-to-right chaining). Declare it in the SDL too (`directiveTypes`, `configuration/getSchemas/type-definition-generator/index.ts`): `KnownDirectivesRule` rejects an undeclared one. `DIRECTIVE_ARG_SPEC` (`analyzeQuery/directiveUtils.ts`) validates and binds its arguments, which are otherwise extracted raw. `transformDirectivesRule` (`analyzeQuery/transformDirectives.ts`) refuses every `HANDLERS` directive on a field that no `applyDirectives` call reaches: a new call site needs its place allowed there.
 
 ### Add a `ConfigurationInput` field
 

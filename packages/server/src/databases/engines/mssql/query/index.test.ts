@@ -12,6 +12,7 @@ import {
   ordGroupByRoleFilterQuery,
   ordGroupBySumAndAvgQuery,
   ordGroupBySumAndOtherAvgQuery,
+  ordGroupByDirectivesQuery,
   ordGroupByTypenameQuery,
   ordQuery,
   ordWithIncludeFalseDirectiveQuery,
@@ -1572,6 +1573,15 @@ describe("MSSQL: __typename", () => {
     );
     expect(sql).toContain("SELECT 'dbo_orders' AS [__typename], t1.[order_id] AS [order_id]");
     expect(sql).toContain("SUM(t1.[total_amount]) AS sum_total_amount");
+  });
+
+  it("runs the directives of a count and of an aggregated column", () => {
+    const sql = sqlOf(ordGroupByDirectivesQuery);
+
+    expect(sql).toContain("(t1_agg.count * @1) AS [count]");
+    expect(sql).toContain(
+      "SELECT t1_agg.sum_total_amount AS [raw], CEILING(ABS(t1_agg.sum_total_amount)) AS [total_amount] FOR JSON PATH",
+    );
   });
 });
 

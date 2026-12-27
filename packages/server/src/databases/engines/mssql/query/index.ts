@@ -101,6 +101,8 @@ const buildGroupedQuery = (
   const sqlName = (fieldName: string) => sqlColumnName(entities, field.name, fieldName);
   const typenameField = (sel: TypenameSelection) =>
     `${sqlLiteral("mssql", sel.typeName)} AS ${wrapIdentifierMSSQL(sel.alias || sel.name)}`;
+  const aggregate = (alias: string, directives: SelectionAnalysis["directives"]) =>
+    applyDirectives(`${cteAlias}.${alias}`, directives, "mssql", variablesDefinition);
 
   const selectClauses: string[] = typenames.map(typenameField);
 
@@ -128,11 +130,14 @@ const buildGroupedQuery = (
   // Add aggregation results
   aggregations.forEach((agg) => {
     if (agg.name === "count") {
-      selectClauses.push(`${cteAlias}.count AS ${wrapIdentifierMSSQL(agg.nameResolved)}`);
+      selectClauses.push(
+        `${aggregate("count", agg.directives)} AS ${wrapIdentifierMSSQL(agg.nameResolved)}`,
+      );
     } else {
       const aggFields = [
         ...agg.columns.map(
-          ({ alias, fieldAlias }) => `${cteAlias}.${alias} AS ${wrapIdentifierMSSQL(fieldAlias)}`,
+          ({ alias, fieldAlias, directives }) =>
+            `${aggregate(alias, directives)} AS ${wrapIdentifierMSSQL(fieldAlias)}`,
         ),
         ...agg.typenames.map(typenameField),
       ];

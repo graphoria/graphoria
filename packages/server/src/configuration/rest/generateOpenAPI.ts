@@ -101,8 +101,20 @@ const scalarSchemaOf = (type: GraphQLType | undefined, isRequired: boolean): Dat
   return { type: openApiTypeOf(nullableType), nullable: !isRequired };
 };
 
-// A column answers its SQL value: the JSON type its engine embeds it as, then
-// each transform directive's, in order.
+// What a value of type `answered` becomes through each of its field's transform
+// directives, in order.
+const transformedSchemaOf = (field: SelectionAnalysis, answered: AnsweredType): DataSchema => {
+  const type = (field.directives ?? []).reduce<AnsweredType>((current, { name }) => {
+    if (!isDirectiveName(name)) return current;
+    const result = DIRECTIVE_RESULT_TYPES[name];
+    if (result === "default") return current === "string" ? "string" : "untyped";
+    return result;
+  }, answered);
+
+  return type === "untyped" ? UNTYPED : { type, nullable: !field.isRequired };
+};
+
+// A column answers its SQL value: the JSON type its engine embeds it as.
 const columnSchemaOf = (
   table: TableResolver,
   field: SelectionAnalysis,
@@ -110,17 +122,8 @@ const columnSchemaOf = (
 ): DataSchema => {
   const column = table.columns.find((candidate) => columnFieldName(candidate) === field.name);
   const answered = column && ANSWERED_TYPES[table.db.type]?.[column.dataType.toLowerCase()];
-  const type = (field.directives ?? []).reduce<AnsweredType>(
-    (current, { name }) => {
-      if (!isDirectiveName(name)) return current;
-      const result = DIRECTIVE_RESULT_TYPES[name];
-      if (result === "default") return current === "string" ? "string" : "untyped";
-      return result;
-    },
-    answered ?? openApiTypeOf(namedType),
-  );
 
-  return type === "untyped" ? UNTYPED : { type, nullable: !field.isRequired };
+  return transformedSchemaOf(field, answered ?? openApiTypeOf(namedType));
 };
 
 /**
@@ -139,8 +142,6 @@ const processSelections = (
   fieldParent.selections?.reduce<Record<string, unknown>>((acc, field) => {
     const key = field.alias || field.name;
     const { fieldType, namedType, objectType } = resolveFieldType(parentType, field.name);
-    // Only a table's type, a groupBy key and its items included, is SQL the
-    // directives reach: an aggregate value keeps its GraphQL type.
     const table = parentType && entities.queriesMap[parentType.name];
 
     if (isAbstractType(namedType)) {
@@ -148,9 +149,14 @@ const processSelections = (
         ? { type: "array", items: UNTYPED, nullable: !field.isRequired }
         : UNTYPED;
     } else if (!field.selections) {
+      // Outside a table's type, validation leaves a transform on an aggregate value only.
+      const isTransformed = field.directives?.some(({ name }) => isDirectiveName(name));
+
       acc[key] = table
         ? columnSchemaOf(table, field, namedType)
-        : scalarSchemaOf(fieldType, Boolean(field.isRequired));
+        : isTransformed
+          ? transformedSchemaOf(field, openApiTypeOf(namedType))
+          : scalarSchemaOf(fieldType, Boolean(field.isRequired));
     } else if (field.isArray) {
       acc[key] = {
         type: "array",

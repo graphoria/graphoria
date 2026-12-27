@@ -12,6 +12,32 @@ These directives are applied to a column selector in the `SELECT` clause. They c
 
 Arguments are sent as bound parameters and can be variables. The exceptions are `position` (`@concat`) and `side` (`@pad`): they take one of their listed values, written in the query.
 
+### Where they run
+
+On a value read from SQL: a table's or view's column, at any depth, a virtual column, a `groupBy` key, a column of `items`, and an aggregate value, `count` included:
+
+```graphql
+{
+  public_products_aggregate(groupBy: [category]) {
+    key {
+      category @uppercase
+    }
+    count @multiply(by: 10)
+    avg {
+      price @round(decimals: 1)
+    }
+  }
+}
+```
+
+The directive runs on the aggregate's result: `avg { price @round }` rounds the average, not each price.
+
+Anywhere else the query is refused before it runs, naming the directive and the field: on a field that takes a selection (`public_products @uppercase { name }`, a relation, `key`, `items`, `avg`), on `__typename`, and on a field that is not read from a table (a remote schema's, an operation's, a stored procedure's, `ask`, the auth fields).
+
+```
+Directive "@uppercase" cannot be used on "public_products": it transforms a table column or an aggregate value.
+```
+
 ### `@uppercase`, `@lowercase`
 
 ```graphql
@@ -130,7 +156,7 @@ PostgreSQL emits `TO_CHAR(created_at, 'YYYY-MM-DD')`. SQL Server emits `FORMAT(c
 }
 ```
 
-PostgreSQL: `CEIL`. MySQL, SQL Server and SQLite: `CEILING`. The other three are spelled the same on every engine.
+PostgreSQL: `CEIL`. MySQL, SQL Server and SQLite: `CEILING`. The other three are spelled the same on every engine. PostgreSQL rounds to a number of decimals only a `numeric`, so `@round` casts the value first: `ROUND(column::numeric, 2)`.
 
 ### `@multiply(by: Float!)`, `@divide(by: Float!)`
 
@@ -143,6 +169,33 @@ PostgreSQL: `CEIL`. MySQL, SQL Server and SQLite: `CEILING`. The other three are
 ```
 
 Emit `(column * by)` and `(column / by)`. An integer column divided by a whole number loses its fraction on PostgreSQL, SQL Server and SQLite (`250` by `1000` is `0`); MySQL keeps it.
+
+### Upgrading from 0.8
+
+A transform directive now runs or is refused: 0.8 accepted it on any field, and dropped it without a word where it did not run.
+
+- **On an aggregate value it runs.** `avg { price @round(decimals: 1) }` answers `16.2` where 0.8 answered `16.228`, and the OpenAPI document and `graphoria codegen` type the value as the directive answers it. Remove the directive to keep the raw value.
+- **Where there is no SQL value it is refused** ([the list](#where-they-run)). Move it to the columns it was meant for, or remove it:
+
+  ```graphql
+  # 0.8 answered the names as stored; now refused
+  {
+    public_products @uppercase {
+      name
+    }
+  }
+
+  # answers them in upper case
+  {
+    public_products {
+      name @uppercase
+    }
+  }
+  ```
+
+  A remote schema's field cannot be transformed: do it in the client, or in the remote API.
+
+An operation whose `query` holds a refused directive fails the boot, naming the endpoint. A cron job's fails on each tick, with `query returned errors` in the log.
 
 ## Control-flow directives
 

@@ -172,7 +172,7 @@ The inspector lists every registered tool and resource, lets you call them with 
 ## Tips and gotchas
 
 - **Stateless transport.** Each POST is an independent JSON-RPC interaction. There is no MCP "session"; client config is the only place you put per-connection state (such as the admin-secret header).
-- **`describe_entity` is schema-driven.** The output for tables is built from the real compiled `GraphQLSchema`, so adding a virtual column or directive shows up immediately on next request — no MCP-side rebuild needed.
+- **`describe_entity` is schema-driven.** The output for tables is built from the real compiled `GraphQLSchema`, so adding a virtual column shows up immediately on next request — no MCP-side rebuild needed.
 - **Disabling tools and resources is one-way.** A disabled tool is _not registered_ — clients that probe via `tools/list` will simply not see it. Re-enable by removing the entry from `AI_MCP_DISABLED_TOOLS` and restarting.
 - **Mutations via REST.** `rest_execute` does _not_ enforce the "queries only" rule that `graphql_execute` does — the caller's REST operations can still write if your operations expose them. If you want a strictly read-only MCP surface, gate writes via permissions, or disable `rest_execute` outright.
 - **The server name and version come from your config.** `configuration.name` and `configuration.version` are passed straight through to the MCP client as the server identity. Bump the version when you make breaking changes to your operations or schema.
