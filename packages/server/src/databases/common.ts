@@ -27,7 +27,9 @@ export interface AggregationField {
   name: string;
   nameResolved: string;
   /** The aggregated columns it answers, by the alias of each one's expression. */
-  columns: { alias: string; fieldAlias: string }[];
+  columns: { alias: string; fieldAlias: string; directives: SelectionAnalysis["directives"] }[];
+  /** A count's own directives: any other function's are on its columns. */
+  directives?: SelectionAnalysis["directives"];
   /** The `__typename`s selected beside the aggregated columns. */
   typenames: TypenameSelection[];
 }
@@ -1139,6 +1141,7 @@ export const extractAggregationInfo = (
           name: "count",
           nameResolved: sel.alias || "count",
           columns: [],
+          directives: sel.directives,
           typenames: [],
         });
       } else {
@@ -1152,7 +1155,11 @@ export const extractAggregationInfo = (
             .map((column) => {
               const alias = `${sel.name}_${column.name}`;
               expressions.set(alias, { name: sel.name, fieldName: column.name, alias });
-              return { alias, fieldAlias: column.alias || column.name };
+              return {
+                alias,
+                fieldAlias: column.alias || column.name,
+                directives: column.directives,
+              };
             }),
           typenames: selected.filter(isTypename),
         });

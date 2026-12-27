@@ -10,6 +10,7 @@ import {
   ordGroupByNestedWhereQuery,
   ordGroupByQuery,
   ordGroupByRoleFilterQuery,
+  ordGroupByDirectivesQuery,
   ordGroupByTypenameQuery,
   ordQuery,
   ordWithIncludeFalseDirectiveQuery,
@@ -1688,6 +1689,15 @@ describe("PostgreSQL: __typename", () => {
       `json_build_object('__typename', 'dbo_orders', 'order_id', t1."order_id")`,
     );
     expect(sql).toContain(`SUM(t1."total_amount") AS sum_total_amount`);
+  });
+
+  it("runs the directives of a count and of an aggregated column", () => {
+    const sql = sqlOf(ordGroupByDirectivesQuery);
+
+    expect(sql).toContain("'count', (t1_agg.count * $1)");
+    expect(sql).toContain(
+      "'sum', json_build_object('raw', t1_agg.sum_total_amount, 'total_amount', CEIL(ABS(t1_agg.sum_total_amount)))",
+    );
   });
 });
 
