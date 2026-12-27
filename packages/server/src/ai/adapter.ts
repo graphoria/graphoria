@@ -1,4 +1,5 @@
 import type { BunRequest } from "bun";
+import type { ValidationRule } from "graphql";
 import type { OpenAPIV3_1 } from "openapi-types";
 
 import type { Capability } from "../authentication/capabilities";
@@ -8,7 +9,6 @@ import type { SessionContext } from "../utils/sessionVariables";
 
 import { scoreQueryCost } from "../analyzeQuery/costLimit";
 import { depthLimitRule } from "../analyzeQuery/depthLimit";
-import { introspectionLimitRule } from "../analyzeQuery/introspectionLimit";
 import { categorizeSqlType, isNumericType } from "../databases/sqlTypeUtils";
 import { columnFieldName } from "../databases/transformers/graphqlName";
 import { logger } from "../logging";
@@ -24,6 +24,8 @@ export type ValidationError = {
 };
 
 export type RoleGraphQL = {
+  /** What `hasErrors` checks a caller's query against, its depth limit apart. */
+  validationRules: readonly ValidationRule[];
   hasErrors: (
     query: string,
     options?: { variables?: Record<string, unknown> },
@@ -62,7 +64,6 @@ export type AiToolDeps = {
   scoreQueryCost: typeof scoreQueryCost;
   recordDocument: typeof recordDocument;
   depthLimitRule: typeof depthLimitRule;
-  introspectionLimitRule: typeof introspectionLimitRule;
   categorizeSqlType: typeof categorizeSqlType;
   isNumericType: typeof isNumericType;
   columnFieldName: typeof columnFieldName;

@@ -185,6 +185,23 @@ describe("createMcpServer", () => {
     expect(JSON.stringify(parsed.errors)).toMatch(/depth/i);
   });
 
+  it("maxQueryDepth keeps the rules of the role's own validator", async () => {
+    const server = serverFor({ maxQueryDepth: 8 });
+    const result = await callTool(server, "graphql_execute", {
+      query: "{ dbo_products @uppercase { name } }",
+    });
+    expect(JSON.parse(textOf(result))).toEqual({
+      data: null,
+      errors: [
+        {
+          message:
+            'Directive "@uppercase" cannot be used on "dbo_products": it transforms a table column or an aggregate value.',
+          locations: [{ line: 1, column: 16 }],
+        },
+      ],
+    });
+  });
+
   describe("graphql_validate", () => {
     it("flags unknown fields", async () => {
       const server = serverFor();

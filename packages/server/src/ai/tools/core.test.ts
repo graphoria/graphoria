@@ -97,6 +97,23 @@ describe("makeValidateQuery — cost limit", () => {
       expect(validateQuery("query { not_a_field }").hasErrors).toBe(true);
     });
 
+    it("refuses a variable named like a hoisted literal, whose value it would misprice", () => {
+      const result = validateQuery(
+        "query ($static_0: Int = 1000) { users(limit: $static_0) { id name posts { id } } }",
+        { static_0: 1 },
+      );
+
+      expect(result.hasErrors).toBe(true);
+      expect(result.validationErrors[0]?.message).toContain('"$static_0" uses a reserved name');
+    });
+
+    it("still refuses fields that conflict, which a caller's query merges", () => {
+      const result = validateQuery("{ a: users(limit: 1) { id } a: users(limit: 2) { name } }");
+
+      expect(result.hasErrors).toBe(true);
+      expect(result.validationErrors[0]?.message).toContain('Fields "a" conflict');
+    });
+
     it("still refuses introspection that repeats a list field on one path", () => {
       const result = validateQuery(
         '{ __type(name: "User") { fields { type { fields { name } } } } }',

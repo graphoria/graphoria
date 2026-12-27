@@ -557,6 +557,7 @@ export const handleGraphQLRequestFactory = (
   };
 
   const gql = {
+    validationRules,
     // Check if the query is a _no_data query (AST-based, not substring)
     isNoDataQuery: (query: string) => {
       const entry = getCacheEntry(query);
