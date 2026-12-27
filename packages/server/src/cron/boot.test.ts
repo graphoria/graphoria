@@ -203,3 +203,37 @@ describe("a cron job whose query holds no operation", () => {
     expect(() => getCronJobs()!.schedule(nightly as never)).toThrow(MESSAGE);
   });
 });
+
+describe("a cron job whose query puts a directive where it does not run", () => {
+  const report = { name: "report", pattern: "0 0 1 1 *" };
+  const REFUSED =
+    'Cron job "report" has an invalid query: Directive "@uppercase" cannot be used on "main_items": it transforms a table column or an aggregate value.';
+
+  it.each([
+    ["a transform on a table", "query { main_items @uppercase { id } }", REFUSED],
+    [
+      "a misspelt directive",
+      "query { main_items { id @uppercas } }",
+      'Cron job "report" has an invalid query: Unknown directive "@uppercas".',
+    ],
+    [
+      "@when on a fragment",
+      "query { main_items { ...Item @when(and: [false]) } } fragment Item on main_items { id }",
+      'Cron job "report" has an invalid query: Directive "@when" may not be used on FRAGMENT_SPREAD.',
+    ],
+  ])("fails the boot, naming the job: %s", async (_what, query, message) => {
+    await expect(boot([{ ...report, query }])).rejects.toThrow(message);
+  });
+
+  it("is refused by schedule()", async () => {
+    await boot([]);
+    const { getCronJobs } = await import("../singletons/cron");
+
+    expect(() =>
+      getCronJobs()!.schedule({
+        ...report,
+        query: "query { main_items @uppercase { id } }",
+      } as never),
+    ).toThrow(REFUSED);
+  });
+});

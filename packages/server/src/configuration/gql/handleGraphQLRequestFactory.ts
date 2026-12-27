@@ -5,6 +5,7 @@ import {
   getNamedType,
   getVariableValues,
   Kind,
+  KnownDirectivesRule,
   MaxIntrospectionDepthRule,
   OverlappingFieldsCanBeMergedRule,
   parse,
@@ -363,6 +364,8 @@ export const handleGraphQLRequestFactory = (
     validationErrors?: readonly GraphQLError[];
     /** An operator document's verdict, without the depth limit: apart from a caller's. */
     operatorValidationErrors?: readonly GraphQLError[];
+    /** The verdict on its directives alone: apart from both. */
+    directiveErrors?: readonly GraphQLError[];
     analysis?: AnalysisResult;
   }
 
@@ -414,6 +417,9 @@ export const handleGraphQLRequestFactory = (
     reservedVariableNamesRule,
     transformDirectivesRule(entities),
   ];
+
+  // What `assertDirectives` applies to a document that is not validated whole.
+  const directiveRules = [KnownDirectivesRule, transformDirectivesRule(entities)];
 
   // A remote-schema field's arguments go upstream as text, so no claim is read in
   // them. Read on the first operator document: no stub entities pay for it.
@@ -1134,6 +1140,22 @@ export const handleGraphQLRequestFactory = (
     });
 
   /**
+   * Throws on a directive that would be dropped without a word: an unknown one,
+   * one where it does not go, as on a fragment, or a transform with no SQL value
+   * to run on.
+   * For the documents that run without being validated: a cron job's, and those
+   * `gqlQuery` gets.
+   */
+  const assertDirectives = (query: string) => {
+    const entry: CachedQuery = getCacheEntry(query) ?? { document: parse(query) };
+    entry.directiveErrors ??= validate(entities.schema, entry.document, directiveRules);
+
+    if (entry.directiveErrors.length > 0) {
+      throw new Error(entry.directiveErrors.map(({ message }) => message).join("; "));
+    }
+  };
+
+  /**
    * The `gqlQuery` handed to handlers, `init` and cron jobs: an operator query
    * that never has a session, so a claim it names could never be read.
    */
@@ -1155,6 +1177,8 @@ export const handleGraphQLRequestFactory = (
         `gqlQuery runs without a session, so it cannot read ${literal}: read the caller's claims with caller.gqlQuery`,
       );
     }
+
+    assertDirectives(query);
 
     return operatorQuery(query, variables, req);
   };
@@ -1189,7 +1213,7 @@ export const handleGraphQLRequestFactory = (
     findProcedureBlock(fields, isUnitField, keyOf);
   };
 
-  return { ...gql, operatorQuery, sessionlessQuery, assertProcedureBlock };
+  return { ...gql, operatorQuery, sessionlessQuery, assertDirectives, assertProcedureBlock };
 };
 
 export type HandleGraphQLRequest = ReturnType<typeof handleGraphQLRequestFactory>;
