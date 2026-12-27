@@ -130,7 +130,7 @@ PostgreSQL emits `TO_CHAR(created_at, 'YYYY-MM-DD')`. SQL Server emits `FORMAT(c
 }
 ```
 
-PostgreSQL: `CEIL`. MySQL, SQL Server and SQLite: `CEILING`. The other three are spelled the same on every engine.
+PostgreSQL: `CEIL`. MySQL, SQL Server and SQLite: `CEILING`. The other three are spelled the same on every engine. PostgreSQL rounds to a number of decimals only a `numeric`, so `@round` casts the value first: `ROUND(column::numeric, 2)`.
 
 ### `@multiply(by: Float!)`, `@divide(by: Float!)`
 

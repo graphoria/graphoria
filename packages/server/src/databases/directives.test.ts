@@ -281,7 +281,7 @@ describe("Directive Handlers", () => {
   describe("round directive", () => {
     test("should round to 0 decimals by default", () => {
       const result = DIRECTIVE_HANDLERS.round("price", { name: "round" }, "pg");
-      expect(result).toBe("ROUND(price, 0)");
+      expect(result).toBe("ROUND(price::numeric, 0)");
     });
 
     test("should round to specified decimals", () => {
@@ -290,7 +290,7 @@ describe("Directive Handlers", () => {
         { name: "round", arguments: { decimals: 2 } },
         "pg",
       );
-      expect(result).toBe("ROUND(price, 2)");
+      expect(result).toBe("ROUND(price::numeric, 2)");
     });
 
     test("should handle different decimal places", () => {
@@ -299,7 +299,7 @@ describe("Directive Handlers", () => {
         { name: "round", arguments: { decimals: 4 } },
         "pg",
       );
-      expect(result).toBe("ROUND(value, 4)");
+      expect(result).toBe("ROUND(value::numeric, 4)");
     });
   });
 
@@ -462,7 +462,7 @@ describe("applyDirectives", () => {
       ],
       "pg",
     );
-    expect(result).toBe("COALESCE(ROUND((price * 1.1), 2), '0.00')");
+    expect(result).toBe("COALESCE(ROUND((price * 1.1)::numeric, 2), '0.00')");
   });
 
   test("should apply string directives in sequence", () => {
@@ -601,7 +601,7 @@ describe("applyDirectives", () => {
         [],
       );
       // Raw number, not a $ref — passed through as-is
-      expect(result).toBe("ROUND(price, 2)");
+      expect(result).toBe("ROUND(price::numeric, 2)");
     });
   });
 });
@@ -623,7 +623,7 @@ describe("Edge Cases and Real-World Scenarios", () => {
         { name: "round", arguments: { decimals: -1 } },
         "pg",
       );
-      expect(result).toBe("ROUND(price, -1)");
+      expect(result).toBe("ROUND(price::numeric, -1)");
     });
 
     test("should handle pad with length 1", () => {
@@ -706,7 +706,7 @@ describe("Edge Cases and Real-World Scenarios", () => {
         ],
         "pg",
       );
-      expect(result).toBe("COALESCE(ROUND((price * 1.1), 2), '0.00')");
+      expect(result).toBe("COALESCE(ROUND((price * 1.1)::numeric, 2), '0.00')");
     });
 
     test("should create display names", () => {
@@ -744,7 +744,7 @@ describe("Edge Cases and Real-World Scenarios", () => {
         ],
         "pg",
       );
-      expect(result).toBe("ROUND((completion_rate * 100), 1)");
+      expect(result).toBe("ROUND((completion_rate * 100)::numeric, 1)");
     });
   });
 
@@ -821,16 +821,14 @@ describe("Edge Cases and Real-World Scenarios", () => {
       });
     });
 
-    test("round should work identically across all databases", () => {
-      const databases: DatabaseType[] = ["pg", "mysql", "mssql"];
-      databases.forEach((db) => {
-        const result = applyDirectives(
-          "price",
-          [{ name: "round", arguments: { decimals: 2 } }],
-          db,
-        );
-        expect(result).toBe("ROUND(price, 2)");
-      });
+    test("round should cast to numeric only on PostgreSQL, which cannot round a double", () => {
+      const round = (db: DatabaseType) =>
+        applyDirectives("price", [{ name: "round", arguments: { decimals: 2 } }], db);
+
+      expect(round("pg")).toBe("ROUND(price::numeric, 2)");
+      for (const db of ["mysql", "mssql", "sqlite"] as const) {
+        expect(round(db)).toBe("ROUND(price, 2)");
+      }
     });
 
     test("multiply should work identically across all databases", () => {
@@ -1145,7 +1143,7 @@ describe("Edge Cases and Real-World Scenarios", () => {
         ],
         "pg",
       );
-      expect(result).toBe("ROUND((FLOOR((subtotal * 1.08)) / 100), 2)");
+      expect(result).toBe("ROUND((FLOOR((subtotal * 1.08)) / 100)::numeric, 2)");
     });
 
     test("should handle discount and conversion", () => {
@@ -1253,7 +1251,7 @@ describe("Edge Cases and Real-World Scenarios", () => {
         ],
         "pg",
       );
-      expect(result).toBe("CONCAT('$', LPAD(ROUND(amount, 2)::TEXT, 10, '0'))");
+      expect(result).toBe("CONCAT('$', LPAD(ROUND(amount::numeric, 2)::TEXT, 10, '0'))");
     });
 
     test("should handle numeric operations then string formatting", () => {

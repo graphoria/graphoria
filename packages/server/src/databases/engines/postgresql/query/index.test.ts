@@ -1396,7 +1396,7 @@ describe("PostgreSQL: Common", () => {
                       'product_id',
                       t1."product_id",
                       'price',
-                      ROUND(t1."price", $1)
+                      ROUND(t1."price"::numeric, $1)
                     )
                   )
                 FROM
@@ -1587,7 +1587,7 @@ describe("PostgreSQL: Common", () => {
                       'product_id',
                       t1."product_id",
                       'price',
-                      ROUND((t1."price" * $1), $2)
+                      ROUND((t1."price" * $1)::numeric, $2)
                     )
                   )
                 FROM

@@ -93,8 +93,10 @@ const HANDLERS = {
       ? `TO_CHAR(${querySelector}, ${sqlString(format)})`
       : `FORMAT(${querySelector}, ${sqlString(format)})`;
   },
-  round: (querySelector, directive) =>
-    `ROUND(${querySelector}, ${(directive.arguments?.["decimals"] as number) ?? 0})`,
+  // PostgreSQL rounds to a number of decimals only a numeric: it has no
+  // round(double precision, integer).
+  round: (querySelector, directive, dbType) =>
+    `ROUND(${dbType === "pg" ? `${querySelector}::numeric` : querySelector}, ${(directive.arguments?.["decimals"] as number) ?? 0})`,
   ceil: (querySelector, directive, dbType) =>
     dbType === "pg" ? `CEIL(${querySelector})` : `CEILING(${querySelector})`,
   floor: (querySelector) => `FLOOR(${querySelector})`,
