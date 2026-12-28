@@ -86,6 +86,41 @@ describe("DatabaseConnectionZod schema overrides", () => {
     expect(parsed.schema!.database.public_users.description).toBeUndefined();
   });
 
+  const issuesOf = (entry: unknown) =>
+    DatabaseConnectionZod.safeParse({
+      ...base,
+      schema: { database: { public_users: entry } },
+    }).error?.issues.map(({ path, message }) => ({ path: path.join("."), message }));
+
+  it.each([
+    ["an unknown key", { colums: [] }, "", 'Unrecognized key: "colums"'],
+    [
+      "a relationship without columns",
+      { relationships: [{ schema: "public", name: "orders" }] },
+      ".relationships.0.columns",
+      "Invalid input: expected array, received undefined",
+    ],
+    ["null", null, "", "Invalid input: expected object, received null"],
+  ])("rejects %s in a table entry, naming the table and the key", (_, entry, at, message) => {
+    expect(issuesOf(entry)).toEqual([{ path: `schema.database.public_users${at}`, message }]);
+  });
+
+  it.each([
+    ["an undefined", undefined],
+    ["an empty", {}],
+  ])("reads %s table entry as one that overrides nothing", (_, entry) => {
+    const parsed = DatabaseConnectionZod.parse({
+      ...base,
+      schema: { database: { public_users: entry } },
+    });
+
+    expect(parsed.schema!.database.public_users).toEqual({
+      columns: [],
+      relationships: [],
+      columnDescriptions: {},
+    });
+  });
+
   it("retains an onConnect handler through parse", () => {
     const onConnect = () => {};
     const parsed = DatabaseConnectionZod.parse({ ...base, onConnect });
@@ -93,9 +128,6 @@ describe("DatabaseConnectionZod schema overrides", () => {
   });
 });
 
-// Asserted against TableRelationshipZod rather than through DatabaseConnectionZod:
-// DatabaseSchemaConfigZod.database applies `.catch(...)` per table override, which
-// swallows any validation error inside one and substitutes empty defaults.
 describe("TableRelationshipZod ancestor operand", () => {
   const ancestor = { schema: "public", name: "a", column: "third_col" };
 
