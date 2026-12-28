@@ -434,6 +434,29 @@ schema: {
 Overridden descriptions surface in the generated GraphQL SDL (as field/type descriptions)
 and in the MCP `describe_entity` / `list_entities` tools.
 
+#### Upgrading from 0.8
+
+A mistake in a `database` entry now stops the boot. 0.8 dropped the whole entry without a word, so
+one typo lost all of that table's virtual columns, relationships and descriptions:
+
+```typescript
+schema: {
+  database: {
+    public_users: {
+      description: "Application user accounts",
+      colums: [virtualColumnExpression("full_name", "varchar", true, "first_name || ' ' || last_name")],
+    },
+  },
+}
+```
+
+The error gives the entry's path, `databases`, `0`, `schema`, `database`, `public_users`, and the
+reason, `Unrecognized key: "colums"`. An entry set to `null` is refused too: use `undefined` or
+`{}`, or leave it out.
+
+Correcting an entry turns on everything it declares: its virtual columns and relationships appear in
+the API, for every role allowed to read them. To keep what 0.8 served, delete the entry.
+
 ### Custom Repository
 
 The `repository` factory receives a typed connection based on the database type:

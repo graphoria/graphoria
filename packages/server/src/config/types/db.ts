@@ -139,17 +139,11 @@ export const DatabaseSchemaConfigZod = z.strictObject({
   database: z
     .record(
       z.string(),
-      TableSchemaConfigZod.optional()
-        .default({
-          columns: [],
-          relationships: [],
-          columnDescriptions: {},
-        })
-        .catch({
-          columns: [],
-          relationships: [],
-          columnDescriptions: {},
-        }),
+      TableSchemaConfigZod.optional().default({
+        columns: [],
+        relationships: [],
+        columnDescriptions: {},
+      }),
     )
     .optional()
     .default({}),
