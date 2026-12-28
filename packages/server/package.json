@@ -92,7 +92,7 @@
     "prepublishOnly": "bun run build"
   },
   "dependencies": {
-    "croner": "11.2.0",
+    "croner": "11.2.1",
     "es-toolkit": "1.54.0",
     "graphql": "^17.1.0",
     "jose": "6.3.1",
